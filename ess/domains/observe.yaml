@@ -525,7 +525,8 @@ types:
     naming:
       summary: >-
         One metric family `GET /__spindle/metrics` exposes in the Prometheus text format, by its
-        name, type and label names. The exposition's `# HELP` line is `summary`.
+        name, type and label names, and what it measures: where in the run (`level`) and in what
+        (`unit`). The exposition's `# HELP` line is `summary`.
     fields:
       - name: name
         type: String
@@ -533,9 +534,15 @@ types:
         type: spindle.observe.MetricKind
       - name: labels
         type: List<String>
-        summary: The label names every sample of the family carries, in order.
+        summary: >-
+          The label names every sample of the family carries, in order. A family built from
+          now on takes its labels from `spindle.observe.MetricLabel`, under its rule.
       - name: summary
         type: String
+      - name: level
+        type: spindle.observe.MetricLevel
+      - name: unit
+        type: spindle.observe.MetricUnit
 
   - name: spindle.observe.MetricFamilies
     kind: struct
@@ -544,6 +551,47 @@ types:
     fields:
       - name: families
         type: List<spindle.observe.MetricFamily>
+
+  - name: spindle.observe.MetricLevel
+    kind: enum
+    naming:
+      summary: >-
+        Where in a served run a metric family measures. `ingress`: the listener and its
+        router, and the observe routes. `admission`: what the ingress decides before the model
+        runs. `command`: the kernel executing a command. `store`: a component's store and the
+        rows and events it holds. `view`: a view read. `binding`: an event binding and the
+        commands it invokes. `external`: an external cause a command asks about. `timer`: a
+        periodic binding. `queue`: a queue an envelope waits in. `deployment`: the placed
+        components of a run.
+    variants: [ingress, admission, command, store, view, binding, external, timer, queue, deployment]
+
+  - name: spindle.observe.MetricUnit
+    kind: enum
+    naming:
+      summary: >-
+        What one unit of a metric family's value is: `seconds`, `bytes`, `rows`, `envelopes`,
+        `ticks` or `requests`; `none` for a family that counts things the other units do not
+        name, such as commands, events or resets.
+    variants: [seconds, bytes, rows, envelopes, ticks, requests, none]
+
+  - name: spindle.observe.MetricLabel
+    kind: enum
+    naming:
+      summary: >-
+        The label vocabulary of the metric families built from now on, each value a declared
+        name of the model. `domain`: a domain by its qualified name. `component`: a component
+        the run places. `kind`: what `name` names, a `spindle.observe.MetricLabelKind`. `name`:
+        the qualified name of an entity, command, view, event, external cause or binding (a
+        binding by its binding id). No label value is an entity identity, an actor, a path value
+        or anything else the model does not declare, so every family's cardinality is bounded
+        by the specification.
+    variants: [domain, component, kind, name]
+
+  - name: spindle.observe.MetricLabelKind
+    kind: enum
+    naming:
+      summary: The values of the `kind` label of `spindle.observe.MetricLabel`.
+    variants: [entity, command, view, event, external, binding]
 
   - name: spindle.observe.NodeKind
     kind: enum

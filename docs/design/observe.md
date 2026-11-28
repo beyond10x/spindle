@@ -271,7 +271,7 @@ and later stories of the epic serve them.
 | route | answer | format | noun in `spindle.observe` |
 |---|---|---|---|
 | `GET /__spindle/requests` | the totals per class since start and the last N requests, newest first; `?class=` keeps only the classes it names | `spindle-requests/1` | `RequestLog` (`RequestTotals`, `RequestRecord`, `RequestClass`, `OperationKind`, `ExternalAnswer`, `AnswerSource`, `UnmetInput`) |
-| `GET /__spindle/metrics` | Prometheus text, `text/plain; version=0.0.4` | the exposition format | `MetricFamilies` (`MetricFamily`, `MetricKind`): the families exposed, by name, type and labels |
+| `GET /__spindle/metrics` | Prometheus text, `text/plain; version=0.0.4` | the exposition format | `MetricFamilies` (`MetricFamily`, `MetricKind`, `MetricLevel`, `MetricUnit`; the label vocabulary `MetricLabel`, `MetricLabelKind`): the families exposed, by name, type, labels, level and unit |
 | `GET /__spindle/ui` | the observe panel: one HTML page, script and style inline, framable by any page; its `Content-Security-Policy` allows inline script and style and `connect-src 'self'` only; it reads `./requests` beside itself; `503` from a binary built without `ui/dist-panel/panel.html` | `text/html` | none: it renders `RequestLog` |
 | `GET /__spindle/topology` | the graph of the served specifications, with live numbers per edge | `spindle-topology/1` | `Topology` (`TopologyNode`, `NodeKind`, `TopologyEdge`, `EdgeKind`, `EdgeTraffic`, `StatusCount`, `SourceCount`) |
 
@@ -288,7 +288,13 @@ and later stories of the epic serve them.
 - **The metric families are a contract.** The exposition's `# TYPE` lines equal
   `ess/fixtures/observe/metrics/families.json` in name, kind and order. The counters of
   `spindle-telemetry`'s catalogue (§ 2) are exposed under these families, with their dotted names
-  split into labels.
+  split into labels. Each family in the fixture also names its `level`, where in the run it
+  measures, and its `unit`, `none` for a family that counts things the other units do not name.
+- **Families built from now on take their labels from `MetricLabel`**: `domain`, `component`,
+  `kind` (`MetricLabelKind`: `entity`, `command`, `view`, `event`, `external`, `binding`) and
+  `name`, each value a declared name of the model. No label value is an entity identity, an
+  actor, a path value or anything else the model does not declare, so every family's cardinality
+  is bounded by the specification. The 18 families exposed before the vocabulary keep their labels.
 - **The topology is derived, never authored**: from the loaded specifications and the routes the
   ingress serves. A `contains` edge carries no traffic. Node ids are unique within one
   specification's topology: `ingress`; the specification by its system identifier prefixed by

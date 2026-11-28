@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.MetricLabel.schema.json",
+  "$ref": "#/$defs/spindle.observe.MetricLabel",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:6dcb95552597c86a648efa167f4fdb91a5b1670611e669b3896ca24ea35c2874",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.MetricLabel": {
+      "title": "MetricLabel",
+      "description": "The label vocabulary of the metric families built from now on, each value a declared name of the model. `domain`: a domain by its qualified name. `component`: a component the run places. `kind`: what `name` names, a `spindle.observe.MetricLabelKind`. `name`: the qualified name of an entity, command, view, event, external cause or binding (a binding by its binding id). No label value is an entity identity, an actor, a path value or anything else the model does not declare, so every family's cardinality is bounded by the specification.",
+      "x-ess-name": "spindle.observe.MetricLabel",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "domain",
+        "component",
+        "kind",
+        "name"
+      ]
+    }
+  }
+}
