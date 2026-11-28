@@ -6,7 +6,7 @@ status: draft
 title: The control process binds each instance's listeners and hands them over
 relations:
 - serves: vision:spindle
-revision: 2
+revision: 3
 ---
 ## Outcome
 
@@ -41,3 +41,12 @@ launch, `spindle-ingress` builds a listener from a bound socket, `spindle-cli pl
 takes it as a setting). Alternatives considered by the unit: relaunching an instance that exits
 during startup on a new address (changes supervision); choosing ports outside the kernel's
 ephemeral range (does not survive a forced collision).
+
+Seen again on 2026-11-29 in wave 36's U1 runs, without a forced collision: in 2 of 100 runs of the
+`spindle-control` suite `pad-0` exited at startup with "Peer shelf closed before the run ended"
+(`a_late_ingress_fails_naming_the_step_and_the_instance_states`, `a_state_change_is_streamed`;
+in the second, `pad-0` and `shelf-0` both `Exited` at 1.05 s). The cause is not settled; a race on
+`shelf`'s link address is the candidate. U1's failure message now lists every instance with its
+state and console end, so the next occurrence names `shelf-0`'s console. Until this story lands,
+those two tests can fail on a Gate run at about that rate, each within its 45 s budget with a named
+message.
