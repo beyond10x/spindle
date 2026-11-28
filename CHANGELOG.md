@@ -6,6 +6,18 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Changed
+
+- `spindle-kernel` pins `eventlog-core`, `eventlog-postgres` and `eventlog-sqlite` to eventlog's
+  commit `c3a8db5d70470be0cd5a6585c64838ce2d469c0c` (branch `maint/0.10`: 0.10.0 and one change)
+  instead of the tag `0.10.0`, until eventlog 0.10.1 is tagged. A local PostgreSQL open of a
+  current schema now issues no DDL: no `eventlog_expected_*` temporary tables and no catalog
+  comparison, where the PostgreSQL lane spent most of its statement time in that per-open shape
+  check. A hosted open and `store migrate` still check the shape. Locally, on 4 CPUs of a busy
+  host, three runs each, alternating: the lane's parallel part took 80.4, 69.8 and 83.2 s before
+  and 62.4, 59.1 and 60.1 s after, of its 100 s bound; its slowest test 14.4 s before and 12.6 s
+  after (story:postgres-lane-margin-ci).
+
 ## [0.29.0] - 2026-11-28
 
 ### Added
