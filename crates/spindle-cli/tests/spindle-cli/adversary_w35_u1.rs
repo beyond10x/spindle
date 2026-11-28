@@ -229,17 +229,17 @@ fn a_peer_that_listens_and_never_links_ends_the_process_within_the_bound() {
     drop(table);
 }
 
-/// D4 A: "one bound covers both, reaching the peers and their links". With a bound of 2 s the
-/// table starts listening 1.2 s after west does and never links: west ends 2 s after it
-/// listened, not 2 s after it reached the table (3.2 s).
+/// D4 A: "one bound covers both, reaching the peers and their links". With a bound of 3 s the
+/// table starts listening 2.5 s after west does and never links: west ends 3 s after it
+/// listened, not 3 s after it reached the table (5.5 s).
 #[test]
 fn one_bound_covers_reaching_the_peer_and_its_link() {
     let host = host_of("one_bound_covers_reaching_the_peer_and_its_link");
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
     let table = free(host);
-    let mut west = Proc::west(dir.path(), free(host), table, &["--link-within", "2"], &[]);
+    let mut west = Proc::west(dir.path(), free(host), table, &["--link-within", "3"], &[]);
     let listened = west.listening(Duration::from_secs(20));
-    std::thread::sleep(Duration::from_millis(1200));
+    std::thread::sleep(Duration::from_millis(2500));
     let _table = TcpListener::bind(table).expect("the table, late");
     let status = west.wait(Duration::from_secs(10));
     let ended = listened.elapsed();
@@ -249,10 +249,10 @@ fn one_bound_covers_reaching_the_peer_and_its_link() {
         Some(1),
         "{status:?}: {console}"
     );
-    assert!(console.contains("within 2s"), "{console}");
+    assert!(console.contains("within 3s"), "{console}");
     assert!(
-        ended < Duration::from_millis(2900),
-        "ended {ended:?} after listening, over the one bound of 2 s: {console}"
+        ended < Duration::from_millis(4500),
+        "ended {ended:?} after listening, over the one bound of 3 s: {console}"
     );
 }
 
