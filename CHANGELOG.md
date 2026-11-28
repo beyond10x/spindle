@@ -32,6 +32,21 @@ are Spindle's releases.
   where the flag is not given: whole seconds, at least 1, 30 by default, so every timing is as
   before. One bound covers both reaching the peers and their links, as `play --help` now says
   instead of "up to 30 s" twice (`story:link-bound-setting`).
+- `spindle.observe` specifies the label vocabulary of the metric families, `MetricLabel`
+  (`domain`, `component`, `kind`, `name`) with `MetricLabelKind` (`entity`, `command`, `view`,
+  `event`, `external`, `binding`, `console`), and its rule: no label value is an entity
+  identity, an actor, a path value or anything else the model does not declare, so a family
+  whose labels all come from the vocabulary has its cardinality bounded by the model; a series
+  whose `kind` is `console` carries no `name`, and the series of a request to the console hold
+  values Spindle defines in `route`, the console's own path, and `operation`, `<METHOD> <path>`.
+  The 18 existing families keep their own labels, some with values Spindle defines, not the
+  model: `carried`, `class`, `counted`, `failure`, `method`, `mode`, `refusal`, `retried`,
+  `source`, `status_class` and `timed`.
+  `MetricFamily` gains two required fields, `level` (`MetricLevel`: where in the run the family
+  measures) and `unit` (`MetricUnit`, `none` for a family that counts things the other units do
+  not name); `ess/fixtures/observe/metrics/families.json` gives both for each of the 18 families.
+  The exposition does not change: every family keeps its name, type and labels
+  (`story:observe-label-vocabulary`).
 
 ### Fixed
 

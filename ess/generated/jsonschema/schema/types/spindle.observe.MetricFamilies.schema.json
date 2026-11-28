@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:75d1bb283c9923eb886cb5a52c422043d485ebec81c00dec0f86c589abc1d7b2",
+    "contract_digest": "slice-sha256/2:4e5ffefe97e9bf037bf55c8a7b693c0aca5d92802c2586f1b0161c84bd326a3b",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -30,7 +30,7 @@
     },
     "spindle.observe.MetricFamily": {
       "title": "MetricFamily",
-      "description": "One metric family `GET /__spindle/metrics` exposes in the Prometheus text format, by its name, type and label names. The exposition's `# HELP` line is `summary`.",
+      "description": "One metric family `GET /__spindle/metrics` exposes in the Prometheus text format, by its name, type and label names, and what it measures: where in the run (`level`) and in what (`unit`). The exposition's `# HELP` line is `summary`.",
       "x-ess-name": "spindle.observe.MetricFamily",
       "x-ess-kind": "struct",
       "type": "object",
@@ -42,7 +42,7 @@
           "$ref": "#/$defs/spindle.observe.MetricKind"
         },
         "labels": {
-          "description": "The label names every sample of the family carries, in order.",
+          "description": "The label names every sample of the family carries, in order. A family whose labels all come from `spindle.observe.MetricLabel` has its cardinality bounded by the model.",
           "type": "array",
           "items": {
             "type": "string"
@@ -50,13 +50,21 @@
         },
         "summary": {
           "type": "string"
+        },
+        "level": {
+          "$ref": "#/$defs/spindle.observe.MetricLevel"
+        },
+        "unit": {
+          "$ref": "#/$defs/spindle.observe.MetricUnit"
         }
       },
       "required": [
         "name",
         "kind",
         "labels",
-        "summary"
+        "summary",
+        "level",
+        "unit"
       ],
       "additionalProperties": false
     },
@@ -70,6 +78,41 @@
         "counter",
         "gauge",
         "histogram"
+      ]
+    },
+    "spindle.observe.MetricLevel": {
+      "title": "MetricLevel",
+      "description": "Where in a served run a metric family measures. `ingress`: the listener and its router, and the observe routes. `admission`: what the ingress decides before the model runs. `command`: the kernel executing a command. `store`: a component's store and the rows and events it holds. `view`: a view read. `binding`: an event binding and the commands it invokes. `external`: an external cause a command asks about. `timer`: a periodic binding. `queue`: a queue an envelope waits in. `deployment`: the placed components of a run.",
+      "x-ess-name": "spindle.observe.MetricLevel",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "ingress",
+        "admission",
+        "command",
+        "store",
+        "view",
+        "binding",
+        "external",
+        "timer",
+        "queue",
+        "deployment"
+      ]
+    },
+    "spindle.observe.MetricUnit": {
+      "title": "MetricUnit",
+      "description": "What one unit of a metric family's value is: `seconds`, `bytes`, `rows`, `envelopes`, `ticks` or `requests`; `none` for a family that counts things the other units do not name, such as commands, events or resets.",
+      "x-ess-name": "spindle.observe.MetricUnit",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "seconds",
+        "bytes",
+        "rows",
+        "envelopes",
+        "ticks",
+        "requests",
+        "none"
       ]
     }
   }

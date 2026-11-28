@@ -1,12 +1,12 @@
 {
   "format": "ess-types-report/3",
-  "source_digest": "b6f0694e443b747d92db8242928bd4e79f4d3dd633544c41b9a5db337c14ad11",
+  "source_digest": "350d26447ce9cbc94a858d6fd37e106ab0ecc48da56e3a7cc274842e1fdcee32",
   "input": {
     "kind": "model",
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:b981cfadfb7a79fa6d778afc0a36cc1c97e4d0037a83d7beec80f632b5cf837e",
-    "projection_digest": "6dd0e456722feb0495bb014cc9ed47248f95b9757dd0ad0e56c51801aad1587e"
+    "contract_digest": "slice-sha256/2:58c7e61448f01879aa3da86892f9cf18b54716133982ac786005fd708317bf6c",
+    "projection_digest": "776a0c629c01be07cc069fb61c9f7f9a7a894aef0498946a8b9840463b9ede2b"
   },
   "generator_version": "0.99.2",
   "target": "rust",
@@ -52,6 +52,8 @@
     "spindle.observe.MetricFamilies": "MetricFamilies",
     "spindle.observe.MetricFamily": "MetricFamily",
     "spindle.observe.MetricKind": "MetricKind",
+    "spindle.observe.MetricLevel": "MetricLevel",
+    "spindle.observe.MetricUnit": "MetricUnit",
     "spindle.observe.NodeKind": "NodeKind",
     "spindle.observe.OperationKind": "OperationKind",
     "spindle.observe.Payload": "Payload",
@@ -718,6 +720,46 @@
     },
     {
       "pointer": "/$defs/spindle.observe.MetricKind/x-ess-name",
+      "rule": "x-ess-name",
+      "detail": "model identity and wire mapping retained in source.schema.json"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.MetricLevel/description",
+      "rule": "description",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.MetricLevel/title",
+      "rule": "title",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.MetricLevel/x-ess-kind",
+      "rule": "x-ess-kind",
+      "detail": "model identity and wire mapping retained in source.schema.json"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.MetricLevel/x-ess-name",
+      "rule": "x-ess-name",
+      "detail": "model identity and wire mapping retained in source.schema.json"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.MetricUnit/description",
+      "rule": "description",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.MetricUnit/title",
+      "rule": "title",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.MetricUnit/x-ess-kind",
+      "rule": "x-ess-kind",
+      "detail": "model identity and wire mapping retained in source.schema.json"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.MetricUnit/x-ess-name",
       "rule": "x-ess-name",
       "detail": "model identity and wire mapping retained in source.schema.json"
     },
