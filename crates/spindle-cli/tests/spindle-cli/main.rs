@@ -112,6 +112,7 @@ mod state_move;
 mod stdin_bindings;
 mod stdin_lines;
 mod tls_cause;
+mod toolchain;
 mod topology;
 mod trusted_caller;
 mod unserved;

@@ -566,6 +566,13 @@ pub const CAPABILITIES: &[Capability] = &[
         "/docs/concepts/observe",
         "crates/spindle-control/tests/spindle-control/control.rs::the_stream_carries_one_sample_per_instance_per_period",
     ),
+    shipped(
+        "Deploy",
+        "A pinned release installed by b10x-spindle",
+        "b10x-spindle toolchain install fetches the release a spindle-toolchain.toml at or above the working directory pins, or the version given, for the host's target from the release page (or SPINDLE_TOOLCHAIN_BASE_URL: https://, file:// or a directory; plain http:// refused), checks the archive against the release's SHA256SUMS always and, for a release that signs (0.29.0 and later), the archive and SHA256SUMS with cosign verify-blob against the release workflow's identity, and caches the binary; a release before 0.29.0 without a signature is cached, named and exits 2. toolchain list prints the cached releases oldest first, and toolchain which the release that would run here, why, and whether it is cached.",
+        "/docs/reference/cli#toolchain-install",
+        "crates/spindle-cli/tests/spindle-cli/toolchain.rs::install_fetches_the_host_archive_checks_sha256sums_and_caches_it",
+    ),
     planned(
         "Deploy",
         "Bundle, deploy service and registry",

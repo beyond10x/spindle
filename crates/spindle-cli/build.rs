@@ -4,11 +4,16 @@
 //! `$OUT_DIR/panel.rs` holds `PANEL`, the page as one `&'static str`, or `None` without it: the
 //! build goes on, and `run --observe` then answers `GET /__spindle/ui` with 503, naming the page
 //! (`task build` and `task check` build `ui/` before cargo).
+//!
+//! `SPINDLE_TARGET` is the target triple the binary is built for, cargo's `TARGET`: the release
+//! archive `toolchain install` fetches is the one named for it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 fn main() {
+    let target = std::env::var("TARGET").expect("cargo sets it");
+    println!("cargo:rustc-env=SPINDLE_TARGET={target}");
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let page = manifest.join("../../ui/dist-panel/panel.html");
     println!("cargo:rerun-if-changed={}", watched(&page).display());

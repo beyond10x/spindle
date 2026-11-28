@@ -873,6 +873,105 @@ pub enum Command {
         #[command(subcommand)]
         command: StateCommand,
     },
+    /// Install, list and name the released `b10x-spindle` a project pins.
+    ///
+    /// The pin is `spindle-toolchain.toml`, the nearest one at or above the working directory:
+    /// `format = "spindle-toolchain/1"` and `version = "X.Y.Z"`; a version given on the command
+    /// line wins over it. The cache is `SPINDLE_TOOLCHAIN_DIR`, else
+    /// `$XDG_CACHE_HOME/b10x-spindle/toolchains`, else `$HOME/.cache/b10x-spindle/toolchains`,
+    /// each only when absolute; each release is `X.Y.Z/b10x-spindle` in it.
+    Toolchain {
+        #[command(subcommand)]
+        command: ToolchainCommand,
+    },
+}
+
+/// One `b10x-spindle toolchain` command (`story:toolchain-install`).
+#[derive(Debug, Subcommand)]
+pub enum ToolchainCommand {
+    /// Download a released `b10x-spindle` for this host's target, check it, and cache it.
+    ///
+    /// The release is the `VERSION` given, else the one the nearest `spindle-toolchain.toml` at
+    /// or above the working directory pins (`format = "spindle-toolchain/1"`, `version =
+    /// "X.Y.Z"`); with neither, nothing is installed. Its archive
+    /// `b10x-spindle-X.Y.Z-<target>.tar.gz`, for the target this binary was built for, is read
+    /// from `SPINDLE_TOOLCHAIN_BASE_URL` (an `https://` URL, a `file://` URL or a directory, each
+    /// holding `X.Y.Z/<asset>`; plain `http://` is refused), by default the GitHub release page,
+    /// whose redirects are followed over `https://` only. The archive is checked against the
+    /// release's `SHA256SUMS`, which is always required. A release that signs its assets, every
+    /// one from 0.29.0, is verified with the external `cosign` on `PATH`: `cosign verify-blob`
+    /// of `SHA256SUMS` and of the archive, each against its `<asset>.sigstore.json`, signed by
+    /// the release workflow of `beyond10x/spindle` at the release's tag or at `main` and issued
+    /// by `https://token.actions.githubusercontent.com`. The binary is cached at
+    /// `X.Y.Z/b10x-spindle` under `SPINDLE_TOOLCHAIN_DIR`, else
+    /// `$XDG_CACHE_HOME/b10x-spindle/toolchains`, else `$HOME/.cache/b10x-spindle/toolchains`,
+    /// each only when absolute; it is assembled in a directory inside the cache and renamed into
+    /// place. A release already cached is not fetched again. Never prompts.
+    ///
+    /// Exits 0 once the release is cached; 1, caching nothing, when the release or its archive
+    /// for this target is not published, the archive does not match `SHA256SUMS`, a signature
+    /// bundle is missing from a release that signs or does not verify, or `cosign` is not on
+    /// `PATH`; and 2 when a release before 0.29.0 that signs nothing was cached, checked against
+    /// `SHA256SUMS` only, with one line naming the bundle that is missing. `list` and `which`
+    /// mark such a release unsigned, and installing it again exits 2 again.
+    Install {
+        /// The exact release, `X.Y.Z`; without it, the one the nearest `spindle-toolchain.toml`
+        /// pins.
+        #[arg(value_parser = release)]
+        version: Option<Release>,
+    },
+    /// List the cached releases, oldest first.
+    ///
+    /// One line each: the version, a tab and the binary, and for a release cached without a
+    /// signature a tab and `unsigned`. With none cached, a line on stderr says so; exits 0.
+    List,
+    /// Print the release that would run here and why, and whether it is cached.
+    ///
+    /// Three lines: `b10x-spindle X.Y.Z`; `reason:` and `the argument`, `pinned in <file>` (the
+    /// nearest `spindle-toolchain.toml` at or above the working directory) or `this b10x-spindle`
+    /// (neither, so this binary's own version); and `binary: <path>` in the cache with `(cached)`,
+    /// `(cached, unsigned)` or `(not cached)`.
+    Which {
+        /// The exact release, `X.Y.Z`, named over any pin.
+        #[arg(value_parser = release)]
+        version: Option<Release>,
+    },
+}
+
+/// An exact release of `b10x-spindle`, `X.Y.Z`, ordered by its numbers (0.9.0 before 0.29.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Release(pub u64, pub u64, pub u64);
+
+impl std::fmt::Display for Release {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.0, self.1, self.2)
+    }
+}
+
+impl std::str::FromStr for Release {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let number = |part: Option<&str>| {
+            part.filter(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|part| part.parse::<u64>().ok())
+        };
+        let mut parts = text.split('.');
+        match (
+            number(parts.next()),
+            number(parts.next()),
+            number(parts.next()),
+            parts.next(),
+        ) {
+            (Some(major), Some(minor), Some(patch), None) => Ok(Self(major, minor, patch)),
+            _ => Err(format!("`{text}` is not an exact release `X.Y.Z`")),
+        }
+    }
+}
+
+/// A release as `toolchain install` and `toolchain which` read it.
+fn release(text: &str) -> Result<Release, String> {
+    text.parse()
 }
 
 /// The flags `run` serves TLS with (`story:listener-tls`), flattened into `run` and boxed, so

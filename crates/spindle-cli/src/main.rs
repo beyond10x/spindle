@@ -17,6 +17,7 @@ mod serve;
 mod state;
 mod state_lock;
 mod token;
+mod toolchain;
 mod world;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -368,6 +369,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     environment,
                 },
         } => state::move_from(&from, &spec, &environment),
+        Command::Toolchain { command } => toolchain::run(&command),
     }
 }
 

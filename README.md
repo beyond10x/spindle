@@ -316,7 +316,25 @@ gh attestation verify "oci://$(cat IMAGES)" --repo beyond10x/spindle \
 ```
 
 An asset added later to an older release by a backfill is signed by the workflow at
-`refs/heads/main` instead. Changes are in [`CHANGELOG.md`](CHANGELOG.md), and the release steps in
+`refs/heads/main` instead.
+
+`b10x-spindle toolchain install` runs the `SHA256SUMS` and `cosign verify-blob` checks itself and
+caches the release, so CI needs no install script. A project pins its release in `spindle-toolchain.toml`:
+
+```toml
+format = "spindle-toolchain/1"
+version = "0.30.0"
+```
+
+`b10x-spindle toolchain install` (no version) installs the release the nearest such file at or
+above the working directory pins, and `toolchain install 0.30.0` installs the one named. It
+fetches the archive for the host's target, checks it against `SHA256SUMS`, verifies the archive
+and `SHA256SUMS` with `cosign` on `PATH` for a release from 0.29.0 on, and caches the binary at
+`<version>/b10x-spindle` under `SPINDLE_TOOLCHAIN_DIR`, else
+`$XDG_CACHE_HOME/b10x-spindle/toolchains`, else `$HOME/.cache/b10x-spindle/toolchains`.
+A release before 0.29.0 has no signature: it is cached, named, and the install exits 2.
+`toolchain list` lists the cached releases, and `toolchain which` names the release that would run
+here, why, and whether it is cached. Changes are in [`CHANGELOG.md`](CHANGELOG.md), and the release steps in
 [`AGENTS.md`](AGENTS.md#cutting-a-release).
 
 ## License
