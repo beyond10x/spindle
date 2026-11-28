@@ -8,15 +8,16 @@
 //! a time in the file's order, each as its own actor and caller, on the thread that runs every
 //! command, between the requests the listener hands over ([`Seeding::step`]). Each counts once as
 //! applied, already there (an outcome the specification declares `existing_instance:`, or a
-//! request id an earlier entry of the file carried that was applied, already there or of an unknown
-//! outcome, which is not submitted again), refused (a declared refusing outcome) or rejected (a host or execute error:
-//! it did not run); either is logged and the next entry is submitted. An entry whose store could
-//! not say whether its commit landed ([`StoreError::Unknown`]) may have been written: it is logged
-//! at error level as one to check before sending it again, counted rejected, and otherwise taken
-//! as done: its request id is remembered and the marker records it done, not rejected, so no
-//! start sends it again (`story:unknown-commit-in-seed-and-retries`, D5 A, D6 A). A seed run that
-//! ends having rejected an entry marks the seed [failed](Seeding::failed), and the served run
-//! exits 1 (`story:run-fails-on-rejected-line`).
+//! request id an earlier entry of the file carried that was applied, already there or of an
+//! unknown outcome, which is not submitted again), refused (a declared refusing outcome) or
+//! rejected (a host or execute error: it did not run); either is logged and the next entry is
+//! submitted. An entry whose store could not say whether its commit landed
+//! ([`StoreError::Unknown`]) may have been written: it is logged at error level as one to check
+//! before sending it again, counted rejected, and otherwise taken as done: its request id is
+//! remembered and the marker records it done, not rejected, so no start sends it again
+//! (`story:unknown-commit-in-seed-and-retries`, D5 A, D6 A). A seed run that ends having rejected
+//! an entry marks the seed [failed](Seeding::failed), and the served run exits 1
+//! (`story:run-fails-on-rejected-line`).
 //!
 //! A request id is remembered in memory, by this start: Spindle keeps no record of request ids
 //! across starts or replicas (`story:request-id-idempotency`), and a start that resumes a seed on a
@@ -691,8 +692,9 @@ fn existing(ir: &EssIr, command: &str, outcome: &str) -> bool {
     })
 }
 
-/// A seed being submitted: the next entry, the request ids of the entries applied or already
-/// there so far in this seed run, its counts, and those of the runs before it in this start.
+/// A seed being submitted: the next entry, the request ids of the entries applied, already
+/// there or of an unknown outcome so far in this seed run, its counts, and those of the runs
+/// before it in this start.
 pub(crate) struct Seeding {
     seed: Seed,
     next: usize,
