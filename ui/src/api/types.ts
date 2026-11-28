@@ -13,6 +13,8 @@ export {
   DeliveryGuarantee,
   EdgeKind,
   MetricKind,
+  MetricLevel,
+  MetricUnit,
   NodeKind,
   OperationKind,
   RequestClass,

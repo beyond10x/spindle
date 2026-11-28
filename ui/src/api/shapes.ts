@@ -11,6 +11,8 @@ import {
   DeliveryGuarantee,
   EdgeKind,
   MetricKind,
+  MetricLevel,
+  MetricUnit,
   NodeKind,
   OperationKind,
   RequestClass,
@@ -246,7 +248,14 @@ export const metricFamiliesShape: Shape<MetricFamilies> = {
     type: 'array',
     of: {
       type: 'object',
-      fields: { name: text, kind: oneOf(MetricKind), labels: texts, summary: text },
+      fields: {
+        name: text,
+        kind: oneOf(MetricKind),
+        labels: texts,
+        summary: text,
+        level: oneOf(MetricLevel),
+        unit: oneOf(MetricUnit),
+      },
     },
   },
 };
