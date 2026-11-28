@@ -17,7 +17,7 @@ scope:
   path: crates/spindle-control/tests/spindle-control/adversary_control.rs
 - confidence: cited
   path: crates/spindle-control/tests/spindle-control/control.rs
-revision: 6
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":7}}}
@@ -52,14 +52,11 @@ TIMEOUT with no assertion message, and the log does not say which step waited.
   delays the ingress bind), the test fails within 5 s with a message naming the step, `pad-0`'s
   state from `/api/deployment` and the end of its console log, not a nextest TIMEOUT.
 - The port-race hypothesis of `## Measured when scoped` is tested by a test that forces the
-  collision: a listener is bound on the address `free_address` returned, before the fixture binds
-  it, through a seam in `crates/spindle-control/src/control.rs` if one is needed (otherwise in the
-  test file). The test branches on what the forced collision does to the deployment today:
-  - if it fails the deployment (a hang, or an ingress or link to the wrong process), `free_address`
-    is fixed so the same forced collision leaves the deployment answering through its own ingress,
-    the test is green, and `CHANGELOG.md` gets a `Fixed` bullet;
-  - otherwise the deployment answers despite the collision, and `## Notes` of this story records
-    the forced run's result and the 45 s budget that turns any later hang into a named failure.
+  collision: a listener is bound on the address the control process reports for `pad-0`'s ingress
+  before the fixture binds it. Today the forced collision fails the deployment (`pad-0` exits on
+  `AddrInUse` and shows `Exited`), so the test asserts that this fails within the budget with a
+  message naming the exit and the bind error, and `## Notes` records the forced run. Fixing the race
+  is `story:control-binds-instance-listeners` (amended 2026-11-28, see `## Notes`).
 - No test is added to the PostgreSQL lane; each test ends within 60 s; `.config/nextest.toml` is
   unchanged.
 
@@ -105,3 +102,15 @@ port 0 and drops the listener, so with 8 test threads another test can bind that
 
 Filed as a backlog draft from a finding while releasing 0.28.0. Taken into wave 36 as a test-budget
 fix under the host operator's standing rule (budget fixes first).
+
+Amended on 2026-11-28 by the coordinator, after the unit's forced run: a listener bound on the
+address the control process reported for `pad-0`'s ingress, during a 1 s `start_after_ms` delay,
+made `pad-0` exit on `AddrInUse` (code 98) and show `Exited`; the ingress never answered, which is
+the symptom of the 60.007 s kill in run 46163083185 (1 forced run plus 10 runs of
+`a_taken_ingress_address_fails_naming_the_exit_and_the_bind`, `Exited` every time). The race is a
+possible cause and is not ruled out. A fix that survives a forced collision has the control process
+bind each ingress and link listener itself and hand the open socket to the instance; that crosses
+`spindle-target`, `spindle-ingress`, `spindle-cli` and the fixture and changes how the control
+process and its instances fit together, so it left this story for
+`story:control-binds-instance-listeners` (backlog draft). Within this story, the forced collision
+now fails within 3.1 s naming the exit and the bind error, under the 45 s budget.
