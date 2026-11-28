@@ -992,7 +992,7 @@ types:
         type: Optional<Integer>
         summary: >-
           Entries an outcome declared `existing_instance:` answered, or whose request id an earlier
-          applied or already-there entry carried.
+          applied, already-there or unknown-outcome entry carried.
       - name: refused
         type: Optional<Integer>
         summary: Entries a declared refusing outcome answered.

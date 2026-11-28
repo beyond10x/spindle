@@ -542,15 +542,15 @@ pub enum Command {
         /// are submitted one at a time in the file's order, each as its own actor and caller,
         /// between the requests the listener hands over, never through the listener. Each counts
         /// as applied, already there (an outcome the specification declares
-        /// `existing_instance:`, or a request id an earlier applied or already-there entry of this
-        /// start carried, not submitted again), refused (a declared refusing outcome) or rejected
-        /// (it did not run: the host or the kernel refused it before an outcome, such as
-        /// `not_granted`; or its store could not say whether its write landed, so it may have
-        /// been written: such an entry is recorded done, its request id remembered, and it is
-        /// not sent again by a run that keeps a seed record); each refusal and rejection is
-        /// printed on stderr with the entry, command, request id and error name, an entry whose
-        /// outcome is unknown at error level as one to check before sending it again, and the
-        /// next entry is submitted. One line on
+        /// `existing_instance:`, or a request id an earlier applied, already-there or
+        /// unknown-outcome entry of this start carried, not submitted again), refused (a declared refusing outcome) or rejected
+        /// (it did not run, the host or the kernel refusing it before an outcome, such as
+        /// `not_granted`; or its store could not say whether it ran). An entry whose store could
+        /// not say is recorded done, its request id remembered, and it is not sent again by a
+        /// run that keeps a seed record, since it may have been written. Each refusal and
+        /// rejection is printed on stderr with the entry, command, request id and error name, an
+        /// entry whose outcome is unknown at error level as one to check before sending it again,
+        /// and the next entry is submitted. One line on
         /// stderr gives the counts when the seed ends; with `--observe`, `GET /__spindle/metrics`
         /// has them as `spindle_seed_commands_total`, a rejected entry counted `refused` there.
         /// With or without `--observe`, `GET /__spindle/seed` answers `{"state": "running" |

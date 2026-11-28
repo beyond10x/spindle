@@ -233,7 +233,7 @@ The file is one JSON array of entries, submitted in the file's order:
 | `input` | the command's input, every required field of it; `{}` when left out |
 | `actor` | the actor the command is sent as; left out, it is sent as no caller |
 | `caller` | the caller's attributes, every required one of the actor's; only with `actor` |
-| `request_id` | a non-empty id. Within one start, an entry whose id an earlier applied or already-there entry carried is not submitted again |
+| `request_id` | a non-empty id. Within one start, an entry whose id an earlier applied, already-there or unknown-outcome entry carried is not submitted again |
 
 `run` reads and checks the file before listening, against the specification as the kernel checks
 a command before it reads anything. It stops with exit 1, naming the file and the entry (counted
@@ -255,13 +255,14 @@ listener: on a run with `--trusted-caller-header` it needs no proxy secret, and 
 | Count | An entry |
 |---|---|
 | `applied` | whose outcome took effect |
-| `already_there` | whose outcome the specification declares `existing_instance:`, or whose request id an earlier entry carried that was applied or already there |
+| `already_there` | whose outcome the specification declares `existing_instance:`, or whose request id an earlier entry carried that was applied, already there, or of an unknown outcome (see `rejected`) |
 | `refused` | answered by any other outcome the specification declares with an error. It is logged as `seed <file> entry <n>: <command> (request id <id>) refused: <error>` and the next entry is submitted |
-| `rejected` | that did not run: the host or the kernel refused it before an outcome, such as `not_granted` for a caller its command does not grant. It is logged as `seed <file> entry <n>: <command> (request id <id>) rejected: <error>` and the next entry is submitted. Also an entry whose outcome the store reports as unknown, as when a PostgreSQL commit's deadline fires after the commit was sent: it may have been written, so it is logged at error level as `seed <file> entry <n>: <command> (request id <id>) outcome unknown: it may have been written; check before sending it again: <error>`, recorded done, its request id remembered, and not sent again by a `--state` run or a leased run |
+| `rejected` | that did not run: the host or the kernel refused it before an outcome, such as `not_granted` for a caller its command does not grant. It is logged as `seed <file> entry <n>: <command> (request id <id>) rejected: <error>` and the next entry is submitted. Also an entry whose outcome the store reports as unknown, as when a PostgreSQL commit's deadline fires after the commit was sent: it may have been written, so it is logged at error level as `seed <file> entry <n>: <command> (request id <id>) outcome unknown: it may have been written; check before sending it again: <the store's error text>`, its JSON `error` field the error's name, `store`; it is recorded done, its request id remembered, and not sent again by a `--state` run or a leased run |
 
 `sent` counts every entry taken from the file. An entry that repeats the request id of a refused
-or rejected entry is submitted again and counted by what it becomes. A refusal does not stop the
-run. When the last entry has run, `run` prints one line on stderr:
+or rejected entry is submitted again and counted by what it becomes, unless that entry's outcome
+was unknown: the repeat of such an entry is not submitted, and counts as `already_there`. A
+refusal does not stop the run. When the last entry has run, `run` prints one line on stderr:
 
 ```text
 b10x-spindle: seed seed/roles.json ended: 3 sent, 2 applied, 1 already there, 0 refused, 0 rejected

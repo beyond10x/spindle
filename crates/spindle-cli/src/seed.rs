@@ -8,8 +8,8 @@
 //! a time in the file's order, each as its own actor and caller, on the thread that runs every
 //! command, between the requests the listener hands over ([`Seeding::step`]). Each counts once as
 //! applied, already there (an outcome the specification declares `existing_instance:`, or a
-//! request id an earlier entry of the file carried that was applied or already there, which is not
-//! submitted again), refused (a declared refusing outcome) or rejected (a host or execute error:
+//! request id an earlier entry of the file carried that was applied, already there or of an unknown
+//! outcome, which is not submitted again), refused (a declared refusing outcome) or rejected (a host or execute error:
 //! it did not run); either is logged and the next entry is submitted. An entry whose store could
 //! not say whether its commit landed ([`StoreError::Unknown`]) may have been written: it is logged
 //! at error level as one to check before sending it again, counted rejected, and otherwise taken
@@ -93,8 +93,8 @@ struct Entry {
     /// The caller's attributes, every required one of the actor's.
     #[serde(default)]
     caller: Option<Map<String, Value>>,
-    /// The entry's request id: an entry whose id an earlier applied or already-there entry
-    /// carried is not submitted again.
+    /// The entry's request id: an entry whose id an earlier applied, already-there or
+    /// unknown-outcome entry carried is not submitted again.
     request_id: String,
 }
 
@@ -723,9 +723,10 @@ pub(crate) struct Seeding {
     retry: Vec<usize>,
     /// The entries before `next` whose last sending was rejected, which the marker records.
     rejected_at: BTreeSet<usize>,
-    /// Each line [`Seeding::step`] wrote of an entry, with its level, for the unit tests.
+    /// Each line [`Seeding::step`] wrote of an entry, with its level and its `error` field, for
+    /// the unit tests.
     #[cfg(test)]
-    told: Vec<(log::Level, String)>,
+    told: Vec<(log::Level, String, String)>,
 }
 
 /// What became of one entry.
@@ -738,8 +739,12 @@ enum Became {
     Rejected(String),
     /// Its store could not say whether its commit landed ([`StoreError::Unknown`]): it may have
     /// been written, so it is done and not sent again, and counted under `rejected`
-    /// (`story:unknown-commit-in-seed-and-retries`, D5 A, D6 A).
-    Unknown(String),
+    /// (`story:unknown-commit-in-seed-and-retries`, D5 A, D6 A). The error's name, as a rejected
+    /// entry's, and the store's full text.
+    Unknown {
+        name: String,
+        text: String,
+    },
 }
 
 impl Seeding {
@@ -1027,30 +1032,33 @@ impl Seeding {
             }
             Became::Refused(error) => {
                 self.counts.refused += 1;
-                Some((log::Level::Warn, "refused", error))
+                Some((log::Level::Warn, "refused", error.clone(), error))
             }
             Became::Rejected(error) => {
                 self.rejected += 1;
-                Some((log::Level::Error, "rejected", error))
+                Some((log::Level::Error, "rejected", error.clone(), error))
             }
-            Became::Unknown(error) => {
+            Became::Unknown { name, text } => {
                 self.rejected += 1;
                 Some((
                     log::Level::Error,
                     "outcome unknown: it may have been written; check before sending it again",
-                    error,
+                    text,
+                    name,
                 ))
             }
         };
-        if let Some((level, what, error)) = told {
+        // The message says the error as the store said it; the `error` field names it, as
+        // `run --seed`'s help says (D-U3-r1 A).
+        if let Some((level, what, said, error)) = told {
             let message = format!(
-                "seed {} entry {place}: {} (request id {}) {what}: {error}",
+                "seed {} entry {place}: {} (request id {}) {what}: {said}",
                 self.seed.path.display(),
                 entry.command,
                 entry.request_id
             );
             #[cfg(test)]
-            self.told.push((level, message.clone()));
+            self.told.push((level, message.clone(), error.clone()));
             log::line(level, message)
                 .field("command", entry.command.as_str())
                 .field("request_id", entry.request_id.as_str())
@@ -1141,7 +1149,10 @@ fn submitted(host: &mut Host, entry: &Entry, digest: &str) -> Became {
         Err(HostError::Execute { error, .. })
             if matches!(*error, ExecuteError::Store(StoreError::Unknown(_))) =>
         {
-            Became::Unknown(error.to_string())
+            Became::Unknown {
+                name: error.kind().to_owned(),
+                text: error.to_string(),
+            }
         }
         Err(HostError::Execute { error, .. }) => Became::Rejected(error.kind().to_owned()),
         Err(other) => Became::Rejected(other.to_string()),
@@ -1344,8 +1355,8 @@ mod tests {
         let errors: Vec<&String> = first
             .told
             .iter()
-            .filter(|(level, _)| *level == Level::Error)
-            .map(|(_, message)| message)
+            .filter(|(level, _, _)| *level == Level::Error)
+            .map(|(_, message, _)| message)
             .collect();
         assert_eq!(errors.len(), 1, "{:?}", first.told);
         assert!(
@@ -1362,6 +1373,33 @@ mod tests {
         );
         assert_eq!(second.counts.sent, 0);
         assert!(!second.failed());
+    }
+
+    /// The line of an entry whose outcome is unknown carries the error's name in its `error`
+    /// field, `store`, as every rejected line does and as `run --seed`'s help says; the store's
+    /// full text goes in its message (D-U3-r1 A).
+    #[test]
+    fn the_line_of_an_unknown_entry_names_its_error_by_name() {
+        let (state, file) = state();
+        let writes = Arc::new(AtomicUsize::new(0));
+        let unknown = || StoreError::Unknown(UNKNOWN.to_owned());
+        let seeding = started(state.path(), &file, unknown, &writes);
+
+        let lines: Vec<&(Level, String, String)> = seeding
+            .told
+            .iter()
+            .filter(|(level, _, _)| *level == Level::Error)
+            .collect();
+        assert_eq!(lines.len(), 1, "{:?}", seeding.told);
+        let (_, message, error) = lines[0];
+        assert_eq!(error, "store", "the error's name: {message}");
+        assert!(
+            message.ends_with(&format!(
+                "outcome unknown: it may have been written; check before sending it again: \
+                 store: {UNKNOWN}"
+            )),
+            "the message holds the store's full text: {message}"
+        );
     }
 
     #[test]
@@ -1387,7 +1425,7 @@ mod tests {
             first
                 .told
                 .iter()
-                .any(|(level, message)| *level == Level::Error
+                .any(|(level, message, _)| *level == Level::Error
                     && message.contains("rejected: store")),
             "{:?}",
             first.told

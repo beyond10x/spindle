@@ -100,8 +100,8 @@ written under its lease whatever lease token it took, so a restart, a takeover b
 process that leads after one that never seeded all decide from it alike; a store with rows and no
 record (seeded by 0.26.0, or filled by `state move`) is taken as seeded, and the record is written
 with every entry done. Any other store records nothing, and every start sends the whole seed.
-Within one start, an entry whose request id an earlier applied
-or already-there entry carried is not submitted again. A declared refusal is logged and the rest still run; one line on
+Within one start, an entry whose request id an earlier applied,
+already-there or unknown-outcome entry carried is not submitted again. A declared refusal is logged and the rest still run; one line on
 stderr gives the counts when the seed ends. An entry that did not run (the host or the kernel
 refused it before an outcome, such as `not_granted`) is counted `rejected`, and once the seed ends
 the run exits 1. So is an entry whose commit outcome the store reports as unknown, logged at error

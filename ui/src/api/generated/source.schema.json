@@ -1157,7 +1157,7 @@
       "description": "The answer of `GET /__spindle/seed`, with or without `--observe` and without the host's thread: the state of the seed run under way, or of the last one, and its counts, that run's alone, as the seed's end line prints them. A reset with no world starts a new seed run, which reads `running` from before the reset empties the stores, with its own counts, until it ends. On a run without a seed only `state` is given, `none`.",
       "properties": {
         "already_there": {
-          "description": "Entries an outcome declared `existing_instance:` answered, or whose request id an earlier applied or already-there entry carried.",
+          "description": "Entries an outcome declared `existing_instance:` answered, or whose request id an earlier applied, already-there or unknown-outcome entry carried.",
           "type": "integer"
         },
         "applied": {
@@ -1596,8 +1596,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:3ddf3858c159ac0d825c379f01f65e06cca5d11f44a288612d5a5e9f0bf6ed4a",
-    "source_digest": "5cd224d8dd5738e3ec77fe8e94ffc2d43903a94648fae5814d7feae2899edf6f",
+    "contract_digest": "slice-sha256/2:eeb41f6879ff5f781491bfbaf3a13ebaeb30c91f3b9b8cbf9c521ff56a7ee802",
+    "source_digest": "67b5a63fabf71c881292a3d7532cd47957fc573eb89fdee48aa471d6b2e1561f",
     "specification_version": "v1",
     "system": "spindle"
   }
