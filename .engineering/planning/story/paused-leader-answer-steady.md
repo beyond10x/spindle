@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:paused-leader-answer-steady
 kind: story
-status: active
+status: implemented
 title: The paused-leader lane test answers 503 on every run
 relations:
 - serves: vision:spindle
@@ -23,10 +23,11 @@ scope:
   path: website/docs/concepts/capabilities.md
 - confidence: cited
   path: website/docs/concepts/environment-and-admission.md
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-28T21:52:48Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "active", to: "implemented", at: "2026-11-28T23:50:43Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"test_result":2,"review_outcome":8}}}
 ---
 ## Outcome
 

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:control-test-deadlines-under-the-kill
 kind: story
-status: active
+status: implemented
 title: A slow control start fails with its own message before the 60 s kill
 relations:
 - serves: vision:spindle
@@ -21,10 +21,11 @@ scope:
   path: crates/spindle-control/tests/spindle-control/deadline.rs
 - confidence: cited
   path: crates/spindle-control/tests/spindle-control/main.rs
-revision: 10
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "active", to: "implemented", at: "2026-11-28T23:50:42Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"test_result":2,"review_outcome":8}}}
 ---
 ## Outcome
 

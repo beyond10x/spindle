@@ -1,6 +1,6 @@
 # Wave 36
 
-**In progress.** Planned by the coordinator on 2026-11-28 under the host operator's standing rule
+**Delivered.** Planned by the coordinator on 2026-11-28 under the host operator's standing rule
 (wave scope from accepted epics, budget fixes first). All stories serve vision:spindle.
 
 Integration branch `wave/36`, forked from `main` at 9a6bb69c (release 0.30.0, PR 115). Every line

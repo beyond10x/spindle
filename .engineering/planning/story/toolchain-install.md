@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:toolchain-install
 kind: story
-status: active
+status: implemented
 title: b10x-spindle installs a pinned release of itself
 relations:
 - serves: vision:spindle
@@ -39,10 +39,11 @@ scope:
   path: website/docs/reference/cli.md
 - confidence: inferred
   path: website/docs/status.md
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "active", to: "implemented", at: "2026-11-28T23:50:43Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"test_result":2,"review_outcome":9}}}
 ---
 ## Outcome
 

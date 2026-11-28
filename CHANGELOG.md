@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-11-29
+
 ### Added
 
 - `toolchain install [VERSION]`, `toolchain list` and `toolchain which [VERSION]` install, list
