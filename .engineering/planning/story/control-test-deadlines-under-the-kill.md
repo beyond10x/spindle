@@ -6,7 +6,16 @@ status: draft
 title: A slow control start fails with its own message before the 60 s kill
 relations:
 - serves: vision:spindle
-revision: 1
+scope:
+- confidence: inferred
+  path: crates/spindle-control/src/bin/spindle-control-fixture.rs
+- confidence: inferred
+  path: crates/spindle-control/src/control.rs
+- confidence: inferred
+  path: crates/spindle-control/tests/spindle-control/adversary_control.rs
+- confidence: cited
+  path: crates/spindle-control/tests/spindle-control/control.rs
+revision: 3
 ---
 ## Outcome
 
@@ -30,15 +39,59 @@ TIMEOUT with no assertion message, and the log does not say which step waited.
 
 ## Acceptance
 
-- The sum of the deadlines one control test can wait through is below 60 s, so its own assertion
-  fires first; a test in `control.rs` (or a const assertion) holds that bound.
-- With the instance start delayed past the new bound in a test double, the test fails with a
-  message naming the step and the instance states, not a nextest TIMEOUT.
-- The slow start is diagnosed: the start time of the pad instance on CI is measured over at least
-  10 Gate runs, and either its cause is fixed or the measurement is recorded here with the bound it
-  supports.
-- No test is added to the PostgreSQL lane; each test ends within 60 s.
+- In `control.rs` and `adversary_control.rs`, every wait of a test reads one deadline made at the
+  test's start, and each request's read timeout is clipped to the time left; the deadline plus the
+  largest overshoot of one step is below 60 s, so the test's own assertion fires first. A test (or a
+  const assertion) named `no_control_test_waits_past_the_kill` holds that bound.
+- With the instance start delayed past a short deadline in a test double (a fixture setting that
+  delays the ingress bind), the test fails within 5 s with a message naming the step, `pad-0`'s
+  state from `/api/deployment` and the end of its console log, not a nextest TIMEOUT.
+- The CI failure is diagnosed. The measurement is done (see `## Measured when scoped`): over 14 Gate
+  runs the test took 0.053 to 0.320 s, and the failed attempt was a hang at 60.007 s, not a slow
+  start. The hypothesis named there (`free_address` hands out a port that another test can take
+  before the fixture binds it) is tested: it is fixed with a test that shows the collision, or this
+  story records the run that rules it out.
+- No test is added to the PostgreSQL lane; each test ends within 60 s; `.config/nextest.toml` is
+  unchanged.
+
+## Measured when scoped
+
+Read on 2026-11-28 from the Gate logs of 14 runs on `main` (46183812858, 46176586871, 46175527909,
+46161637007, 46153607043, 46149156929, 46142359420, 46127592566, 46126561902, 46099271892,
+46093637841, 46046198780, 46038775312, 46003449917): `a_view_is_answered_through_the_instance_ingress`
+took 0.053 to 0.320 s. In run 46163083185, attempt 1 (job 141034523508), it was killed at 60.007 s
+while the other control tests took 1.07 to 4.13 s. Neither the test nor the fixture logs the instance
+start time; the per-test duration bounds it from above.
+
+Worst-case waits per test today, each blocking step at its full bound (`STARTUP` 60 s, `ANSWER`
+10 s): `a_view_is_answered_through_the_instance_ingress` 220 s; `a_state_change_is_streamed` 81 s;
+`the_deployment_answer_validates_against_its_schema` and
+`the_stream_carries_one_sample_per_instance_per_period` about 70 s; the two refusal tests 60 s; in
+`adversary_control.rs` two ingress tests 160 s and one frame test 73.1 s.
+
+`Running` is set when the process is spawned (`crates/spindle-control/src/control.rs:577`), so
+`until_every_instance_is(.., "Running")` passes on its first poll unless the launch failed; the wait
+for readiness is the ingress loop. `free_address` (`crates/spindle-control/src/control.rs:158`) binds
+port 0 and drops the listener, so with 8 test threads another test can bind that port first.
+
+## Scope
+
+- `crates/spindle-control/tests/spindle-control/control.rs` (cited): `STARTUP`, `ANSWER`,
+  `until_every_instance_is`, `Stream::open`, `Stream::next`, `request`, the ingress loop.
+- `crates/spindle-control/tests/spindle-control/adversary_control.rs` (inferred): the same constants
+  and loops.
+- `crates/spindle-control/src/bin/spindle-control-fixture.rs` (inferred): a `start_after_ms`
+  setting beside `exit_after_ms`, read from `SPINDLE_SETTING_*`.
+- `crates/spindle-control/src/control.rs` (inferred): `free_address`, only if the port race is the
+  cause.
+
+## Decided when scoped
+
+- D1: `adversary_control.rs` is in scope; its tests are control tests under the same 60 s kill.
+- D2: one budget per test, 45 s, with startup waits at most 25 s and each request at most 10 s,
+  clipped to the time left; the 60 s kill stays.
 
 ## Notes
 
-Filed as a backlog draft from a finding while releasing 0.28.0. It enters no wave until accepted.
+Filed as a backlog draft from a finding while releasing 0.28.0. Taken into wave 36 as a test-budget
+fix under the host operator's standing rule (budget fixes first).
