@@ -475,10 +475,27 @@ impl<L: Log> LogStore<L> {
     }
 
     /// Appends `group` in one transaction, under the store's fence where it has one.
+    ///
+    /// A fenced write whose commit outcome is unknown ([`EventLogError::UnknownCommit`]), as one
+    /// whose database session the server ended before its `COMMIT` reached it (a leader paused
+    /// there past the store's idle timeout), sends the same group again, once, to resolve it. The
+    /// event store locks the group's idempotency key before it reads the key's record, so that
+    /// second attempt waits until the first transaction has ended, and then answers the group as
+    /// landed where the first committed; where it did not, the fence reads the lease row, so a
+    /// write whose lease another process took meanwhile is refused by it and lands nothing, and
+    /// one whose lease is still held lands now, once. Any other answer leaves the outcome unknown.
     fn grouped(&self, group: &AppendGroup) -> Result<AppendGroupResult, EventLogError> {
-        match &self.fence {
-            Some(fence) => self.call(self.log.append_group_guarded(group, Arc::clone(fence))),
-            None => self.call(self.log.append_group(group)),
+        let Some(fence) = &self.fence else {
+            return self.call(self.log.append_group(group));
+        };
+        match self.call(self.log.append_group_guarded(group, Arc::clone(fence))) {
+            Err(EventLogError::UnknownCommit) => {
+                match self.call(self.log.append_group_guarded(group, Arc::clone(fence))) {
+                    resolved @ (Ok(_) | Err(EventLogError::GuardRefused { .. })) => resolved,
+                    Err(_) => Err(EventLogError::UnknownCommit),
+                }
+            }
+            answered => answered,
         }
     }
 
