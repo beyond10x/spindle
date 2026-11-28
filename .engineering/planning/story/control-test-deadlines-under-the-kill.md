@@ -8,6 +8,8 @@ relations:
 - serves: vision:spindle
 scope:
 - confidence: inferred
+  path: CHANGELOG.md
+- confidence: inferred
   path: crates/spindle-control/src/bin/spindle-control-fixture.rs
 - confidence: inferred
   path: crates/spindle-control/src/control.rs
@@ -15,7 +17,7 @@ scope:
   path: crates/spindle-control/tests/spindle-control/adversary_control.rs
 - confidence: cited
   path: crates/spindle-control/tests/spindle-control/control.rs
-revision: 3
+revision: 4
 ---
 ## Outcome
 
@@ -46,11 +48,13 @@ TIMEOUT with no assertion message, and the log does not say which step waited.
 - With the instance start delayed past a short deadline in a test double (a fixture setting that
   delays the ingress bind), the test fails within 5 s with a message naming the step, `pad-0`'s
   state from `/api/deployment` and the end of its console log, not a nextest TIMEOUT.
-- The CI failure is diagnosed. The measurement is done (see `## Measured when scoped`): over 14 Gate
-  runs the test took 0.053 to 0.320 s, and the failed attempt was a hang at 60.007 s, not a slow
-  start. The hypothesis named there (`free_address` hands out a port that another test can take
-  before the fixture binds it) is tested: it is fixed with a test that shows the collision, or this
-  story records the run that rules it out.
+- The port-race hypothesis of `## Measured when scoped` is tested by a test that forces the
+  collision: a listener takes the port between `free_address` and the fixture's bind, and the
+  control test fails within its budget with a message naming the step and the fixture's failure,
+  not a nextest TIMEOUT. If the race is the cause, `free_address` is changed so the forced
+  collision no longer fails the deployment, that test is green, and `CHANGELOG.md` gets a `Fixed`
+  bullet. If it is not, `## Notes` of this story records the measured cause candidate and the
+  budget that turns any later hang into a named failure.
 - No test is added to the PostgreSQL lane; each test ends within 60 s; `.config/nextest.toml` is
   unchanged.
 
@@ -83,7 +87,7 @@ port 0 and drops the listener, so with 8 test threads another test can bind that
 - `crates/spindle-control/src/bin/spindle-control-fixture.rs` (inferred): a `start_after_ms`
   setting beside `exit_after_ms`, read from `SPINDLE_SETTING_*`.
 - `crates/spindle-control/src/control.rs` (inferred): `free_address`, only if the port race is the
-  cause.
+  cause; then `CHANGELOG.md` (`Fixed`) too.
 
 ## Decided when scoped
 

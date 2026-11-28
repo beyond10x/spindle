@@ -9,9 +9,13 @@ relations:
 scope:
 - confidence: inferred
   path: CHANGELOG.md
+- confidence: inferred
+  path: crates/spindle-cli/src/database.rs
+- confidence: inferred
+  path: crates/spindle-cli/src/serve.rs
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/adversary_w31_u6.rs
-revision: 3
+revision: 4
 ---
 ## Outcome
 
@@ -38,13 +42,19 @@ errors, or which of two events (the lost lease, the ended session), the leader s
 
 ## Acceptance
 
-- The cause is named with `file:line`: where the leader maps an ended write session to `500` or
-  `503`, and whether the answer depends on an order of events.
-- If the product answers `500` for a command whose write session the server ended after its lease
-  was lost, it answers `503` after the change, and a test that ran red before the change shows it.
+- The cause is named with `file:line`, in the unit's commit body and in this story's `## Notes`:
+  where the leader maps an ended write session to `500` or `503`, and which order of events gives
+  `500`.
+- Before the change there is a red state that does not depend on chance: either a test that forces
+  that order (for example the leader resumes and sees the write's error before it finds the lease
+  lost) and is answered `500` on every run, or, where the order cannot be forced, the failure count
+  of the unchanged test over N runs alone through the pool, above 0, with N recorded.
+- After the change the forcing test, if there is one, is answered `503` on every run, and the
+  test of the Outcome fails 0 times in 30 runs alone through the pool.
 - The test keeps `assert_eq!(status, 503)`; no assertion is widened to accept `500`.
-- Run alone 30 times through the pool, the test fails 0 times after the change; the count before the
-  change is recorded.
+- The idle-timeout path also answers `503`: the check is
+  `postgres::replicas::a_leader_paused_inside_a_write_is_taken_over_whole_within_the_lease_and_the_idle_timeout`,
+  unchanged, green on the lane.
 - The test ends within 15 s on the lane (the lane's per-test check) and within 6 s locally; the lane
   stays within its 100 s bound; no bound, timeout, thread count or shard is changed and no test is
   ignored.
@@ -53,8 +63,13 @@ errors, or which of two events (the lost lease, the ended session), the leader s
 
 - `crates/spindle-cli/tests/spindle-cli/adversary_w31_u6.rs` (cited): the test at line 1654 and its
   helpers.
-- The leader's answer for a write whose session ended (inferred): in `crates/spindle-host` or
-  `crates/spindle-kernel`, and `CHANGELOG.md` under `Fixed` only if product behaviour changes.
+- The leader's answer for a fenced or unconfirmed write (inferred): `crates/spindle-cli/src/database.rs`
+  (`Kept::confirmed`, `Kept::fenced`, lines 1138-1170) and `crates/spindle-cli/src/serve.rs` (the
+  `serve_with_unless` call that answers `503` with `LEASE_LOST`, lines 811-820); `CHANGELOG.md` under
+  `Fixed` only if product behaviour changes.
+- Not touched: `crates/spindle-cli/src/cli.rs` and `website/docs/reference/cli.md`, which U2 of
+  wave 36 changes. If a help line in `cli.rs` turns out to need a change, it lands after U2 as a
+  follow-up.
 
 ## Notes
 

@@ -28,15 +28,17 @@ difference from 9a6bb69c is the release commit. Each story's `## Scope` holds it
 
 | unit | story | lands on |
 |---|---|---|
-| U1 | `story:control-test-deadlines-under-the-kill` | `crates/spindle-control/tests/spindle-control/`, the fixture binary, maybe `free_address` |
-| U2 | `story:toolchain-install` | `crates/spindle-cli/src/{cli,main,toolchain}.rs`, its tests, `build.rs`, `Cargo.lock`, `spindle-docs`, generated docs, `README.md`, `AGENTS.md`, `CHANGELOG.md` |
-| U3 | `story:paused-leader-answer-steady` | `crates/spindle-cli/tests/spindle-cli/adversary_w31_u6.rs`, maybe the leader's answer in `spindle-host` or `spindle-kernel`, `CHANGELOG.md` |
+| U1 | `story:control-test-deadlines-under-the-kill` | `crates/spindle-control/tests/spindle-control/`, the fixture binary; `free_address` and `CHANGELOG.md` only if the port race is the cause |
+| U2 | `story:toolchain-install` | `crates/spindle-cli/src/{cli,main,toolchain}.rs`, its tests, `build.rs`, `Cargo.toml`, `Cargo.lock`, `spindle-docs`, generated docs, `README.md`, `AGENTS.md`, `CHANGELOG.md` |
+| U3 | `story:paused-leader-answer-steady` | `crates/spindle-cli/tests/spindle-cli/adversary_w31_u6.rs`; maybe `crates/spindle-cli/src/database.rs` and `serve.rs`, and `CHANGELOG.md`; never `cli.rs` or `cli.md` |
 
-The three are built in parallel. `aep plan artifact waves` finds one collision among them:
-`CHANGELOG.md` (inferred) for U2 and U3, an append under `## [Unreleased]`. Merge order U1, U3, U2;
-U2 merges `CHANGELOG.md` keeping both sides. U3 started before activation, on
-`unit/w36-paused-answer` forked from `main` at b45ba333 (wave 35); it merges into `wave/36` like the
-others.
+The three are built in parallel. Checked with `aep plan artifact waves --status draft`, keeping only
+the `collision:` lines whose two stories are both in this wave: the three share `CHANGELOG.md`
+(inferred for each), an append under `## [Unreleased]`, and nothing else. U2 and U3 both touch
+`crates/spindle-cli` but no common file: U3 leaves `cli.rs` and the generated `cli.md` to U2. Merge
+order U1, U3, U2; each later merge keeps both sides of `CHANGELOG.md`. U3 started before activation,
+on `unit/w36-paused-answer` forked from `main` at b45ba333 (wave 35); it merges into `wave/36` like
+the others.
 
 ## Gate
 

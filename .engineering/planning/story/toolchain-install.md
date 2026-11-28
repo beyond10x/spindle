@@ -58,15 +58,33 @@ the same through `ess specify toolchain install|list|which`.
 
 ## Acceptance
 
-- `toolchain install <version>` against a recorded release page (a local stub, no network in the
-  test step): the archive for the host target is fetched, a wrong `SHA256SUMS` entry is refused with
-  exit 1 naming the asset, a matching one is cached; a second install of the same version fetches
-  nothing.
-- `toolchain list` prints the cached versions, oldest first; `toolchain which` names the version and
-  its reason.
-- An unknown version or a target with no archive exits 1 naming what is missing.
-- `website/docs/reference/cli.md` is regenerated; each test ends within 60 s; no PostgreSQL-lane
-  test.
+Every line runs against a recorded release directory given as a `file://` base (D5), a private
+cache directory and a POSIX sh stub `cosign` on a private `PATH`; no network in the test step.
+
+- `toolchain install <version>` of a signed release (0.29.0 or later): the archive for the host
+  target is fetched, its `SHA256SUMS` entry matches, the stub `cosign` is called on the archive and
+  on `SHA256SUMS` with the release workflow's identity and issuer (D6) and exits 0, and the binary is
+  cached at `<X.Y.Z>/b10x-spindle`; exit 0.
+- A wrong `SHA256SUMS` entry is refused with exit 1 naming the asset; nothing is cached.
+- A bundle the stub `cosign` does not verify is refused with exit 1 naming the asset; nothing is
+  cached.
+- A signed release with no `cosign` on `PATH` is refused with exit 1 naming `cosign`; nothing is
+  cached (D7).
+- A release before 0.29.0 with no bundle is cached, one line of the output names the missing
+  signature, and the exit code is 2. A release of 0.29.0 or later with no bundle for its archive is
+  refused with exit 1 naming the asset; nothing is cached (D8).
+- A second install of a cached version exits 0 after the recorded release directory has been
+  removed, so it fetched nothing.
+- With a project file pinning a version, `toolchain install` with no `<version>` installs the pinned
+  one; with a `<version>` it installs that one (D1).
+- With a project file pinning a version, `toolchain which` names that version and the file; with a
+  `<version>` given as well, it names the given version and `the argument` as its reason (D1, D9).
+- `toolchain list` prints the cached versions oldest first (0.9.0 before 0.29.0), and `list` and
+  `which` mark a release cached without a signature as unsigned (D8).
+- An unknown version, or a target with no archive, exits 1 naming what is missing.
+- A plain `http://` base in `SPINDLE_TOOLCHAIN_BASE_URL` is refused with exit 1 naming the URL (D5).
+- `website/docs/reference/cli.md` is regenerated and `task docs-check` passes; each test ends within
+  60 s; no PostgreSQL-lane test.
 
 ## Notes
 
@@ -84,13 +102,8 @@ Answered by the requesting consumer on 2026-11-28:
   release that publishes a signature (0.29.0 and later); a release whose asset has no signature
   bundle is reported by name and does not pass silently.
 
-Acceptance lines for D1 and D2:
-
-- With a project file pinning a version, `toolchain which` names that version and the file; with
-  `<version>` given as well, it names the given version.
-- Against a recorded release that publishes `<asset>.sigstore.json`, a bundle that does not verify
-  is refused with exit 1 naming the asset; against a recorded release with no bundle, the command
-  names the missing signature in its output and its exit code says so.
+The requester's acceptance lines for D1 and D2 are in `## Acceptance`, with the exit codes of D7
+and D8.
 
 ## Scope
 
