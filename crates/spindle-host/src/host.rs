@@ -72,10 +72,12 @@ pub struct Ran {
     pub attempts: u32,
 }
 
-/// One command a tick or a binding invoked that did not execute. Nothing was written, and the
+/// One command a tick or a binding invoked that did not execute. Nothing was written, unless its
+/// store could not say whether the last attempt's commit landed ([`Failed::unknown`]), and the
 /// host does not run it again: a binding's command is given up after its last attempt
-/// (at most [`RETRY_ATTEMPTS`] for a binding that retries, else 1), and kept as a dead letter
-/// where its binding did not escalate it ([`Failed::dead_letter`]).
+/// (at most [`RETRY_ATTEMPTS`] for a binding that retries, else 1; always 1 where the outcome is
+/// unknown), and kept as a dead letter where its binding did not escalate it
+/// ([`Failed::dead_letter`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failed {
     /// The component that was to run it.
@@ -106,11 +108,15 @@ pub struct Failed {
     /// could not keep it ([`Store::keep_dead_letter`]): the store's reason. `None` where it was
     /// kept, and where it is no dead letter.
     pub not_kept: Option<String>,
+    /// Whether its store could not say whether the last attempt's commit landed
+    /// ([`StoreError::Unknown`]): its effect may have been written, so it was not tried again
+    /// and its dead letter is marked so ([`DeadLetter::unknown`]).
+    pub unknown: bool,
 }
 
 /// One command a tick or a binding invoked that the model refused: its outcome declares an error.
-/// Nothing was written, and the host does not run it again, as for [`Failed`]; it is kept as a
-/// dead letter alike ([`RefusedCommand::dead_letter`]).
+/// Nothing was written, and the host does not run it again after its last attempt, as for
+/// [`Failed`]; it is kept as a dead letter alike ([`RefusedCommand::dead_letter`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefusedCommand {
     /// The component that ran it.
@@ -1613,7 +1619,8 @@ impl Host {
     /// command runs with the input it was kept with, once, without its binding's retries or
     /// escalation, attributed to its binding as its first run was ([`Provenance::Binding`] with no
     /// trigger, or [`Provenance::Tick`] for a periodic binding's); a replay that is refused or
-    /// does not execute is kept as a new dead letter. `None`, and nothing runs, where no dead
+    /// does not execute is kept as a new dead letter, marked where its commit's outcome is unknown
+    /// ([`Failed::unknown`], [`DeadLetter::unknown`]). `None`, and nothing runs, where no dead
     /// letter with this id waits in that component: never kept, replayed already, forgotten by a
     /// reset, or no component of that name.
     ///
@@ -2660,12 +2667,12 @@ impl Host {
     /// retries (the envelope's `on_failure` is the sender's word), again at once after each
     /// attempt that is refused or does not execute and that the route answers with
     /// [`Failure::Retry`] ([`Route::answer`]: `on_failure: retry`, or the refusal's policy under
-    /// `on_refusal`), until one takes effect, the route drops one, or [`RETRY_ATTEMPTS`] were
-    /// made, each attempt counted on the receiving component. Where the route answers the last
-    /// attempt with [`Failure::Escalate`], the receiving component publishes the binding's
-    /// escalation event ([`Escalated`]). A command it reports as refused or not executed names
-    /// the command whose run in this host staged `envelope`; one delivered from another process
-    /// names none.
+    /// `on_refusal`), until one takes effect, the route drops one, one's commit outcome is unknown
+    /// ([`StoreError::Unknown`]: it may have landed), or [`RETRY_ATTEMPTS`] were made, each
+    /// attempt counted on the receiving component. Where the route answers the last attempt with
+    /// [`Failure::Escalate`], the receiving component publishes the binding's escalation event
+    /// ([`Escalated`]). A command it reports as refused or not executed names the command whose
+    /// run in this host staged `envelope`; one delivered from another process names none.
     fn invoke(&mut self, envelope: &Envelope, report: &mut Report) -> Result<(), HostError> {
         let route = self.answering.get(&envelope.binding).cloned();
         let staged = self.staged_by.remove(&(envelope.from.clone(), envelope.id));
@@ -2683,7 +2690,8 @@ impl Host {
     }
 
     /// Runs `command` once, or, when `route` is the binding's route and retries, again after each
-    /// attempt the route answers with [`Failure::Retry`], up to [`RETRY_ATTEMPTS`] in all; reports
+    /// attempt the route answers with [`Failure::Retry`], up to [`RETRY_ATTEMPTS`] in all, never
+    /// after one whose commit outcome is unknown ([`Failed::unknown`]); reports
     /// the attempt that took effect, or the last one, a refused or failed one as caused by the
     /// command `staged` names, and, where `route` answers that last one with
     /// [`Failure::Escalate`], publishes its escalation event from `component`
@@ -2746,8 +2754,12 @@ impl Host {
                 Ok(Executed { outcome, .. }) => Some(Some(outcome.as_str())),
                 Err(_) => Some(None),
             };
+            // A commit whose outcome is unknown may have landed: the command is not sent again,
+            // whatever its route says (story:unknown-commit-in-seed-and-retries, D1 A). Every
+            // other error, and an escalation, is answered as before.
+            let unknown = matches!(&result, Err(ExecuteError::Store(StoreError::Unknown(_))));
             let again = retried.filter(|route| {
-                refusal.is_some_and(|refusal| route.answer(refusal) == Failure::Retry)
+                !unknown && refusal.is_some_and(|refusal| route.answer(refusal) == Failure::Retry)
             });
             if again.is_some() && attempts < RETRY_ATTEMPTS {
                 continue;
@@ -2760,7 +2772,8 @@ impl Host {
                 Some((route, refusal.map(str::to_owned), escalation))
             });
             // The last attempt of a bound command that did not take effect and that its binding
-            // did not escalate: kept as a dead letter (story:dead-letters-kept-and-replayed).
+            // did not escalate: kept as a dead letter (story:dead-letters-kept-and-replayed),
+            // marked where its commit's outcome is unknown.
             let lettered = |outcome: Option<&str>, error: String| {
                 let binding = match &cause {
                     Cause::Tick { binding } | Cause::Delivered { binding } => binding,
@@ -2776,6 +2789,7 @@ impl Host {
                     outcome: outcome.map(str::to_owned),
                     error,
                     attempts,
+                    unknown,
                 })
             };
             match result {
@@ -2828,6 +2842,7 @@ impl Host {
                         attempts,
                         dead_letter,
                         not_kept,
+                        unknown,
                     });
                 }
             }
@@ -2938,6 +2953,7 @@ impl Host {
                 attempts: 0,
                 dead_letter: None,
                 not_kept: None,
+                unknown: false,
             }));
     }
 

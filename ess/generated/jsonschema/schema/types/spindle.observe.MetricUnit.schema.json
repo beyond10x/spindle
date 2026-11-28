@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.MetricUnit.schema.json",
+  "$ref": "#/$defs/spindle.observe.MetricUnit",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:bed58c24dadd018d80fcb91d9d65ee999a12c8b5d44f820d0178f38cf65b9505",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.MetricUnit": {
+      "title": "MetricUnit",
+      "description": "What one unit of a metric family's value is: `seconds`, `bytes`, `rows`, `envelopes`, `ticks` or `requests`; `none` for a family that counts things the other units do not name, such as commands, events or resets.",
+      "x-ess-name": "spindle.observe.MetricUnit",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "seconds",
+        "bytes",
+        "rows",
+        "envelopes",
+        "ticks",
+        "requests",
+        "none"
+      ]
+    }
+  }
+}

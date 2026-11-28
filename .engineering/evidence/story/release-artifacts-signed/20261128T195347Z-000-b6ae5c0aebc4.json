@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T19:53:47Z",
+  "actor": "human:operator",
+  "artifact": "story:release-artifacts-signed",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "release 0.29.0 (run 46176783017): every job green; on this host cosign 3.1.6 (sha256 checked) verify-blob and gh attestation verify on all 8 assets, cosign verify and gh attestation verify on the image ghcr.io/beyond10x/spindle:0.29.0, 18 of 18 passed, signer release.yml at refs/tags/0.29.0."
+  }
+}

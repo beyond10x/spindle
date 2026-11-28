@@ -275,6 +275,10 @@
           "description": "The qualified name of the command.",
           "type": "string"
         },
+        "committed": {
+          "$ref": "#/$defs/spindle.observe.DeadLetterCommitted",
+          "description": "`unknown` where the store could not say whether the last attempt's commit landed, as a PostgreSQL commit whose deadline fired after COMMIT was sent: the command may have been written, so it was not retried, and an operator checks before replaying it. Absent for every other dead letter, whose command wrote nothing."
+        },
         "component": {
           "description": "The component that accepts the command and keeps the dead letter.",
           "type": "string"
@@ -314,6 +318,16 @@
       ],
       "x-ess-kind": "struct",
       "x-ess-name": "spindle.observe.DeadLetter"
+    },
+    "spindle.observe.DeadLetterCommitted": {
+      "description": "Whether a dead letter's command may have been written. `unknown`: the store could not say whether its last attempt's commit landed, as `{\"committed\": \"unknown\"}` answers a command whose commit outcome is unknown.",
+      "enum": [
+        "unknown"
+      ],
+      "title": "DeadLetterCommitted",
+      "type": "string",
+      "x-ess-kind": "enum",
+      "x-ess-name": "spindle.observe.DeadLetterCommitted"
     },
     "spindle.observe.DeadLetters": {
       "additionalProperties": false,
@@ -602,30 +616,38 @@
     },
     "spindle.observe.MetricFamily": {
       "additionalProperties": false,
-      "description": "One metric family `GET /__spindle/metrics` exposes in the Prometheus text format, by its name, type and label names. The exposition's `# HELP` line is `summary`.",
+      "description": "One metric family `GET /__spindle/metrics` exposes in the Prometheus text format, by its name, type and label names, and what it measures: where in the run (`level`) and in what (`unit`). The exposition's `# HELP` line is `summary`.",
       "properties": {
         "kind": {
           "$ref": "#/$defs/spindle.observe.MetricKind"
         },
         "labels": {
-          "description": "The label names every sample of the family carries, in order.",
+          "description": "The label names every sample of the family carries, in order. A family whose labels all come from `spindle.observe.MetricLabel` has its cardinality bounded by the model.",
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "level": {
+          "$ref": "#/$defs/spindle.observe.MetricLevel"
         },
         "name": {
           "type": "string"
         },
         "summary": {
           "type": "string"
+        },
+        "unit": {
+          "$ref": "#/$defs/spindle.observe.MetricUnit"
         }
       },
       "required": [
         "name",
         "kind",
         "labels",
-        "summary"
+        "summary",
+        "level",
+        "unit"
       ],
       "title": "MetricFamily",
       "type": "object",
@@ -643,6 +665,41 @@
       "type": "string",
       "x-ess-kind": "enum",
       "x-ess-name": "spindle.observe.MetricKind"
+    },
+    "spindle.observe.MetricLevel": {
+      "description": "Where in a served run a metric family measures. `ingress`: the listener and its router, and the observe routes. `admission`: what the ingress decides before the model runs. `command`: the kernel executing a command. `store`: a component's store and the rows and events it holds. `view`: a view read. `binding`: an event binding and the commands it invokes. `external`: an external cause a command asks about. `timer`: a periodic binding. `queue`: a queue an envelope waits in. `deployment`: the placed components of a run.",
+      "enum": [
+        "ingress",
+        "admission",
+        "command",
+        "store",
+        "view",
+        "binding",
+        "external",
+        "timer",
+        "queue",
+        "deployment"
+      ],
+      "title": "MetricLevel",
+      "type": "string",
+      "x-ess-kind": "enum",
+      "x-ess-name": "spindle.observe.MetricLevel"
+    },
+    "spindle.observe.MetricUnit": {
+      "description": "What one unit of a metric family's value is: `seconds`, `bytes`, `rows`, `envelopes`, `ticks` or `requests`; `none` for a family that counts things the other units do not name, such as commands, events or resets.",
+      "enum": [
+        "seconds",
+        "bytes",
+        "rows",
+        "envelopes",
+        "ticks",
+        "requests",
+        "none"
+      ],
+      "title": "MetricUnit",
+      "type": "string",
+      "x-ess-kind": "enum",
+      "x-ess-name": "spindle.observe.MetricUnit"
     },
     "spindle.observe.NodeKind": {
       "description": "What one node of the topology stands for. `ingress`: the run's router, one per listener. `specification`: one loaded specification. `domain`: a domain of a specification. `command`, `view`, `event`: one declared in a domain. `external`: one external cause of a command's outcome. `binding`: one event or periodic binding, the channel an event travels.",
@@ -1143,7 +1200,7 @@
       "description": "The answer of `GET /__spindle/seed`, with or without `--observe` and without the host's thread: the state of the seed run under way, or of the last one, and its counts, that run's alone, as the seed's end line prints them. A reset with no world starts a new seed run, which reads `running` from before the reset empties the stores, with its own counts, until it ends. On a run without a seed only `state` is given, `none`.",
       "properties": {
         "already_there": {
-          "description": "Entries an outcome declared `existing_instance:` answered, or whose request id an earlier applied or already-there entry carried.",
+          "description": "Entries an outcome declared `existing_instance:` answered, or whose request id an earlier applied, already-there or unknown-outcome entry carried.",
           "type": "integer"
         },
         "applied": {
@@ -1163,7 +1220,7 @@
           "type": "integer"
         },
         "rejected": {
-          "description": "Entries that did not run: the host or the kernel refused them before an outcome. A seed run that ends with one stops the run with exit 1.",
+          "description": "Entries that did not run: the host or the kernel refused them before an outcome; and entries whose outcome the store reported as unknown, which may have been written and are recorded done, not sent again by a run that keeps a seed record. A seed run that ends with one stops the run with exit 1.",
           "type": "integer"
         },
         "sent": {
@@ -1582,8 +1639,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:b981cfadfb7a79fa6d778afc0a36cc1c97e4d0037a83d7beec80f632b5cf837e",
-    "source_digest": "b6f0694e443b747d92db8242928bd4e79f4d3dd633544c41b9a5db337c14ad11",
+    "contract_digest": "slice-sha256/2:43246f88e7ca626f5ad2cfd0c3e4d1cd39d6ac11582e2cbe4858ea2d19e1eb26",
+    "source_digest": "d1aa64ae4ffc32369512d94dba4cb6389596b48ae62d41ab4e3723c9643cf377",
     "specification_version": "v1",
     "system": "spindle"
   }

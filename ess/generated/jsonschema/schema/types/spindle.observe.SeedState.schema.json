@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:5f556acdf9b70f779ec911cfb900d9a571bcf590a0991279420c449e0458ace9",
+    "contract_digest": "slice-sha256/2:46fa334174a155c5cfdb047e0564c59ba045764e28faa0f3be2d7ac86aa341ff",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -36,7 +36,7 @@
           "type": "integer"
         },
         "already_there": {
-          "description": "Entries an outcome declared `existing_instance:` answered, or whose request id an earlier applied or already-there entry carried.",
+          "description": "Entries an outcome declared `existing_instance:` answered, or whose request id an earlier applied, already-there or unknown-outcome entry carried.",
           "type": "integer"
         },
         "refused": {
@@ -44,7 +44,7 @@
           "type": "integer"
         },
         "rejected": {
-          "description": "Entries that did not run: the host or the kernel refused them before an outcome. A seed run that ends with one stops the run with exit 1.",
+          "description": "Entries that did not run: the host or the kernel refused them before an outcome; and entries whose outcome the store reported as unknown, which may have been written and are recorded done, not sent again by a run that keeps a seed record. A seed run that ends with one stops the run with exit 1.",
           "type": "integer"
         }
       },

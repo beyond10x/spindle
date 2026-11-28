@@ -863,15 +863,16 @@ mod postgres {
         prefix: &'static str,
         stop: Arc<std::sync::atomic::AtomicBool>,
     ) -> std::thread::JoinHandle<Vec<(String, u16)>> {
-        fire_for(address, prefix, stop, ANSWER)
+        fire_for(address, prefix, stop, ANSWER, Duration::from_millis(20))
     }
 
-    /// [`fire`], each command waiting up to `wait` for its answer.
+    /// [`fire`], each command waiting up to `wait` for its answer and the next sent `gap` after it.
     fn fire_for(
         address: SocketAddr,
         prefix: &'static str,
         stop: Arc<std::sync::atomic::AtomicBool>,
         wait: Duration,
+        gap: Duration,
     ) -> std::thread::JoinHandle<Vec<(String, u16)>> {
         std::thread::spawn(move || {
             let mut answers = Vec::new();
@@ -899,7 +900,7 @@ mod postgres {
                 if status == 0 {
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(20));
+                std::thread::sleep(gap);
             }
             answers
         })
@@ -1613,45 +1614,41 @@ mod postgres {
         }
     }
 
-    /// Whether the leader process `pid` has a database session inside a transaction that was
-    /// given a transaction id over 150 ms ago. The session is found by the locks it holds on the
-    /// tables of the leader's schema, read from the process's environment
-    /// (`SPINDLE_SETTING_DATABASE_SCHEMA`), which only the leader writes in a case: the lookup
-    /// holds wherever the database runs, a cluster on this host or a container behind a port
-    /// mapping, which shows the server other client ports than this host's sockets have.
-    fn inside_a_write(pid: u32) -> bool {
-        let Ok(environ) = std::fs::read(format!("/proc/{pid}/environ")) else {
-            return false;
-        };
-        let Some(schema) = environ
+    /// The database sessions of the leader process `pid` inside a transaction that was given a
+    /// transaction id over 150 ms ago, their server process ids joined by commas, or `None` where
+    /// it has none. The sessions are found by the locks they hold on the tables of the leader's
+    /// schema, read from the process's environment (`SPINDLE_SETTING_DATABASE_SCHEMA`), which only
+    /// the leader writes in a case: the lookup holds wherever the database runs, a cluster on this
+    /// host or a container behind a port mapping, which shows the server other client ports than
+    /// this host's sockets have.
+    fn inside_a_write(pid: u32) -> Option<String> {
+        let environ = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+        let schema = environ
             .split(|byte| *byte == 0)
             .filter_map(|entry| std::str::from_utf8(entry).ok())
-            .find_map(|entry| entry.strip_prefix("SPINDLE_SETTING_DATABASE_SCHEMA="))
-            .map(str::to_owned)
-        else {
-            return false;
-        };
+            .find_map(|entry| entry.strip_prefix("SPINDLE_SETTING_DATABASE_SCHEMA="))?
+            .to_owned();
         sql_value(&format!(
-            "SELECT count(*) FROM pg_stat_activity activity WHERE activity.state = \
-             'idle in transaction' AND activity.backend_xid IS NOT NULL \
+            "SELECT string_agg(activity.pid::text, ',') FROM pg_stat_activity activity \
+             WHERE activity.state = 'idle in transaction' AND activity.backend_xid IS NOT NULL \
              AND activity.xact_start < now() - interval '150 ms' \
              AND EXISTS (SELECT 1 FROM pg_locks held JOIN pg_class class \
              ON class.oid = held.relation JOIN pg_namespace space \
              ON space.oid = class.relnamespace \
              WHERE held.pid = activity.pid AND space.nspname = '{schema}')"
         ))
-        .as_deref()
-            != Some("0")
     }
 
-    /// The paused leader's in-flight command, under the documented bound: a leader paused inside a
-    /// write holds its lease row until the store's 10 s idle timeout ends its transaction, so the
-    /// standby takes over within one lease, those 10 s and one ask (two thirds of the lease), from
-    /// the pause. Commands flow to the leader one after another, each waiting up to 30 s for its
-    /// answer; it is paused until a pause lands inside one of its writes. Once the old leader
-    /// resumes, the command it was writing is answered `503` (it lost the lease) and is not held;
-    /// every command it answered `201` is held at the new leader and none it answered otherwise;
-    /// the old leader exits 1.
+    /// The paused leader's in-flight command. Commands flow to the leader one after another, each
+    /// waiting up to 30 s for its answer; it is paused until a pause lands inside one of its
+    /// writes. The server then ends that write's session, as the store's idle timeout does 10 s
+    /// into the pause, and the standby takes over within one lease and one ask (two thirds of the
+    /// lease). The documented bound with the idle timeout itself, and the `503` it ends in, are
+    /// `postgres::replicas::a_leader_paused_inside_a_write_is_taken_over_whole_within_the_lease_and_the_idle_timeout`'s
+    /// (`story:postgres-lane-margin-ci`: waiting out those 10 s here took this case over its
+    /// 15 s). Once the old leader resumes, the command it was writing is answered `503` (it lost
+    /// the lease) and is not held; every command it answered `201` is held at the new leader and
+    /// none it answered otherwise; the old leader exits 1.
     #[test]
     #[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
     fn a_leader_paused_inside_a_write_answers_that_command_503_and_lands_nothing() {
@@ -1665,21 +1662,22 @@ mod postgres {
         let (status, answer) = leader.open("t1");
         assert_eq!(status, 201, "{answer}");
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // Each command is sent as soon as the last is answered, so the leader is inside a write
+        // most of the time and a pause lands in one within a few tries.
         let firing = fire_for(
             leader.address,
             "f",
             Arc::clone(&stop),
             Duration::from_secs(30),
+            Duration::ZERO,
         );
         let pid = leader.child.id();
-        let mut inside = false;
-        let mut paused = Instant::now();
+        let mut write = None;
         for attempt in 0..80_u64 {
             leader.signal(rustix::process::Signal::STOP);
-            paused = Instant::now();
             std::thread::sleep(Duration::from_millis(200));
-            if inside_a_write(pid) {
-                inside = true;
+            write = inside_a_write(pid);
+            if write.is_some() {
                 break;
             }
             leader.signal(rustix::process::Signal::CONT);
@@ -1687,24 +1685,32 @@ mod postgres {
             std::thread::sleep(Duration::from_millis(1 + attempt * 7 % 37));
         }
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        if !inside {
+        let Some(write) = write else {
             leader.signal(rustix::process::Signal::CONT);
             let answers = firing.join().expect("the commands were sent");
             panic!("no pause landed inside a write of the leader: {answers:?}");
-        }
-        // One lease, the store's 10 s idle timeout, one ask of the standby.
-        let bound = Duration::from_millis(2_000 + 10_000 + 1_334);
-        let took = standby.line_by(TOOK, paused + bound);
-        let after = paused.elapsed();
+        };
+        // The paused write's session ends, as the store's idle timeout ends it 10 s into the
+        // pause, and the lease row it locked is free.
+        sql(&[format!(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid IN ({write})"
+        )]);
+        let ended = Instant::now();
+        // One lease, one ask of the standby: the lease ran out by then, its last renewal before
+        // the pause.
+        let bound = Duration::from_millis(2_000 + 1_334);
+        let took = standby.line_by(TOOK, ended + bound);
+        let after = ended.elapsed();
         if !took {
             leader.signal(rustix::process::Signal::CONT);
         }
         assert!(
             took,
-            "the standby did not take over within {bound:?} of a pause inside a write: {}",
+            "the standby did not take over within {bound:?} of the end of a paused write's \
+             session: {}",
             standby.printed()
         );
-        eprintln!("took over {after:?} after the pause");
+        eprintln!("took over {after:?} after the paused write's session ended");
         assert!(!standby.has_line(RAN_OUT), "{}", standby.printed());
         standby.ready_by(Instant::now() + ANSWER);
         leader.signal(rustix::process::Signal::CONT);

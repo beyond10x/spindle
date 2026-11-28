@@ -19,8 +19,6 @@ use spindle_target::{ENV_LISTEN, ENV_PEER_PREFIX, ENV_SETTING_PREFIX, env_name};
 use crate::scaled::Scaled;
 use crate::{MATCH_STATE, OPEN_MATCH, REFUSED, SIGNALLED, signals};
 
-/// How long a component waits for its peers to listen and to link to it.
-const LINK_WITHIN: Duration = Duration::from_secs(30);
 /// How long between two attempts to reach a peer that does not listen yet.
 const RETRY: Duration = Duration::from_millis(10);
 /// How long the table, having won, waits for its peers to close their links.
@@ -37,6 +35,8 @@ pub(crate) struct Playing<'a> {
     pub speed: u32,
     pub component: &'a str,
     pub listen: Option<SocketAddr>,
+    /// How long the component waits, in all, for its peers to listen and to link to it.
+    pub link_within: Duration,
 }
 
 /// The exit status of a signal recorded in `signalled`, if one was.
@@ -141,7 +141,10 @@ fn linked(
     )?;
     out.flush()?;
 
-    let deadline = Instant::now() + LINK_WITHIN;
+    let link_within = playing.link_within;
+    // A bound too large for the clock sets none.
+    let deadline = Instant::now().checked_add(link_within);
+    let late = || deadline.is_some_and(|deadline| Instant::now() >= deadline);
     for (peer, address) in addresses {
         loop {
             if let Some(status) = signalled_status(signalled) {
@@ -149,9 +152,9 @@ fn linked(
             }
             match host.connect(peer, *address) {
                 Ok(()) => break,
-                Err(error) if Instant::now() >= deadline => {
+                Err(error) if late() => {
                     return Err(error).with_context(|| {
-                        format!("{peer} did not listen at {address} within {LINK_WITHIN:?}")
+                        format!("{peer} did not listen at {address} within {link_within:?}")
                     });
                 }
                 Err(_) => std::thread::sleep(RETRY),
@@ -166,9 +169,9 @@ fn linked(
         if let Some(status) = signalled_status(signalled) {
             return Ok(ExitCode::from(status));
         }
-        if Instant::now() >= deadline {
+        if late() {
             bail!(
-                "{component} has no link from {} within {LINK_WITHIN:?}",
+                "{component} has no link from {} within {link_within:?}",
                 unlinked.join(", ")
             );
         }

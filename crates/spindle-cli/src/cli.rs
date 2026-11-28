@@ -542,11 +542,16 @@ pub enum Command {
         /// are submitted one at a time in the file's order, each as its own actor and caller,
         /// between the requests the listener hands over, never through the listener. Each counts
         /// as applied, already there (an outcome the specification declares
-        /// `existing_instance:`, or a request id an earlier applied or already-there entry of this
-        /// start carried, not submitted again), refused (a declared refusing outcome) or rejected
-        /// (it did not run: the host or the kernel refused it before an outcome, such as
-        /// `not_granted`); each refusal and rejection is printed on stderr with the entry,
-        /// command, request id and error name, and the next entry is submitted. One line on
+        /// `existing_instance:`, or a request id an earlier applied, already-there or
+        /// unknown-outcome entry of this start carried, not submitted again), refused (a declared
+        /// refusing outcome) or rejected
+        /// (it did not run, the host or the kernel refusing it before an outcome, such as
+        /// `not_granted`; or its store could not say whether it ran). An entry whose store could
+        /// not say is recorded done, its request id remembered, and it is not sent again by a
+        /// run that keeps a seed record, since it may have been written. Each refusal and
+        /// rejection is printed on stderr with the entry, command, request id and error name, an
+        /// entry whose outcome is unknown at error level as one to check before sending it again,
+        /// and the next entry is submitted. One line on
         /// stderr gives the counts when the seed ends; with `--observe`, `GET /__spindle/metrics`
         /// has them as `spindle_seed_commands_total`, a rejected entry counted `refused` there.
         /// With or without `--observe`, `GET /__spindle/seed` answers `{"state": "running" |
@@ -558,7 +563,8 @@ pub enum Command {
         /// exits 1 once the end line is printed. Only where `run` serves HTTP. With `--state`,
         /// `seed.json` there records the seed file's digest, how many entries were sent and which
         /// of them were rejected, written after each: a restart with the same file sends the
-        /// rejected entries again, then those after the ones sent, remembering the request ids
+        /// rejected entries again, but not one whose outcome was unknown, which is recorded
+        /// done, then those after the ones sent, remembering the request ids
         /// of the entries sent before it, and prints that the seed already ran once every one is
         /// done; one with another file exits 1 before listening, naming both digests, unless the
         /// state holds no row. A state without `seed.json` gets the whole seed, then the record,
@@ -577,7 +583,8 @@ pub enum Command {
         /// process holds that lease. One schema holds one leased deployment. A
         /// store with rows and no record (seeded by an earlier release, or filled by `state
         /// move`) is taken as seeded: the record is written with every entry done and none is
-        /// sent. Otherwise nothing is recorded and every start sends the whole seed. `POST
+        /// sent. Otherwise nothing is recorded and every start sends the whole seed, an entry
+        /// whose outcome was unknown included. `POST
         /// /api/reset` drops the entries not yet sent; with no world it then records 0 entries done and submits the seed
         /// again, from its first entry, before it answers, its end line counting that run alone,
         /// and with a world it loads that world alone and records every entry done.
@@ -706,11 +713,13 @@ pub enum Command {
     /// component in this process instead, admitted on its own, its bindings carried over TCP: the
     /// environment binds `channel` to `tcp`. It listens on `--listen` (`SPINDLE_LISTEN`) for the
     /// links its peers open and connects to each component its events lead to at the address in
-    /// `SPINDLE_PEER_<COMPONENT>`, waiting up to 30 s for it to listen; a peer without one exits
-    /// 1 naming every such peer and variable, before anything runs. It prints
-    /// `{"component", "listening", "peers"}` once listening and waits up to 30 s more for a link
-    /// from each component whose events lead to it; a connection counts as one only once its
-    /// first message names both ends. Then it prints one JSON line per command it runs,
+    /// `SPINDLE_PEER_<COMPONENT>`, waiting for it to listen; a peer without one exits 1 naming
+    /// every such peer and variable, before anything runs. It prints
+    /// `{"component", "listening", "peers"}` once listening and waits for a link from each
+    /// component whose events lead to it; a connection counts as one only once its first message
+    /// names both ends. One bound, `--link-within` (the setting `link_within`, 30 s by default),
+    /// covers both, reaching the peers and their links: a peer not reached or not linked within it
+    /// exits 1 naming the peer. Then it prints one JSON line per command it runs,
     /// `{"ran", "cause", "outcome"}`. Each command's consequences on every process run before
     /// the next tick, so the match is the one a single process plays. The component that accepts
     /// `OpenMatch` opens the match, runs the tick, prints `{"view": <MatchState>}` after each and,
@@ -748,6 +757,18 @@ pub enum Command {
         /// The address the component listens on for its peers' links; only with `--component`.
         #[arg(long, env = "SPINDLE_LISTEN", requires = "component")]
         listen: Option<std::net::SocketAddr>,
+        /// How many seconds, at least 1, the component waits in all for its peers to listen and
+        /// for their links, one bound for both; a bound too large for the clock sets none. Read
+        /// from the setting `SPINDLE_SETTING_LINK_WITHIN` where the flag is not given. Only with
+        /// `--component`; ignored otherwise.
+        #[arg(
+            long,
+            value_name = "SECONDS",
+            env = "SPINDLE_SETTING_LINK_WITHIN",
+            default_value_t = 30,
+            value_parser = clap::value_parser!(u64).range(1..)
+        )]
+        link_within: u64,
     },
     /// Deploy a specification: place and launch every instance of a placement, collect what
     /// they send, and serve the read-only observe API and UI on 127.0.0.1 until SIGINT, SIGTERM

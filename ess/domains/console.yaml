@@ -180,8 +180,10 @@ types:
       summary: >-
         What the replayed command did. `ran`: it took effect, and what its events lead to ran
         after it. `refused`: an outcome that declares an error refused it. `failed`: the kernel
-        rejected it. A refused or failed replay is kept as a new dead letter.
-    variants: [ran, refused, failed]
+        rejected it. `unknown`: the store could not say whether its commit landed, so it may have
+        been written. A refused, failed or unknown replay is kept as a new dead letter, an unknown
+        one marked so.
+    variants: [ran, refused, failed, unknown]
 
   - name: spindle.console.ReplayAnswer
     kind: struct
@@ -208,11 +210,13 @@ types:
         type: spindle.console.ReplayResult
       - name: outcome
         type: Optional<String>
-        summary: The outcome the command took; absent where the kernel rejected it.
+        summary: >-
+          The outcome the command took; absent where the kernel rejected it or its outcome is
+          unknown.
       - name: dead_letter
         type: Optional<Integer>
         summary: >-
-          The id of the new dead letter a refused or failed replay is kept as, in the same
-          component; absent where the command ran.
+          The id of the new dead letter a refused, failed or unknown replay is kept as, in the
+          same component; absent where the command ran.
     invariants:
       - id >= 1

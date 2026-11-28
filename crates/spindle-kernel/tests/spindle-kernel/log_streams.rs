@@ -59,6 +59,7 @@ fn letter() -> DeadLetter {
         outcome: Some("busy".to_owned()),
         error: "depot.shipping.Busy".to_owned(),
         attempts: 5,
+        unknown: false,
     }
 }
 
@@ -201,5 +202,33 @@ fn a_dead_letter_survives_a_reopened_sqlite_file() {
     assert_eq!(
         reopened.dead_letters().expect("the letters read"),
         vec![(id, letter())]
+    );
+}
+
+/// A dead letter whose commit outcome was unknown keeps its mark in a reopened SQLite file; one
+/// without the mark is kept without the key, as a release before 0.29.0 kept and reads it
+/// (`story:unknown-commit-in-seed-and-retries`, D1 A).
+#[test]
+fn a_dead_letter_keeps_its_unknown_mark_in_a_reopened_sqlite_file() {
+    let marked = DeadLetter {
+        outcome: None,
+        error: "store".to_owned(),
+        attempts: 1,
+        unknown: true,
+        ..letter()
+    };
+    let unmarked = serde_json::to_value(letter()).expect("a letter serialises");
+    assert!(unmarked.get("unknown").is_none(), "{unmarked}");
+
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let path = directory.path().join("log.sqlite");
+    let id = {
+        let mut store = SqliteStore::open(&path).expect("SQLite opens");
+        store.keep_dead_letter(&marked).expect("the letter is kept")
+    };
+    let mut reopened = SqliteStore::open(&path).expect("SQLite opens again");
+    assert_eq!(
+        reopened.dead_letters().expect("the letters read"),
+        vec![(id, marked)]
     );
 }

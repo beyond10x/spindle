@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.MetricLabelKind.schema.json",
+  "$ref": "#/$defs/spindle.observe.MetricLabelKind",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:96ae60d4d4ffb74172cc89f735cd03733205c2b41e60e5c94a4e7a0475b2ed6d",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.MetricLabelKind": {
+      "title": "MetricLabelKind",
+      "description": "The values of the `kind` label of `spindle.observe.MetricLabel`: what its `name` names. `console`: a request to the console, which names nothing of the model; the `kind` label of `spindle_http_requests_total` writes it beside `command` and `view`.",
+      "x-ess-name": "spindle.observe.MetricLabelKind",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "entity",
+        "command",
+        "view",
+        "event",
+        "external",
+        "binding",
+        "console"
+      ]
+    }
+  }
+}

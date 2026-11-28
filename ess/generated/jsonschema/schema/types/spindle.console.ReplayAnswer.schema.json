@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:41c2ff30e4c6e246fafa12d3c7fadffd0ec8cb491b65ffb5bbe47bbb644e783d",
+    "contract_digest": "slice-sha256/2:fd58614d96e09f58c8522dbde0d8194a9146897d199b65d38070b1b2089d035a",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -33,11 +33,11 @@
           "$ref": "#/$defs/spindle.console.ReplayResult"
         },
         "outcome": {
-          "description": "The outcome the command took; absent where the kernel rejected it.",
+          "description": "The outcome the command took; absent where the kernel rejected it or its outcome is unknown.",
           "type": "string"
         },
         "dead_letter": {
-          "description": "The id of the new dead letter a refused or failed replay is kept as, in the same component; absent where the command ran.",
+          "description": "The id of the new dead letter a refused, failed or unknown replay is kept as, in the same component; absent where the command ran.",
           "type": "integer"
         }
       },
@@ -54,14 +54,15 @@
     },
     "spindle.console.ReplayResult": {
       "title": "ReplayResult",
-      "description": "What the replayed command did. `ran`: it took effect, and what its events lead to ran after it. `refused`: an outcome that declares an error refused it. `failed`: the kernel rejected it. A refused or failed replay is kept as a new dead letter.",
+      "description": "What the replayed command did. `ran`: it took effect, and what its events lead to ran after it. `refused`: an outcome that declares an error refused it. `failed`: the kernel rejected it. `unknown`: the store could not say whether its commit landed, so it may have been written. A refused, failed or unknown replay is kept as a new dead letter, an unknown one marked so.",
       "x-ess-name": "spindle.console.ReplayResult",
       "x-ess-kind": "enum",
       "type": "string",
       "enum": [
         "ran",
         "refused",
-        "failed"
+        "failed",
+        "unknown"
       ]
     }
   }

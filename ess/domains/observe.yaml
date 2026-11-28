@@ -525,7 +525,8 @@ types:
     naming:
       summary: >-
         One metric family `GET /__spindle/metrics` exposes in the Prometheus text format, by its
-        name, type and label names. The exposition's `# HELP` line is `summary`.
+        name, type and label names, and what it measures: where in the run (`level`) and in what
+        (`unit`). The exposition's `# HELP` line is `summary`.
     fields:
       - name: name
         type: String
@@ -533,9 +534,15 @@ types:
         type: spindle.observe.MetricKind
       - name: labels
         type: List<String>
-        summary: The label names every sample of the family carries, in order.
+        summary: >-
+          The label names every sample of the family carries, in order. A family whose labels
+          all come from `spindle.observe.MetricLabel` has its cardinality bounded by the model.
       - name: summary
         type: String
+      - name: level
+        type: spindle.observe.MetricLevel
+      - name: unit
+        type: spindle.observe.MetricUnit
 
   - name: spindle.observe.MetricFamilies
     kind: struct
@@ -544,6 +551,57 @@ types:
     fields:
       - name: families
         type: List<spindle.observe.MetricFamily>
+
+  - name: spindle.observe.MetricLevel
+    kind: enum
+    naming:
+      summary: >-
+        Where in a served run a metric family measures. `ingress`: the listener and its
+        router, and the observe routes. `admission`: what the ingress decides before the model
+        runs. `command`: the kernel executing a command. `store`: a component's store and the
+        rows and events it holds. `view`: a view read. `binding`: an event binding and the
+        commands it invokes. `external`: an external cause a command asks about. `timer`: a
+        periodic binding. `queue`: a queue an envelope waits in. `deployment`: the placed
+        components of a run.
+    variants: [ingress, admission, command, store, view, binding, external, timer, queue, deployment]
+
+  - name: spindle.observe.MetricUnit
+    kind: enum
+    naming:
+      summary: >-
+        What one unit of a metric family's value is: `seconds`, `bytes`, `rows`, `envelopes`,
+        `ticks` or `requests`; `none` for a family that counts things the other units do not
+        name, such as commands, events or resets.
+    variants: [seconds, bytes, rows, envelopes, ticks, requests, none]
+
+  - name: spindle.observe.MetricLabel
+    kind: enum
+    naming:
+      summary: >-
+        The label vocabulary of the metric families. `domain`: a domain by its qualified name.
+        `component`: a component the run places. `kind`: what `name` names, one of the fixed
+        values of `spindle.observe.MetricLabelKind`. `name`: the qualified name of an entity,
+        command, view, event, external cause or binding (a binding by its binding id); a series
+        whose `kind` is `console` carries no `name`, since a console request names nothing of
+        the model. No label value is an entity identity, an actor, a path value or anything else
+        the model does not declare, so a family whose labels all come from this vocabulary has
+        its cardinality bounded by the model. The series of a request to the console (their
+        `kind` is `console` where the family has that label) hold values Spindle defines in two
+        labels whose values otherwise come from the specification: `route` holds the console's
+        own path and `operation` holds `<METHOD> <path>`. The 18 families specified with the
+        vocabulary (`story:observe-label-vocabulary`) keep their own labels, some of them with
+        values Spindle defines, not the model: `carried`, `class`, `counted`, `failure`,
+        `method`, `mode`, `refusal`, `retried`, `source`, `status_class` and `timed`.
+    variants: [domain, component, kind, name]
+
+  - name: spindle.observe.MetricLabelKind
+    kind: enum
+    naming:
+      summary: >-
+        The values of the `kind` label of `spindle.observe.MetricLabel`: what its `name` names.
+        `console`: a request to the console, which names nothing of the model; the `kind` label
+        of `spindle_http_requests_total` writes it beside `command` and `view`.
+    variants: [entity, command, view, event, external, binding, console]
 
   - name: spindle.observe.NodeKind
     kind: enum
@@ -873,6 +931,15 @@ types:
       - attempts >= 1
       - attempts <= 5
 
+  - name: spindle.observe.DeadLetterCommitted
+    kind: enum
+    naming:
+      summary: >-
+        Whether a dead letter's command may have been written. `unknown`: the store could not say
+        whether its last attempt's commit landed, as `{"committed": "unknown"}` answers a command
+        whose commit outcome is unknown.
+    variants: [unknown]
+
   - name: spindle.observe.DeadLetter
     kind: struct
     naming:
@@ -920,6 +987,13 @@ types:
         summary: >-
           How many times it was run, the last included: more than 1 only where the binding
           retries; 1 for a replay that was kept again.
+      - name: committed
+        type: Optional<spindle.observe.DeadLetterCommitted>
+        summary: >-
+          `unknown` where the store could not say whether the last attempt's commit landed, as a
+          PostgreSQL commit whose deadline fired after COMMIT was sent: the command may have been
+          written, so it was not retried, and an operator checks before replaying it. Absent for
+          every other dead letter, whose command wrote nothing.
     invariants:
       - id >= 1
       - attempts >= 1
@@ -976,15 +1050,17 @@ types:
         type: Optional<Integer>
         summary: >-
           Entries an outcome declared `existing_instance:` answered, or whose request id an earlier
-          applied or already-there entry carried.
+          applied, already-there or unknown-outcome entry carried.
       - name: refused
         type: Optional<Integer>
         summary: Entries a declared refusing outcome answered.
       - name: rejected
         type: Optional<Integer>
         summary: >-
-          Entries that did not run: the host or the kernel refused them before an outcome. A seed
-          run that ends with one stops the run with exit 1.
+          Entries that did not run: the host or the kernel refused them before an outcome; and
+          entries whose outcome the store reported as unknown, which may have been written and
+          are recorded done, not sent again by a run that keeps a seed record. A seed run that
+          ends with one stops the run with exit 1.
 
   - name: spindle.observe.Readiness
     kind: struct

@@ -307,6 +307,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             speed,
             component: Some(component),
             listen,
+            link_within,
         } => component::play(&component::Playing {
             spec: &spec,
             environment: &environment,
@@ -315,6 +316,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             speed,
             component: &component,
             listen,
+            link_within: Duration::from_secs(link_within),
         }),
         Command::Play {
             spec,

@@ -53,7 +53,11 @@ pub struct SeedProgress {
     pub already_there: u64,
     /// Entries a declared refusing outcome answered.
     pub refused: u64,
-    /// Entries that did not run: the host or the kernel refused them before an outcome.
+    /// Entries that did not run: the host or the kernel refused them before an outcome; and
+    /// entries whose outcome the store reported as unknown, which may have been written and are
+    /// recorded done, not sent again by a run that keeps a seed record
+    /// (`story:unknown-commit-in-seed-and-retries`). A seed run that ends with one stops the run
+    /// with exit 1.
     pub rejected: u64,
 }
 

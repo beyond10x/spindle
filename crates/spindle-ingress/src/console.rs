@@ -668,9 +668,11 @@ fn stands(stands: Result<std::time::SystemTime, HostError>) -> Answer {
 
 /// What `GET /api/dead-letters` answers on the host's thread: `200` with `{"dead_letters": [...]}`,
 /// each dead letter the run keeps and no replay took ([`Host::dead_letters`]) as
-/// `{"id", "component", "binding", "event", "command", "outcome", "error", "attempts"}`, `event`
-/// and `outcome` left out where it has none (`spindle.observe.DeadLetters`); never a value of its
-/// input. `500` naming why where a store cannot be read.
+/// `{"id", "component", "binding", "event", "command", "outcome", "error", "attempts",
+/// "committed"}`, `event` and `outcome` left out where it has none, and `committed` `"unknown"`
+/// only where its store could not say whether its last attempt's commit landed
+/// (`spindle.observe.DeadLetters`, `story:unknown-commit-in-seed-and-retries`); never a value of
+/// its input. `500` naming why where a store cannot be read.
 pub fn dead_letters(host: &mut Host) -> Answer {
     match host.dead_letters() {
         Ok(letters) => Answer {
@@ -697,6 +699,9 @@ fn letter(kept: &Undelivered) -> Value {
     }
     entry.insert("error".to_owned(), json!(kept.letter.error));
     entry.insert("attempts".to_owned(), json!(kept.letter.attempts));
+    if kept.letter.unknown {
+        entry.insert("committed".to_owned(), json!("unknown"));
+    }
     Value::Object(entry)
 }
 
@@ -704,8 +709,10 @@ fn letter(kept: &Undelivered) -> Value {
 /// `{"component", "id"}` (`spindle.console.Replay`): the dead letter run once more
 /// ([`Host::replayed`]), and `200` with `{"component", "id", "command", "result", "outcome",
 /// "dead_letter"}` (`spindle.console.ReplayAnswer`) of the replay's own run: `result` `ran`,
-/// `refused` or `failed`, `outcome` the outcome it took where it took one, and `dead_letter` the
-/// id a refused or failed replay is kept as again. `400` for a body that names no component and
+/// `refused`, `failed`, or `unknown` where its store could not say whether its commit landed
+/// (`story:unknown-commit-in-seed-and-retries`), `outcome` the outcome it took where it took one,
+/// and `dead_letter` the id a refused, failed or unknown replay is kept as again, an unknown one
+/// marked so. `400` for a body that names no component and
 /// id; `404` where no dead letter with that id waits in that component; `500` where a store
 /// cannot be read or written.
 /// With the answer, every command a binding invoked on the way that did not execute.
@@ -750,7 +757,12 @@ pub fn replay(host: &mut Host, body: &[u8]) -> (Answer, Vec<Failed>) {
             Some(&refused.outcome),
             refused.dead_letter,
         ),
-        Attempted::Failed(failed) => (&failed.command, "failed", None, failed.dead_letter),
+        Attempted::Failed(failed) => (
+            &failed.command,
+            if failed.unknown { "unknown" } else { "failed" },
+            None,
+            failed.dead_letter,
+        ),
     };
     let mut answer = serde_json::Map::new();
     answer.insert("component".to_owned(), json!(component));

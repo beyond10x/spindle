@@ -8,10 +8,15 @@
 //! a time in the file's order, each as its own actor and caller, on the thread that runs every
 //! command, between the requests the listener hands over ([`Seeding::step`]). Each counts once as
 //! applied, already there (an outcome the specification declares `existing_instance:`, or a
-//! request id an earlier entry of the file carried that was applied or already there, which is not
-//! submitted again), refused (a declared refusing outcome) or rejected (a host or execute error:
-//! it did not run); either is logged and the next entry is submitted. A seed run that ends having
-//! rejected an entry marks the seed [failed](Seeding::failed), and the served run exits 1
+//! request id an earlier entry of the file carried that was applied, already there or of an
+//! unknown outcome, which is not submitted again), refused (a declared refusing outcome) or
+//! rejected (a host or execute error: it did not run); either is logged and the next entry is
+//! submitted. An entry whose store could not say whether its commit landed
+//! ([`StoreError::Unknown`]) may have been written: it is logged at error level as one to check
+//! before sending it again, counted rejected, and otherwise taken as done: its request id is
+//! remembered and the marker records it done, not rejected, so no start sends it again
+//! (`story:unknown-commit-in-seed-and-retries`, D5 A, D6 A). A seed run that ends having rejected
+//! an entry marks the seed [failed](Seeding::failed), and the served run exits 1
 //! (`story:run-fails-on-rejected-line`).
 //!
 //! A request id is remembered in memory, by this start: Spindle keeps no record of request ids
@@ -69,6 +74,7 @@ use ess_compiler::ir::{ResolvedCommand, ResolvedCondition};
 use serde_json::{Map, Value};
 use spindle_host::{Host, HostError, Report};
 use spindle_ingress::{Recorder, SeedCounts, SeedPhase, SeedProgress, SeedState};
+use spindle_kernel::{ExecuteError, StoreError};
 use spindle_spec::EssIr;
 
 use crate::log;
@@ -88,8 +94,8 @@ struct Entry {
     /// The caller's attributes, every required one of the actor's.
     #[serde(default)]
     caller: Option<Map<String, Value>>,
-    /// The entry's request id: an entry whose id an earlier applied or already-there entry
-    /// carried is not submitted again.
+    /// The entry's request id: an entry whose id an earlier applied, already-there or
+    /// unknown-outcome entry carried is not submitted again.
     request_id: String,
 }
 
@@ -175,6 +181,8 @@ pub(crate) const MARKER: &str = "seed.json";
 /// What [`MARKER`] holds: the digest of the seed file applied, how many of its entries, from the
 /// first, were sent, and which of those were rejected when last sent, each by its place in the
 /// file counted from 1. A rejected entry did not run, so it is not done: a restart sends it again.
+/// An entry whose outcome was unknown is recorded done, not rejected, since it may have been
+/// written; the format stays as it was (`story:unknown-commit-in-seed-and-retries`, D5 A).
 #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Recorded {
@@ -684,8 +692,9 @@ fn existing(ir: &EssIr, command: &str, outcome: &str) -> bool {
     })
 }
 
-/// A seed being submitted: the next entry, the request ids of the entries applied or already
-/// there so far in this seed run, its counts, and those of the runs before it in this start.
+/// A seed being submitted: the next entry, the request ids of the entries applied, already
+/// there or of an unknown outcome so far in this seed run, its counts, and those of the runs
+/// before it in this start.
 pub(crate) struct Seeding {
     seed: Seed,
     next: usize,
@@ -703,7 +712,8 @@ pub(crate) struct Seeding {
     holding: bool,
     ended: bool,
     /// How many entries of the seed run under way did not run: a host or execute error, never a
-    /// declared outcome (`story:run-fails-on-rejected-line`).
+    /// declared outcome (`story:run-fails-on-rejected-line`); and those whose outcome was unknown
+    /// ([`Became::Unknown`]), which may have been written.
     rejected: u64,
     /// Whether a seed run of this start ended having rejected an entry: the run then exits 1.
     failed: bool,
@@ -715,6 +725,10 @@ pub(crate) struct Seeding {
     retry: Vec<usize>,
     /// The entries before `next` whose last sending was rejected, which the marker records.
     rejected_at: BTreeSet<usize>,
+    /// Each line [`Seeding::step`] wrote of an entry, with its level and its `error` field, for
+    /// the unit tests.
+    #[cfg(test)]
+    told: Vec<(log::Level, String, String)>,
 }
 
 /// What became of one entry.
@@ -725,6 +739,14 @@ enum Became {
     Refused(String),
     /// It did not run: the host or the kernel refused it before an outcome.
     Rejected(String),
+    /// Its store could not say whether its commit landed ([`StoreError::Unknown`]): it may have
+    /// been written, so it is done and not sent again, and counted under `rejected`
+    /// (`story:unknown-commit-in-seed-and-retries`, D5 A, D6 A). The error's name, as a rejected
+    /// entry's, and the store's full text.
+    Unknown {
+        name: String,
+        text: String,
+    },
 }
 
 impl Seeding {
@@ -764,6 +786,8 @@ impl Seeding {
             marker,
             retry: rejected.iter().copied().collect(),
             rejected_at: rejected,
+            #[cfg(test)]
+            told: Vec::new(),
         };
         seeding.note();
         seeding
@@ -965,7 +989,8 @@ impl Seeding {
     /// refusal is printed with the entry's place, command, request id and error name; a command an
     /// entry's events led to that did not run is printed as `run` prints one a request led to.
     /// An entry the marker recorded rejected is sent again before the next one. Once the entry is
-    /// sent the marker counts it ([`MARKER`]), and records it rejected where it was.
+    /// sent the marker counts it ([`MARKER`]), and records it rejected where it was; one whose
+    /// outcome is unknown is printed at error level and recorded done.
     pub(crate) fn step(&mut self, host: &mut Host) {
         let index = if self.retry.is_empty() {
             self.next
@@ -985,8 +1010,9 @@ impl Seeding {
             Became::AlreadyThere
         } else {
             let became = submitted(host, entry, &self.seed.digest);
-            // Only an entry that left its effect in place answers for a later one with its id: a
-            // refused or rejected entry left nothing, so a repeat of it is submitted again.
+            // Only an entry that left its effect in place, or may have (its outcome unknown),
+            // answers for a later one with its id: a refused or rejected entry left nothing, so a
+            // repeat of it is submitted again.
             if !matches!(became, Became::Refused(_) | Became::Rejected(_)) {
                 self.submitted.insert(entry.request_id.clone());
             }
@@ -997,35 +1023,49 @@ impl Seeding {
         } else {
             self.rejected_at.remove(&index);
         }
-        match became {
-            Became::Applied => self.counts.applied += 1,
-            Became::AlreadyThere => self.counts.already_there += 1,
+        let told = match became {
+            Became::Applied => {
+                self.counts.applied += 1;
+                None
+            }
+            Became::AlreadyThere => {
+                self.counts.already_there += 1;
+                None
+            }
             Became::Refused(error) => {
                 self.counts.refused += 1;
-                log::warn(format!(
-                    "seed {} entry {place}: {} (request id {}) refused: {error}",
-                    self.seed.path.display(),
-                    entry.command,
-                    entry.request_id
-                ))
-                .field("command", entry.command.as_str())
-                .field("request_id", entry.request_id.as_str())
-                .field("error", error)
-                .write();
+                Some((log::Level::Warn, "refused", error.clone(), error))
             }
             Became::Rejected(error) => {
                 self.rejected += 1;
-                log::error(format!(
-                    "seed {} entry {place}: {} (request id {}) rejected: {error}",
-                    self.seed.path.display(),
-                    entry.command,
-                    entry.request_id
+                Some((log::Level::Error, "rejected", error.clone(), error))
+            }
+            Became::Unknown { name, text } => {
+                self.rejected += 1;
+                Some((
+                    log::Level::Error,
+                    "outcome unknown: it may have been written; check before sending it again",
+                    text,
+                    name,
                 ))
+            }
+        };
+        // The message says the error as the store said it; the `error` field names it, as
+        // `run --seed`'s help says (D-U3-r1 A).
+        if let Some((level, what, said, error)) = told {
+            let message = format!(
+                "seed {} entry {place}: {} (request id {}) {what}: {said}",
+                self.seed.path.display(),
+                entry.command,
+                entry.request_id
+            );
+            #[cfg(test)]
+            self.told.push((level, message.clone(), error.clone()));
+            log::line(level, message)
                 .field("command", entry.command.as_str())
                 .field("request_id", entry.request_id.as_str())
                 .field("error", error)
                 .write();
-            }
         }
         self.marked();
         self.note();
@@ -1108,6 +1148,14 @@ fn submitted(host: &mut Host, entry: &Entry, digest: &str) -> Became {
                 Became::Refused(error.name.clone())
             }
         }
+        Err(HostError::Execute { error, .. })
+            if matches!(*error, ExecuteError::Store(StoreError::Unknown(_))) =>
+        {
+            Became::Unknown {
+                name: error.kind().to_owned(),
+                text: error.to_string(),
+            }
+        }
         Err(HostError::Execute { error, .. }) => Became::Rejected(error.kind().to_owned()),
         Err(other) => Became::Rejected(other.to_string()),
     }
@@ -1116,12 +1164,22 @@ fn submitted(host: &mut Host, entry: &Entry, digest: &str) -> Became {
 /// Prints each command an entry's events led to that did not run, or that the model refused.
 fn downstream(report: &Report) {
     for failed in &report.failed {
+        // Its store could not say whether the commit landed: it may have run, and was not sent
+        // again (story:unknown-commit-in-seed-and-retries).
+        let ran = if failed.unknown {
+            "may have run"
+        } else {
+            "did not run"
+        };
         let mut line = log::warn(format!(
-            "{} did not run {}, which a seed entry led to: {}",
+            "{} {ran} {}, which a seed entry led to: {}",
             failed.component, failed.command, failed.error
         ))
         .field("component", failed.component.as_str())
         .field("command", failed.command.as_str());
+        if failed.unknown {
+            line = line.field("committed", "unknown");
+        }
         if let spindle_host::Cause::Delivered { binding } | spindle_host::Cause::Tick { binding } =
             &failed.cause
         {
@@ -1142,3 +1200,249 @@ fn downstream(report: &Report) {
         .write();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! A seed entry whose store cannot say whether its commit landed is recorded done and not
+    //! sent again; one whose store fails otherwise is recorded rejected and sent again, as before
+    //! (`story:unknown-commit-in-seed-and-retries`, D5 A, D6 A). The seed runs on the host's
+    //! fixture `notebooks` (one in-process component, `desk`), whose store is a memory store that
+    //! fails every write, on a `--state` directory's marker.
+
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use serde_json::Value;
+    use spindle_capability::Environment;
+    use spindle_host::{Host, ManualClock, Stores};
+    use spindle_ingress::SeedState;
+    use spindle_kernel::{Change, MemoryStore, Removal, Scan, Store, StoreError, Stored, Write};
+
+    use super::{MARKER, Record, Seeding, begin, load, recorded};
+    use crate::log::Level;
+
+    /// What eventlog's `UnknownCommit` reads, as the PostgreSQL store's deadline fires after
+    /// COMMIT.
+    const UNKNOWN: &str = "commit outcome unknown; reconnect and resolve the same command identity";
+    const SEED: &str = r#"[{"command": "desk.notebooks.OpenNotebook", "input": {"title": "Field notes"}, "request_id": "r-1"}]"#;
+
+    /// A memory store whose every write fails with the error `failing` makes, counting the
+    /// writes asked of it.
+    struct Failing {
+        inner: MemoryStore,
+        failing: fn() -> StoreError,
+        writes: Arc<AtomicUsize>,
+    }
+
+    impl Failing {
+        fn fail(&self) -> StoreError {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            (self.failing)()
+        }
+    }
+
+    impl Store for Failing {
+        fn load(&mut self, entity: &str, identity: &Value) -> Result<Option<Stored>, StoreError> {
+            self.inner.load(entity, identity)
+        }
+
+        fn commit(&mut self, _change: &Change) -> Result<(), StoreError> {
+            Err(self.fail())
+        }
+
+        fn commit_all(&mut self, _writes: &[Write]) -> Result<(), StoreError> {
+            Err(self.fail())
+        }
+
+        fn remove(&mut self, _removal: &Removal) -> Result<(), StoreError> {
+            Err(self.fail())
+        }
+
+        fn scan(&mut self, entity: &str) -> Result<Scan, StoreError> {
+            self.inner.scan(entity)
+        }
+    }
+
+    /// An environment whose only stores are `elsewhere`, which the host has none of its own for.
+    fn elsewhere() -> Environment {
+        Environment::parse(concat!(
+            "format = \"spindle-environment/1\"\n",
+            "name = \"elsewhere\"\n",
+            "os = \"linux\"\n",
+            "arch = \"x86_64\"\n",
+            "\n",
+            "[provides]\n",
+            "\"store.durable\" = [\"elsewhere\"]\n",
+            "\"store.ephemeral\" = [\"elsewhere\"]\n",
+            "\"identity.mint\" = [\"uuid-v4\"]\n",
+            "clock = [\"system\"]\n",
+            "channel = [\"in-process\"]\n",
+            "projection = [\"in-process\"]\n",
+        ))
+        .expect("the environment parses")
+    }
+
+    fn fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../spindle-host/tests/fixtures/notebooks")
+    }
+
+    /// One start of a run on the state `state` with the seed file `file`: a host whose store fails
+    /// every write with `failing`, counted in `writes`, and the seed submitted to the end.
+    fn started(
+        state: &Path,
+        file: &Path,
+        failing: fn() -> StoreError,
+        writes: &Arc<AtomicUsize>,
+    ) -> Seeding {
+        let ir = spindle_spec::load(&fixture())
+            .expect("the notebooks fixture compiles")
+            .ir;
+        let store = Failing {
+            inner: MemoryStore::default(),
+            failing,
+            writes: Arc::clone(writes),
+        };
+        let stores = Stores::from([("desk".to_owned(), Box::new(store) as Box<dyn Store>)]);
+        let mut host = Host::supplied(ir, &elsewhere(), Arc::new(ManualClock::new()), None, stores)
+            .unwrap_or_else(|error| panic!("the host opens on the supplied store: {error}"));
+        let seed = load(file, host.ir()).expect("the seed file is the model's");
+        let mut seeding = begin(
+            seed,
+            Record::State(state),
+            &mut host,
+            None,
+            SeedState::new(1),
+        )
+        .expect("the seed begins");
+        seeding.finish(&mut host, || false);
+        seeding
+    }
+
+    /// A `--state` directory and a seed file of one entry in it.
+    fn state() -> (tempfile::TempDir, PathBuf) {
+        // A unit test has no `CARGO_TARGET_TMPDIR`: the workspace's own `target/tmp`, which
+        // cargo makes for the integration tests.
+        let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+        std::fs::create_dir_all(&scratch).expect("the scratch directory");
+        let state = tempfile::tempdir_in(scratch).expect("a state directory");
+        let file = state.path().join("seed-file.json");
+        std::fs::write(&file, SEED).expect("the seed file is written");
+        (state, file)
+    }
+
+    #[test]
+    fn an_entry_whose_commit_is_unknown_is_done_and_not_sent_again() {
+        let (state, file) = state();
+        let writes = Arc::new(AtomicUsize::new(0));
+        let unknown = || StoreError::Unknown(UNKNOWN.to_owned());
+        let first = started(state.path(), &file, unknown, &writes);
+
+        assert_eq!(
+            writes.load(Ordering::SeqCst),
+            1,
+            "the entry reached the store"
+        );
+        let marker = recorded(&state.path().join(MARKER))
+            .expect("the marker reads")
+            .expect("a marker");
+        assert_eq!(marker.done, 1, "{marker:?}");
+        assert!(
+            marker.rejected.is_empty(),
+            "recorded done, not rejected: {marker:?}"
+        );
+        assert_eq!(first.rejected, 1, "counted under rejected");
+        assert_eq!(first.published.read().rejected, 1);
+        assert!(first.failed(), "the seed ends failed: the run exits 1");
+        let errors: Vec<&String> = first
+            .told
+            .iter()
+            .filter(|(level, _, _)| *level == Level::Error)
+            .map(|(_, message, _)| message)
+            .collect();
+        assert_eq!(errors.len(), 1, "{:?}", first.told);
+        assert!(
+            errors[0].contains("outcome unknown") && errors[0].contains("may have been written"),
+            "{errors:?}"
+        );
+        assert!(!errors[0].contains("rejected:"), "{errors:?}");
+
+        let second = started(state.path(), &file, unknown, &writes);
+        assert_eq!(
+            writes.load(Ordering::SeqCst),
+            1,
+            "the next start does not send it again"
+        );
+        assert_eq!(second.counts.sent, 0);
+        assert!(!second.failed());
+    }
+
+    /// The line of an entry whose outcome is unknown carries the error's name in its `error`
+    /// field, `store`, as every rejected line does and as `run --seed`'s help says; the store's
+    /// full text goes in its message (D-U3-r1 A).
+    #[test]
+    fn the_line_of_an_unknown_entry_names_its_error_by_name() {
+        let (state, file) = state();
+        let writes = Arc::new(AtomicUsize::new(0));
+        let unknown = || StoreError::Unknown(UNKNOWN.to_owned());
+        let seeding = started(state.path(), &file, unknown, &writes);
+
+        let lines: Vec<&(Level, String, String)> = seeding
+            .told
+            .iter()
+            .filter(|(level, _, _)| *level == Level::Error)
+            .collect();
+        assert_eq!(lines.len(), 1, "{:?}", seeding.told);
+        let (_, message, error) = lines[0];
+        assert_eq!(error, "store", "the error's name: {message}");
+        assert!(
+            message.ends_with(&format!(
+                "outcome unknown: it may have been written; check before sending it again: \
+                 store: {UNKNOWN}"
+            )),
+            "the message holds the store's full text: {message}"
+        );
+    }
+
+    #[test]
+    fn an_entry_rejected_otherwise_is_sent_again() {
+        let (state, file) = state();
+        let writes = Arc::new(AtomicUsize::new(0));
+        let backend = || StoreError::Backend("the disk is full".to_owned());
+        let first = started(state.path(), &file, backend, &writes);
+
+        assert_eq!(writes.load(Ordering::SeqCst), 1);
+        let marker = recorded(&state.path().join(MARKER))
+            .expect("the marker reads")
+            .expect("a marker");
+        assert_eq!(marker.done, 1, "{marker:?}");
+        assert_eq!(
+            marker.rejected.into_iter().collect::<Vec<_>>(),
+            [1],
+            "recorded rejected"
+        );
+        assert_eq!(first.rejected, 1);
+        assert!(first.failed());
+        assert!(
+            first
+                .told
+                .iter()
+                .any(|(level, message, _)| *level == Level::Error
+                    && message.contains("rejected: store")),
+            "{:?}",
+            first.told
+        );
+
+        let second = started(state.path(), &file, backend, &writes);
+        assert_eq!(
+            writes.load(Ordering::SeqCst),
+            2,
+            "the next start sends it again"
+        );
+        assert_eq!(second.counts.sent, 1);
+        assert!(second.failed());
+    }
+}
+
+#[cfg(test)]
+mod adversary_w35_u3;

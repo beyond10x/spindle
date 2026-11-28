@@ -850,6 +850,9 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
             if let Some(why) = &failed.not_kept {
                 line = line.field("not_kept", why.as_str());
             }
+            if failed.unknown {
+                line = line.field("committed", "unknown");
+            }
             line.field("attempts", failed.attempts)
                 .field("error", failed.error.as_str())
                 .write();
@@ -1013,7 +1016,9 @@ fn reported(surface: &Surface) -> Vec<(String, Option<&ess_http::Operation>)> {
 /// The line a served run prints for `failed`, a command `binding` invoked that did not execute:
 /// its escalation where its binding escalated it (`escalated`), else the dead letter its store
 /// kept it as (story:dead-letters-kept-and-replayed), else dropped, naming why its store did not
-/// keep it where it is one the store could not keep.
+/// keep it where it is one the store could not keep. One whose store could not say whether its
+/// commit landed is printed as one that may have run, not sent again, and its dead letter marked
+/// unknown (story:unknown-commit-in-seed-and-retries).
 fn did_not_run(failed: &Failed, binding: &str, escalated: Option<&Escalated>) -> String {
     let attempts = if failed.attempts > 1 {
         format!(" after {} attempts", failed.attempts)
@@ -1029,6 +1034,20 @@ fn did_not_run(failed: &Failed, binding: &str, escalated: Option<&Escalated>) ->
         (None, Some(why)) => format!(", not kept as a dead letter: {why}"),
         _ => String::new(),
     };
+    // Its store could not say whether the commit landed: it may have run, and was not sent again
+    // (story:unknown-commit-in-seed-and-retries).
+    if failed.unknown {
+        let marked = if escalated.is_none() && failed.dead_letter.is_some() {
+            ", marked unknown"
+        } else {
+            ""
+        };
+        return format!(
+            "{} may have run {} ({binding}): its outcome is unknown, so it was not sent again; \
+             {fate}{marked}{attempts}{unkept}: {}",
+            failed.component, failed.command, failed.error
+        );
+    }
     format!(
         "{} did not run {} ({binding}), {fate}{attempts}{unkept}: {}",
         failed.component, failed.command, failed.error
@@ -1132,6 +1151,7 @@ mod tests {
             attempts: 5,
             dead_letter,
             not_kept: not_kept.map(str::to_owned),
+            unknown: false,
         }
     }
 
@@ -1158,6 +1178,28 @@ mod tests {
             "shipping did not run depot.shipping.Ship (ship-on-order), dropped after 5 attempts: \
              the cause is undecided"
         );
+    }
+
+    /// A command whose store could not say whether its commit landed is printed as one that may
+    /// have run, kept marked unknown and not sent again, never as one that did not run
+    /// (story:unknown-commit-in-seed-and-retries).
+    #[test]
+    fn the_line_of_a_command_whose_outcome_is_unknown_says_it_may_have_run() {
+        let unknown = Failed {
+            error: "store: commit outcome unknown".to_owned(),
+            kind: Some("store"),
+            attempts: 1,
+            unknown: true,
+            ..failed(Some(3), None)
+        };
+        let line = did_not_run(&unknown, "ship-on-order", None);
+        assert_eq!(
+            line,
+            "shipping may have run depot.shipping.Ship (ship-on-order): its outcome is unknown, so \
+             it was not sent again; kept as dead letter 3, marked unknown: store: commit outcome \
+             unknown"
+        );
+        assert!(!line.contains("did not run"), "{line}");
     }
 
     /// A refused command whose dead letter its store could not keep is printed dropped, with the
