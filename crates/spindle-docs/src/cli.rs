@@ -109,7 +109,8 @@ pub fn page() -> String {
     page.push_str(&format!(
         "`b10x-spindle`: {}. Generated from `crates/spindle-cli/src/cli.rs`.\n\n\
          Exit statuses: `0` success, `1` an error (printed on stderr as `b10x-spindle: …`), `2` \
-         a release cached without a signature (`toolchain install`), `3` admission refused \
+         a release cached without a signature (`toolchain install`; a `toolchain` command line \
+         that cannot be parsed exits 1), `3` admission refused \
          (`admit`, `run`, `play`), `130` or `143` when `play` is stopped by SIGINT or SIGTERM.\n\n",
         passive(&about)
     ));

@@ -665,3 +665,53 @@ fn a_plain_http_base_is_refused_naming_the_url() {
     assert!(stderr(&output).contains(base), "{}", text(&output));
     assert_nothing_cached(&bench);
 }
+
+#[test]
+fn a_toolchain_command_line_clap_refuses_exits_1_never_2() {
+    let bench = Bench::new();
+    for arguments in [
+        &["toolchain", "install", "v0.30.0"][..],
+        &["toolchain", "install", "0.30.0", "extra"],
+        &["toolchain", "install", "--no-such-flag"],
+        &["toolchain", "which", "0.30"],
+        &["toolchain", "list", "extra"],
+        &["toolchain", "no-such-command"],
+        &["toolchain"],
+    ] {
+        let output = bench.spindle(arguments);
+        assert_exit(&output, 1);
+        assert!(
+            !stderr(&output).is_empty(),
+            "{arguments:?}: {}",
+            text(&output)
+        );
+    }
+    assert_nothing_cached(&bench);
+    assert_exit(&bench.spindle(&["toolchain", "install", "--help"]), 0);
+}
+
+#[test]
+fn a_file_url_naming_another_host_is_refused_naming_it() {
+    let bench = Bench::new();
+    bench.publish(&Publish::signed("0.30.0"));
+    bench.cosign(None);
+    let base = format!("file://mirror.test{}", bench.releases.display());
+    let output = bench
+        .command(&["toolchain", "install", "0.30.0"])
+        .env("SPINDLE_TOOLCHAIN_BASE_URL", &base)
+        .output()
+        .expect("running b10x-spindle");
+    assert_exit(&output, 1);
+    assert!(stderr(&output).contains("mirror.test"), "{}", text(&output));
+    assert_nothing_cached(&bench);
+
+    let output = bench
+        .command(&["toolchain", "install", "0.30.0"])
+        .env(
+            "SPINDLE_TOOLCHAIN_BASE_URL",
+            format!("file://localhost{}", bench.releases.display()),
+        )
+        .output()
+        .expect("running b10x-spindle");
+    assert_exit(&output, 0);
+}

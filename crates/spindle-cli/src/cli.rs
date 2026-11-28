@@ -895,9 +895,10 @@ pub enum ToolchainCommand {
     /// or above the working directory pins (`format = "spindle-toolchain/1"`, `version =
     /// "X.Y.Z"`); with neither, nothing is installed. Its archive
     /// `b10x-spindle-X.Y.Z-<target>.tar.gz`, for the target this binary was built for, is read
-    /// from `SPINDLE_TOOLCHAIN_BASE_URL` (an `https://` URL, a `file://` URL or a directory, each
-    /// holding `X.Y.Z/<asset>`; plain `http://` is refused), by default the GitHub release page,
-    /// whose redirects are followed over `https://` only. The archive is checked against the
+    /// from `SPINDLE_TOOLCHAIN_BASE_URL` (an `https://` URL, a `file://` URL, its host empty or
+    /// `localhost` and its path percent-decoded, or a directory, each holding `X.Y.Z/<asset>`;
+    /// plain `http://` is refused), by default the GitHub release page, whose redirects, each
+    /// resolved against the URL that answered it, are followed over `https://` only. The archive is checked against the
     /// release's `SHA256SUMS`, which is always required. A release that signs its assets, every
     /// one from 0.29.0, is verified with the external `cosign` on `PATH`: `cosign verify-blob`
     /// of `SHA256SUMS` and of the archive, each against its `<asset>.sigstore.json`, signed by
@@ -913,12 +914,13 @@ pub enum ToolchainCommand {
     /// bundle is missing from a release that signs or does not verify, or `cosign` is not on
     /// `PATH`; and 2 when a release before 0.29.0 that signs nothing was cached, checked against
     /// `SHA256SUMS` only, with one line naming the bundle that is missing. `list` and `which`
-    /// mark such a release unsigned, and installing it again exits 2 again.
+    /// mark such a release unsigned, and installing it again exits 2 again. A `VERSION` that is
+    /// not `X.Y.Z` exits 1, as the same text in a pin file does, and so does any `toolchain`
+    /// command line that cannot be parsed: 2 means only a release cached without a signature.
     Install {
         /// The exact release, `X.Y.Z`; without it, the one the nearest `spindle-toolchain.toml`
         /// pins.
-        #[arg(value_parser = release)]
-        version: Option<Release>,
+        version: Option<String>,
     },
     /// List the cached releases, oldest first.
     ///
@@ -930,11 +932,10 @@ pub enum ToolchainCommand {
     /// Three lines: `b10x-spindle X.Y.Z`; `reason:` and `the argument`, `pinned in <file>` (the
     /// nearest `spindle-toolchain.toml` at or above the working directory) or `this b10x-spindle`
     /// (neither, so this binary's own version); and `binary: <path>` in the cache with `(cached)`,
-    /// `(cached, unsigned)` or `(not cached)`.
+    /// `(cached, unsigned)` or `(not cached)`. A `VERSION` that is not `X.Y.Z` exits 1.
     Which {
         /// The exact release, `X.Y.Z`, named over any pin.
-        #[arg(value_parser = release)]
-        version: Option<Release>,
+        version: Option<String>,
     },
 }
 
@@ -967,11 +968,6 @@ impl std::str::FromStr for Release {
             _ => Err(format!("`{text}` is not an exact release `X.Y.Z`")),
         }
     }
-}
-
-/// A release as `toolchain install` and `toolchain which` read it.
-fn release(text: &str) -> Result<Release, String> {
-    text.parse()
 }
 
 /// The flags `run` serves TLS with (`story:listener-tls`), flattened into `run` and boxed, so

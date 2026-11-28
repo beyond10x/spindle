@@ -11,7 +11,7 @@ custom_edit_url: null
 
 `b10x-spindle`: Run ESS specifications on the capabilities an environment provides. Generated from `crates/spindle-cli/src/cli.rs`.
 
-Exit statuses: `0` success, `1` an error (printed on stderr as `b10x-spindle: …`), `2` a release cached without a signature (`toolchain install`), `3` admission refused (`admit`, `run`, `play`), `130` or `143` when `play` is stopped by SIGINT or SIGTERM.
+Exit statuses: `0` success, `1` an error (printed on stderr as `b10x-spindle: …`), `2` a release cached without a signature (`toolchain install`; a `toolchain` command line that cannot be parsed exits 1), `3` admission refused (`admit`, `run`, `play`), `130` or `143` when `play` is stopped by SIGINT or SIGTERM.
 
 | Command | What it does |
 |---|---|
@@ -293,9 +293,9 @@ b10x-spindle toolchain <COMMAND>
 
 Download a released `b10x-spindle` for this host's target, check it, and cache it.
 
-The release is the `VERSION` given, else the one the nearest `spindle-toolchain.toml` at or above the working directory pins (`format = "spindle-toolchain/1"`, `version = "X.Y.Z"`); with neither, nothing is installed. Its archive `b10x-spindle-X.Y.Z-<target>.tar.gz`, for the target this binary was built for, is read from `SPINDLE_TOOLCHAIN_BASE_URL` (an `https://` URL, a `file://` URL or a directory, each holding `X.Y.Z/<asset>`; plain `http://` is refused), by default the GitHub release page, whose redirects are followed over `https://` only. The archive is checked against the release's `SHA256SUMS`, which is always required. A release that signs its assets, every one from 0.29.0, is verified with the external `cosign` on `PATH`: `cosign verify-blob` of `SHA256SUMS` and of the archive, each against its `<asset>.sigstore.json`, signed by the release workflow of `beyond10x/spindle` at the release's tag or at `main` and issued by `https://token.actions.githubusercontent.com`. The binary is cached at `X.Y.Z/b10x-spindle` under `SPINDLE_TOOLCHAIN_DIR`, else `$XDG_CACHE_HOME/b10x-spindle/toolchains`, else `$HOME/.cache/b10x-spindle/toolchains`, each only when absolute; it is assembled in a directory inside the cache and renamed into place. A release already cached is not fetched again. Never prompts.
+The release is the `VERSION` given, else the one the nearest `spindle-toolchain.toml` at or above the working directory pins (`format = "spindle-toolchain/1"`, `version = "X.Y.Z"`); with neither, nothing is installed. Its archive `b10x-spindle-X.Y.Z-<target>.tar.gz`, for the target this binary was built for, is read from `SPINDLE_TOOLCHAIN_BASE_URL` (an `https://` URL, a `file://` URL, its host empty or `localhost` and its path percent-decoded, or a directory, each holding `X.Y.Z/<asset>`; plain `http://` is refused), by default the GitHub release page, whose redirects, each resolved against the URL that answered it, are followed over `https://` only. The archive is checked against the release's `SHA256SUMS`, which is always required. A release that signs its assets, every one from 0.29.0, is verified with the external `cosign` on `PATH`: `cosign verify-blob` of `SHA256SUMS` and of the archive, each against its `<asset>.sigstore.json`, signed by the release workflow of `beyond10x/spindle` at the release's tag or at `main` and issued by `https://token.actions.githubusercontent.com`. The binary is cached at `X.Y.Z/b10x-spindle` under `SPINDLE_TOOLCHAIN_DIR`, else `$XDG_CACHE_HOME/b10x-spindle/toolchains`, else `$HOME/.cache/b10x-spindle/toolchains`, each only when absolute; it is assembled in a directory inside the cache and renamed into place. A release already cached is not fetched again. Never prompts.
 
-Exits 0 once the release is cached; 1, caching nothing, when the release or its archive for this target is not published, the archive does not match `SHA256SUMS`, a signature bundle is missing from a release that signs or does not verify, or `cosign` is not on `PATH`; and 2 when a release before 0.29.0 that signs nothing was cached, checked against `SHA256SUMS` only, with one line naming the bundle that is missing. `list` and `which` mark such a release unsigned, and installing it again exits 2 again.
+Exits 0 once the release is cached; 1, caching nothing, when the release or its archive for this target is not published, the archive does not match `SHA256SUMS`, a signature bundle is missing from a release that signs or does not verify, or `cosign` is not on `PATH`; and 2 when a release before 0.29.0 that signs nothing was cached, checked against `SHA256SUMS` only, with one line naming the bundle that is missing. `list` and `which` mark such a release unsigned, and installing it again exits 2 again. A `VERSION` that is not `X.Y.Z` exits 1, as the same text in a pin file does, and so does any `toolchain` command line that cannot be parsed: 2 means only a release cached without a signature.
 
 ```console
 b10x-spindle toolchain install [VERSION]
@@ -319,7 +319,7 @@ b10x-spindle toolchain list
 
 Print the release that would run here and why, and whether it is cached.
 
-Three lines: `b10x-spindle X.Y.Z`; `reason:` and `the argument`, `pinned in <file>` (the nearest `spindle-toolchain.toml` at or above the working directory) or `this b10x-spindle` (neither, so this binary's own version); and `binary: <path>` in the cache with `(cached)`, `(cached, unsigned)` or `(not cached)`.
+Three lines: `b10x-spindle X.Y.Z`; `reason:` and `the argument`, `pinned in <file>` (the nearest `spindle-toolchain.toml` at or above the working directory) or `this b10x-spindle` (neither, so this binary's own version); and `binary: <path>` in the cache with `(cached)`, `(cached, unsigned)` or `(not cached)`. A `VERSION` that is not `X.Y.Z` exits 1.
 
 ```console
 b10x-spindle toolchain which [VERSION]

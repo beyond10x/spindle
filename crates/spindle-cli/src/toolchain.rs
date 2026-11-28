@@ -54,11 +54,31 @@ const DOWNLOAD_TIME: Duration = Duration::from_secs(600);
 
 /// `b10x-spindle toolchain …`.
 pub(crate) fn run(command: &ToolchainCommand) -> Result<ExitCode> {
-    match *command {
-        ToolchainCommand::Install { version } => install(version),
+    match command {
+        ToolchainCommand::Install { version } => install(argument(version.as_deref())?),
         ToolchainCommand::List => list(),
-        ToolchainCommand::Which { version } => which(version),
+        ToolchainCommand::Which { version } => which(argument(version.as_deref())?),
     }
+}
+
+/// Whether the command line names `toolchain`: `Cli` has no flag before its command but `--help`
+/// and `--version`, so it is the first argument.
+pub(crate) fn named() -> bool {
+    std::env::args_os()
+        .nth(1)
+        .is_some_and(|word| word == "toolchain")
+}
+
+/// The `VERSION` argument, read here rather than by clap: clap refuses a value with exit 2, which
+/// `install` answers for a release cached without a signature, so a malformed one exits 1 as the
+/// same text in a pin file does.
+fn argument(version: Option<&str>) -> Result<Option<Release>> {
+    version
+        .map(|text| {
+            text.parse()
+                .map_err(|error: String| anyhow!("VERSION {error}"))
+        })
+        .transpose()
 }
 
 /// This binary's own release.
@@ -492,8 +512,8 @@ impl Source {
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| DEFAULT_BASE_URL.to_owned());
         let trimmed = base.trim_end_matches('/').to_owned();
-        let kind = if let Some(path) = trimmed.strip_prefix("file://") {
-            SourceKind::Directory(PathBuf::from(path))
+        let kind = if let Some(rest) = trimmed.strip_prefix("file://") {
+            SourceKind::Directory(file_path(&base, rest)?)
         } else if trimmed
             .get(..8)
             .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
@@ -526,6 +546,136 @@ impl Source {
             }
             SourceKind::Https => https::get(&format!("{}/{release}/{name}", self.base)),
         }
+    }
+}
+
+/// The directory a `file://` URL names, `rest` being what follows `file://` (RFC 8089): its host
+/// empty or `localhost`, any other refused; its path percent-decoded (RFC 3986 2.1).
+fn file_path(base: &str, rest: &str) -> Result<PathBuf> {
+    use std::os::unix::ffi::OsStringExt as _;
+    let (host, path) = match rest.find('/') {
+        Some(at) => rest.split_at(at),
+        None => (rest, "/"),
+    };
+    if !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) {
+        bail!(
+            "{BASE_URL}={base} names the host {host}: a file:// URL is read on this host, so its \
+             host is empty or localhost"
+        );
+    }
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(percent_decode(
+        path,
+    ))))
+}
+
+/// `text` with each `%` and two hexadecimal digits replaced by the byte they name; any other `%`
+/// is kept as it is.
+fn percent_decode(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let hex = bytes
+            .get(at + 1..at + 3)
+            .and_then(|pair| std::str::from_utf8(pair).ok())
+            .filter(|pair| pair.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        match (bytes[at], hex) {
+            (b'%', Some(byte)) => {
+                decoded.push(byte);
+                at += 3;
+            }
+            (byte, _) => {
+                decoded.push(byte);
+                at += 1;
+            }
+        }
+    }
+    decoded
+}
+
+/// `reference`, a redirect's `Location`, resolved against the absolute URL `base` (RFC 3986 5.2):
+/// a URL with a scheme as it is, a network-path reference `//host/path` on `base`'s scheme, an
+/// absolute path on `base`'s authority, and a relative path merged with `base`'s directory, dot
+/// segments removed. The fragment is dropped: it is never sent.
+fn resolve(base: &str, reference: &str) -> String {
+    let reference = reference.split('#').next().unwrap_or_default();
+    if has_scheme(reference) {
+        return reference.to_owned();
+    }
+    let (scheme, rest) = base.split_once("://").unwrap_or(("https", base));
+    if let Some(network) = reference.strip_prefix("//") {
+        return format!("{scheme}://{network}");
+    }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let tail = tail.split('#').next().unwrap_or_default();
+    let (base_path, base_query) = match tail.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (tail, None),
+    };
+    let (path, query) = if reference.is_empty() {
+        (base_path.to_owned(), base_query)
+    } else if let Some(query) = reference.strip_prefix('?') {
+        (base_path.to_owned(), Some(query))
+    } else {
+        let (path, query) = match reference.split_once('?') {
+            Some((path, query)) => (path, Some(query)),
+            None => (reference, None),
+        };
+        let merged = if path.starts_with('/') {
+            path.to_owned()
+        } else if base_path.is_empty() {
+            format!("/{path}")
+        } else {
+            let directory = &base_path[..base_path.rfind('/').map_or(0, |at| at + 1)];
+            format!("{directory}{path}")
+        };
+        (remove_dot_segments(&merged), query)
+    };
+    let query = query.map(|query| format!("?{query}")).unwrap_or_default();
+    format!("{scheme}://{authority}{path}{query}")
+}
+
+/// Whether `reference` begins with a scheme, `ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":"`.
+fn has_scheme(reference: &str) -> bool {
+    let Some(colon) = reference.find(':') else {
+        return false;
+    };
+    let scheme = &reference[..colon];
+    scheme
+        .bytes()
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic())
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+/// An absolute path without its `.` and `..` segments (RFC 3986 5.2.4).
+fn remove_dot_segments(path: &str) -> String {
+    let segments: Vec<&str> = path.split('/').collect();
+    let last = segments.len() - 1;
+    let mut kept: Vec<&str> = Vec::new();
+    for (at, segment) in segments.iter().enumerate() {
+        match *segment {
+            "." => {}
+            ".." => {
+                if kept.len() > 1 {
+                    kept.pop();
+                }
+            }
+            other => kept.push(other),
+        }
+        if at == last && matches!(*segment, "." | "..") {
+            kept.push("");
+        }
+    }
+    let joined = kept.join("/");
+    if joined.starts_with('/') {
+        joined
+    } else {
+        format!("/{joined}")
     }
 }
 
@@ -582,12 +732,8 @@ mod https {
                     let location = location.with_context(|| {
                         format!("downloading {current}: answered {status} with no Location")
                     })?;
-                    current = if location.starts_with('/') {
-                        let authority = uri.authority().map_or("", |a| a.as_str());
-                        format!("https://{authority}{location}")
-                    } else {
-                        location
-                    };
+                    // The https check at the top of the loop applies to the resolved URL.
+                    current = super::resolve(&current, &location);
                 }
                 other => bail!("downloading {current}: answered {other}"),
             }
@@ -689,5 +835,49 @@ mod tests {
             "^https://github\\.com/beyond10x/spindle/\\.github/workflows/release\\.yml@refs/\
              (tags/0\\.30\\.0|heads/main)$"
         );
+    }
+
+    #[test]
+    fn a_location_resolves_as_rfc_3986_says() {
+        let base = "https://origin.test/releases/0.30.0/a.tar.gz?x=1";
+        for (reference, resolved) in [
+            ("https://cdn.test/blob?sig=2", "https://cdn.test/blob?sig=2"),
+            ("http://cdn.test/blob", "http://cdn.test/blob"),
+            ("//cdn.test:8443/blob", "https://cdn.test:8443/blob"),
+            ("/blobs/a.tar.gz", "https://origin.test/blobs/a.tar.gz"),
+            ("b.tar.gz", "https://origin.test/releases/0.30.0/b.tar.gz"),
+            (
+                "../0.29.0/b.tar.gz",
+                "https://origin.test/releases/0.29.0/b.tar.gz",
+            ),
+            ("./b?y=2#frag", "https://origin.test/releases/0.30.0/b?y=2"),
+            ("/a/./b/../../../c", "https://origin.test/c"),
+            ("?y=2", "https://origin.test/releases/0.30.0/a.tar.gz?y=2"),
+            ("", "https://origin.test/releases/0.30.0/a.tar.gz?x=1"),
+        ] {
+            assert_eq!(resolve(base, reference), resolved, "{reference}");
+        }
+        assert_eq!(resolve("https://origin.test", "b"), "https://origin.test/b");
+    }
+
+    #[test]
+    fn a_file_url_names_a_local_directory_percent_decoded() {
+        let base = "file://…";
+        for (rest, path) in [
+            ("/srv/release%20mirror", "/srv/release mirror"),
+            ("localhost/srv/r", "/srv/r"),
+            ("LOCALHOST/srv/r", "/srv/r"),
+            ("/srv/100%", "/srv/100%"),
+            ("/srv/%zz%2", "/srv/%zz%2"),
+            ("/srv/%C3%A9", "/srv/é"),
+        ] {
+            assert_eq!(
+                file_path(base, rest).expect("a local file URL"),
+                PathBuf::from(path),
+                "{rest}"
+            );
+        }
+        let refused = file_path(base, "mirror.test/srv/r").expect_err("another host");
+        assert!(refused.to_string().contains("mirror.test"), "{refused}");
     }
 }
