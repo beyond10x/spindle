@@ -2,11 +2,14 @@
 format: aep.planning-md/3
 id: story:postgres-lane-margin-ci
 kind: story
-status: draft
+status: active
 title: The PostgreSQL lane keeps a quarter of its bound free on CI
 relations:
 - serves: vision:spindle
-revision: 4
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-28T19:11:56Z", actor: "human:operator", revision: 6}
+- {from: "proposed", to: "active", at: "2026-11-28T19:11:56Z", actor: "human:operator", revision: 7}
 ---
 ## Outcome
 
@@ -50,7 +53,9 @@ So the cut lands in eventlog, not in Spindle's tests: this story left wave 35.
 
 ## Waits on
 
-An eventlog release where opening a current schema costs no DDL: no `eventlog_expected_*` temp
-tables and no catalog comparison when the schema is already current. The story was sent to the
-eventlog owner on 2026-11-28. When it is released, this story pins that release in
-`crates/spindle-kernel/Cargo.toml` and checks the CI lane against 75 s.
+The eventlog change where opening a current schema costs no DDL merged on 2026-11-28 into eventlog's
+maintenance branch `maint/0.10` (cut at tag 0.10.0) as commit c3a8db5d. Its release 0.10.1 waits:
+the release commit could not be pushed, because the commit gate admits no merge that is not on
+eventlog's default branch. The host operator decided on 2026-11-28 (option B) that this story pins
+eventlog by `rev = "c3a8db5d70470be0cd5a6585c64838ce2d469c0c"` now, and moves to the tag `0.10.1`
+once it exists.

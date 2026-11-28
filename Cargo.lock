@@ -648,7 +648,7 @@ dependencies = [
 [[package]]
 name = "eventlog-capture-types"
 version = "0.0.0"
-source = "git+https://github.com/beyond10x/eventlog?tag=0.10.0#c0f961dc65f519b643ccdadb12621597aaca4754"
+source = "git+https://github.com/beyond10x/eventlog?rev=c3a8db5d70470be0cd5a6585c64838ce2d469c0c#c3a8db5d70470be0cd5a6585c64838ce2d469c0c"
 dependencies = [
  "serde",
  "serde_json",
@@ -657,7 +657,7 @@ dependencies = [
 [[package]]
 name = "eventlog-core"
 version = "0.10.0"
-source = "git+https://github.com/beyond10x/eventlog?tag=0.10.0#c0f961dc65f519b643ccdadb12621597aaca4754"
+source = "git+https://github.com/beyond10x/eventlog?rev=c3a8db5d70470be0cd5a6585c64838ce2d469c0c#c3a8db5d70470be0cd5a6585c64838ce2d469c0c"
 dependencies = [
  "eventlog-capture-types",
  "serde",
@@ -671,7 +671,7 @@ dependencies = [
 [[package]]
 name = "eventlog-postgres"
 version = "0.10.0"
-source = "git+https://github.com/beyond10x/eventlog?tag=0.10.0#c0f961dc65f519b643ccdadb12621597aaca4754"
+source = "git+https://github.com/beyond10x/eventlog?rev=c3a8db5d70470be0cd5a6585c64838ce2d469c0c#c3a8db5d70470be0cd5a6585c64838ce2d469c0c"
 dependencies = [
  "eventlog-core",
  "rustls",
@@ -688,7 +688,7 @@ dependencies = [
 [[package]]
 name = "eventlog-sqlite"
 version = "0.10.0"
-source = "git+https://github.com/beyond10x/eventlog?tag=0.10.0#c0f961dc65f519b643ccdadb12621597aaca4754"
+source = "git+https://github.com/beyond10x/eventlog?rev=c3a8db5d70470be0cd5a6585c64838ce2d469c0c#c3a8db5d70470be0cd5a6585c64838ce2d469c0c"
 dependencies = [
  "eventlog-capture-types",
  "eventlog-core",
