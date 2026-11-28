@@ -844,8 +844,9 @@ fn a_leader_paused_inside_a_write_is_taken_over_whole_within_the_lease_and_the_i
     let (status, answer) = standby.open("t2");
     assert_eq!(status, 201, "the new leader writes: {answer}");
 
-    // Once resumed the old leader lands nothing more and exits 1; every command it answered `201`
-    // is held, none it answered otherwise, and none is written twice.
+    // Once resumed the old leader lands nothing more and exits 1; the command it was writing is
+    // answered `503`; every command it answered `201` is held, none it answered otherwise, and
+    // none is written twice.
     leader.signal(rustix::process::Signal::CONT);
     let code = leader.exit_within(ANSWER).code();
     let answers = firing.join().expect("the commands were sent");
@@ -868,6 +869,11 @@ fn a_leader_paused_inside_a_write_is_taken_over_whole_within_the_lease_and_the_i
             "{id} answered {status}: {printed}"
         );
     }
+    let (id, status) = answers.last().expect("a command was in flight");
+    assert_eq!(
+        *status, 503,
+        "the command {id} the paused leader was writing: {printed}"
+    );
     assert!(
         held.contains(&"t1".to_owned()) && held.contains(&"t2".to_owned()),
         "{printed}"
