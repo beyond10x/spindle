@@ -6,16 +6,24 @@
 //!
 //! The seed runs on the host's fixture `notebooks` (one in-process component, `desk`), whose
 //! store is a memory store that fails every write, on a `--state` directory's marker.
+//!
+//! Round 2, on the merge of wave 35 (U1, U2) and the regenerated contract: the dead-letter
+//! listing a served run answers reads as the generated Rust type `spindle_observe_api::DeadLetters`
+//! with its `committed` mark (D2 A), and every page that defines the seed's counts names the
+//! unknown-outcome entry, as round 2's fix made the others say.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use spindle_capability::Environment;
 use spindle_host::{Host, ManualClock, Stores};
 use spindle_ingress::SeedState;
-use spindle_kernel::{Change, MemoryStore, Removal, Scan, Store, StoreError, Stored, Write};
+use spindle_kernel::{
+    Change, DeadLetter, External, MemoryStore, Reading, Removal, Scan, Store, StoreError, Stored,
+    Write,
+};
 
 use super::{MARKER, Record, Recorded, Seeding, begin, load, recorded};
 
@@ -244,4 +252,202 @@ fn an_entry_rejected_before_whose_resend_is_unknown_is_not_sent_a_third_time() {
     );
     assert_eq!(third.counts.sent, 0);
     assert!(!third.failed());
+}
+
+/// A memory store whose every row write ends with its outcome unknown; it keeps dead letters as
+/// the memory store does.
+struct UnknownLedger {
+    inner: MemoryStore,
+}
+
+impl Store for UnknownLedger {
+    fn load(&mut self, entity: &str, identity: &Value) -> Result<Option<Stored>, StoreError> {
+        self.inner.load(entity, identity)
+    }
+
+    fn commit(&mut self, _change: &Change) -> Result<(), StoreError> {
+        Err(unknown())
+    }
+
+    fn commit_all(&mut self, _writes: &[Write]) -> Result<(), StoreError> {
+        Err(unknown())
+    }
+
+    fn remove(&mut self, _removal: &Removal) -> Result<(), StoreError> {
+        Err(unknown())
+    }
+
+    fn scan(&mut self, entity: &str) -> Result<Scan, StoreError> {
+        self.inner.scan(entity)
+    }
+
+    fn reading(&mut self) -> Option<Arc<dyn Reading>> {
+        self.inner.reading()
+    }
+
+    fn keep_dead_letter(&mut self, letter: &DeadLetter) -> Result<u64, StoreError> {
+        self.inner.keep_dead_letter(letter)
+    }
+
+    fn dead_letters(&mut self) -> Result<Vec<(u64, DeadLetter)>, StoreError> {
+        self.inner.dead_letters()
+    }
+
+    fn take_dead_letter(&mut self, id: u64) -> Result<Option<DeadLetter>, StoreError> {
+        self.inner.take_dead_letter(id)
+    }
+
+    fn last_dead_letter_id(&mut self) -> Result<u64, StoreError> {
+        self.inner.last_dead_letter_id()
+    }
+}
+
+/// The environment of the filing host: its ledger's `held` outcome answered by a decider.
+fn answering() -> Environment {
+    Environment::parse(concat!(
+        "format = \"spindle-environment/1\"\n",
+        "name = \"elsewhere\"\n",
+        "os = \"linux\"\n",
+        "arch = \"x86_64\"\n",
+        "\n",
+        "[provides]\n",
+        "\"store.durable\" = [\"elsewhere\"]\n",
+        "\"store.ephemeral\" = [\"elsewhere\"]\n",
+        "\"identity.mint\" = [\"uuid-v4\"]\n",
+        "clock = [\"system\"]\n",
+        "timer = [\"tokio\"]\n",
+        "channel = [\"in-process\"]\n",
+        "projection = [\"in-process\"]\n",
+        "\"external.*\" = [\"operator-prompt\"]\n",
+    ))
+    .expect("the environment parses")
+}
+
+/// D2 A through the generated contract: `GET /api/dead-letters` of a served run, as
+/// `spindle_ingress::console::dead_letters` answers it, reads as the generated Rust type
+/// `spindle_observe_api::DeadLetters` (regenerated on top of U2), the letter of a command whose
+/// commit outcome is unknown with `committed` `DeadLetterCommitted::Unknown` and that of a refused
+/// command without it, and the typed value writes back the same JSON. The host's fixture `retry`
+/// files with `desk`; `record-filing` (`on_failure: retry`) carries the filing to the ledger's
+/// `Record`, held back (refused `held`) while `held` is set, and `log-note` (`drop`) to `Log`; the
+/// ledger's every row write ends unknown.
+#[test]
+fn the_dead_letter_listing_reads_as_the_generated_type_with_its_mark() {
+    use std::sync::atomic::AtomicBool;
+
+    use spindle_observe_api::{DeadLetterCommitted, DeadLetters, EssPresence};
+
+    let ir = spindle_spec::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../spindle-host/tests/fixtures/retry"),
+    )
+    .expect("the filing fixture compiles")
+    .ir;
+    let stores = Stores::from([
+        (
+            "desk".to_owned(),
+            Box::new(MemoryStore::default()) as Box<dyn Store>,
+        ),
+        (
+            "ledger".to_owned(),
+            Box::new(UnknownLedger {
+                inner: MemoryStore::default(),
+            }) as Box<dyn Store>,
+        ),
+    ]);
+    let held = Arc::new(AtomicBool::new(true));
+    let holding = Arc::clone(&held);
+    let decider =
+        move |_: &External<'_>| -> Result<bool, String> { Ok(holding.load(Ordering::SeqCst)) };
+    let mut host = Host::supplied(
+        ir,
+        &answering(),
+        Arc::new(ManualClock::new()),
+        Some(Box::new(decider)),
+        stores,
+    )
+    .unwrap_or_else(|error| panic!("the host opens on the supplied stores: {error}"));
+    let file = |host: &mut Host, filing: &str| {
+        let Value::Object(input) = json!({"filing_id": filing}) else {
+            unreachable!("an object")
+        };
+        host.submit("filing.desk.File", input)
+            .expect("the filing is taken");
+    };
+    file(&mut host, "f-1");
+    held.store(false, Ordering::SeqCst);
+    file(&mut host, "f-2");
+
+    let answer = spindle_ingress::console::dead_letters(&mut host);
+    let body = answer.body.unwrap_or_default();
+    assert_eq!(answer.status, 200, "{body}");
+    let typed: DeadLetters = serde_json::from_value(body.clone())
+        .unwrap_or_else(|error| panic!("the listing reads as the generated type: {error}: {body}"));
+    assert_eq!(
+        serde_json::to_value(&typed).expect("the typed listing writes"),
+        body,
+        "the generated type writes back what the run answered"
+    );
+    let marks: Vec<(String, Option<String>, bool)> = typed
+        .dead_letters
+        .iter()
+        .map(|letter| {
+            (
+                letter.binding.clone(),
+                match &letter.outcome {
+                    EssPresence::Present(outcome) => Some(outcome.clone()),
+                    EssPresence::Absent => None,
+                },
+                match &letter.committed {
+                    EssPresence::Present(committed) => {
+                        assert_eq!(**committed, DeadLetterCommitted::Unknown, "{body}");
+                        true
+                    }
+                    EssPresence::Absent => false,
+                },
+            )
+        })
+        .collect();
+    let record = |outcome: Option<&str>, unknown: bool| {
+        (
+            "record-filing".to_owned(),
+            outcome.map(str::to_owned),
+            unknown,
+        )
+    };
+    assert!(marks.contains(&record(Some("held"), false)), "{body}");
+    assert!(marks.contains(&record(None, true)), "{body}");
+    assert_eq!(
+        marks
+            .iter()
+            .filter(|(binding, _, unknown)| binding == "log-note" && *unknown)
+            .count(),
+        2,
+        "each note's `Log` met the unknown outcome too, its letter marked: {body}"
+    );
+}
+
+/// Round 2 made README, the `--seed` help, the seed page, `SeedState`'s summaries and `seed.rs`
+/// say that a request id an earlier unknown-outcome entry carried makes a later entry already
+/// there, and that an unknown outcome is counted `rejected`. The status page's "Seed at start"
+/// row (`website/docs/status.md`, generated from `crates/spindle-docs/src/status.rs`) defines
+/// the same counts and still says only "an earlier applied or already-there entry", and that a
+/// rejected entry is one "the host or the kernel refused before an outcome".
+#[test]
+fn the_status_row_of_the_seed_defines_its_counts_as_the_seed_page_does() {
+    let status = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../website/docs/status.md"),
+    )
+    .expect("the status page reads");
+    let row = status
+        .lines()
+        .find(|line| line.contains("[Seed at start]"))
+        .expect("the status page has the seed's row");
+    assert!(
+        !row.contains("a request id an earlier applied or already-there entry carried"),
+        "an earlier unknown-outcome entry's request id also makes an entry already there: {row}"
+    );
+    assert!(
+        row.contains("unknown"),
+        "the row's `rejected` names the entry whose outcome is unknown: {row}"
+    );
 }
