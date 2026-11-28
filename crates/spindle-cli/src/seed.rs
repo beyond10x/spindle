@@ -1403,3 +1403,6 @@ mod tests {
         assert!(second.failed());
     }
 }
+
+#[cfg(test)]
+mod adversary_w35_u3;
