@@ -6,6 +6,44 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- `play --component` takes the bound within which its peers must listen and link as
+  `--link-within <SECONDS>`, read from the setting `link_within` (`SPINDLE_SETTING_LINK_WITHIN`)
+  where the flag is not given: whole seconds, at least 1, 30 by default, so every timing is as
+  before. One bound covers both reaching the peers and their links, as `play --help` now says
+  instead of "up to 30 s" twice (`story:link-bound-setting`).
+- `spindle.observe` specifies the label vocabulary of the metric families, `MetricLabel`
+  (`domain`, `component`, `kind`, `name`) with `MetricLabelKind` (`entity`, `command`, `view`,
+  `event`, `external`, `binding`, `console`), and its rule: no label value is an entity
+  identity, an actor, a path value or anything else the model does not declare, so a family
+  whose labels all come from the vocabulary has its cardinality bounded by the model; a series
+  whose `kind` is `console` carries no `name`, and the series of a request to the console hold
+  values Spindle defines in `route`, the console's own path, and `operation`, `<METHOD> <path>`.
+  The 18 existing families keep their own labels, some with values Spindle defines, not the
+  model: `carried`, `class`, `counted`, `failure`, `method`, `mode`, `refusal`, `retried`,
+  `source`, `status_class` and `timed`.
+  `MetricFamily` gains two required fields, `level` (`MetricLevel`: where in the run the family
+  measures) and `unit` (`MetricUnit`, `none` for a family that counts things the other units do
+  not name); `ess/fixtures/observe/metrics/families.json` gives both for each of the 18 families.
+  The exposition does not change: every family keeps its name, type and labels
+  (`story:observe-label-vocabulary`).
+
+### Fixed
+
+- A bound command or a seed entry whose PostgreSQL commit has an unknown outcome is no longer
+  sent again as if it had not run. A bound command under `on_failure: retry` stops after that
+  attempt, counts no exhausted retry, and is kept as a dead letter marked unknown, which
+  `GET /api/dead-letters` lists with `"committed": "unknown"`; a replay that meets an unknown
+  outcome answers `200` with `"result": "unknown"` and the id of its new, marked dead letter. A
+  binding that escalates still escalates. A seed entry whose outcome is unknown is logged at
+  error level as one that may have been written, counted `rejected`, and ends the seed failed
+  (exit 1), but `seed.json` or a leased run's record keeps it done with its request id
+  remembered, so a restart does not send it again. A served run prints such a bound command as
+  one that may have run, not one that did not run. `spindle_host::Failed::unknown` and
+  `spindle_kernel::DeadLetter::unknown` carry the mark; every other store error retries and is
+  rejected as before (`story:unknown-commit-in-seed-and-retries`).
+
 ## [0.29.0] - 2026-11-28
 
 ### Added
@@ -27,26 +65,6 @@ are Spindle's releases.
   of the run, so a backfill passes beside the attestations of the tag run and of earlier
   backfills. The README tells a
   consumer how to verify each (`story:release-artifacts-signed`).
-- `play --component` takes the bound within which its peers must listen and link as
-  `--link-within <SECONDS>`, read from the setting `link_within` (`SPINDLE_SETTING_LINK_WITHIN`)
-  where the flag is not given: whole seconds, at least 1, 30 by default, so every timing is as
-  before. One bound covers both reaching the peers and their links, as `play --help` now says
-  instead of "up to 30 s" twice (`story:link-bound-setting`).
-- `spindle.observe` specifies the label vocabulary of the metric families, `MetricLabel`
-  (`domain`, `component`, `kind`, `name`) with `MetricLabelKind` (`entity`, `command`, `view`,
-  `event`, `external`, `binding`, `console`), and its rule: no label value is an entity
-  identity, an actor, a path value or anything else the model does not declare, so a family
-  whose labels all come from the vocabulary has its cardinality bounded by the model; a series
-  whose `kind` is `console` carries no `name`, and the series of a request to the console hold
-  values Spindle defines in `route`, the console's own path, and `operation`, `<METHOD> <path>`.
-  The 18 existing families keep their own labels, some with values Spindle defines, not the
-  model: `carried`, `class`, `counted`, `failure`, `method`, `mode`, `refusal`, `retried`,
-  `source`, `status_class` and `timed`.
-  `MetricFamily` gains two required fields, `level` (`MetricLevel`: where in the run the family
-  measures) and `unit` (`MetricUnit`, `none` for a family that counts things the other units do
-  not name); `ess/fixtures/observe/metrics/families.json` gives both for each of the 18 families.
-  The exposition does not change: every family keeps its name, type and labels
-  (`story:observe-label-vocabulary`).
 
 ### Fixed
 

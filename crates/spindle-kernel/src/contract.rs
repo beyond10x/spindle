@@ -179,6 +179,7 @@ fn letter(command: &str, order: &str) -> DeadLetter {
         outcome: Some("refused".to_owned()),
         error: "contract.tasks.Refused".to_owned(),
         attempts: 5,
+        unknown: false,
     }
 }
 

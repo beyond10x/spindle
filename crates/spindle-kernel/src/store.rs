@@ -277,6 +277,13 @@ pub struct DeadLetter {
     pub error: String,
     /// How many times it was run, the last included.
     pub attempts: u32,
+    /// Whether the store could not say whether its last attempt's commit landed
+    /// ([`StoreError::Unknown`]): its effect may have been written, so it was not sent again,
+    /// and an operator checks before replaying it
+    /// (`story:unknown-commit-in-seed-and-retries`). Kept only where it is `true`, so a letter
+    /// without it reads `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unknown: bool,
 }
 
 /// What a store that keeps no dead letters answers to [`Store::keep_dead_letter`].

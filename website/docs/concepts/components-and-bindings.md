@@ -54,14 +54,19 @@ A command a binding invokes may be refused by its model or rejected by the kerne
 `escalate` publishes the binding's escalation event. A command whose last attempt still did not
 take effect, and that the binding did not escalate, is kept as a **dead letter** in the store of
 the component that accepts it, with its binding, event, command, input, error and attempts. A
-command a periodic binding invoked is kept the same way, without an event.
+command a periodic binding invoked is kept the same way, without an event. A command whose outcome
+the store reports as unknown, as when a PostgreSQL commit's deadline fires after the commit was
+sent, may have been written: it is not retried or sent again, whatever `on_failure` says, and is
+kept as a dead letter marked unknown, which the listing shows as `"committed": "unknown"`, so you
+can check before replaying it. A binding that escalates still escalates it.
 
 A served run lists them at `GET /api/dead-letters`, a console route, by component and id, and
 never shows a value of the command's input. A dead letter survives a restart on the same
 `--state`, and it is no event: `GET /api/events` never lists it. `POST /api/dead-letters/replay`
 with `{"component": "shipping", "id": 7}` runs the command once more with the input it was kept
 with, without the binding's retries, and answers what it did. A letter is replayed at most once;
-a replay that is refused or fails again is kept as a new dead letter. A reset forgets every dead
+a replay that is refused or fails again is kept as a new dead letter, and one whose outcome is
+unknown answers `"result": "unknown"` with the id of its new dead letter, marked unknown. A reset forgets every dead
 letter with the events, and its ids are not given again: a replay naming a forgotten one answers
 `404`. Where a store cannot keep a dead letter, the served run prints the command `dropped`, with
 the store's reason.

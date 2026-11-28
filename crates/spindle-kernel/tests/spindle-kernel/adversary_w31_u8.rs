@@ -40,6 +40,7 @@ fn letter(order: &str) -> DeadLetter {
         outcome: Some("busy".to_owned()),
         error: "depot.shipping.Busy".to_owned(),
         attempts: 5,
+        unknown: false,
     }
 }
 

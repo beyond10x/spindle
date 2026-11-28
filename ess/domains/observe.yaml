@@ -931,6 +931,15 @@ types:
       - attempts >= 1
       - attempts <= 5
 
+  - name: spindle.observe.DeadLetterCommitted
+    kind: enum
+    naming:
+      summary: >-
+        Whether a dead letter's command may have been written. `unknown`: the store could not say
+        whether its last attempt's commit landed, as `{"committed": "unknown"}` answers a command
+        whose commit outcome is unknown.
+    variants: [unknown]
+
   - name: spindle.observe.DeadLetter
     kind: struct
     naming:
@@ -978,6 +987,13 @@ types:
         summary: >-
           How many times it was run, the last included: more than 1 only where the binding
           retries; 1 for a replay that was kept again.
+      - name: committed
+        type: Optional<spindle.observe.DeadLetterCommitted>
+        summary: >-
+          `unknown` where the store could not say whether the last attempt's commit landed, as a
+          PostgreSQL commit whose deadline fired after COMMIT was sent: the command may have been
+          written, so it was not retried, and an operator checks before replaying it. Absent for
+          every other dead letter, whose command wrote nothing.
     invariants:
       - id >= 1
       - attempts >= 1
@@ -1034,15 +1050,17 @@ types:
         type: Optional<Integer>
         summary: >-
           Entries an outcome declared `existing_instance:` answered, or whose request id an earlier
-          applied or already-there entry carried.
+          applied, already-there or unknown-outcome entry carried.
       - name: refused
         type: Optional<Integer>
         summary: Entries a declared refusing outcome answered.
       - name: rejected
         type: Optional<Integer>
         summary: >-
-          Entries that did not run: the host or the kernel refused them before an outcome. A seed
-          run that ends with one stops the run with exit 1.
+          Entries that did not run: the host or the kernel refused them before an outcome; and
+          entries whose outcome the store reported as unknown, which may have been written and
+          are recorded done, not sent again by a run that keeps a seed record. A seed run that
+          ends with one stops the run with exit 1.
 
   - name: spindle.observe.Readiness
     kind: struct
