@@ -25,6 +25,11 @@ are Spindle's releases.
   of the run, so a backfill passes beside the attestations of the tag run and of earlier
   backfills. The README tells a
   consumer how to verify each (`story:release-artifacts-signed`).
+- `play --component` takes the bound within which its peers must listen and link as
+  `--link-within <SECONDS>`, read from the setting `link_within` (`SPINDLE_SETTING_LINK_WITHIN`)
+  where the flag is not given: whole seconds, at least 1, 30 by default, so every timing is as
+  before. One bound covers both reaching the peers and their links, as `play --help` now says
+  instead of "up to 30 s" twice (`story:link-bound-setting`).
 
 ### Fixed
 

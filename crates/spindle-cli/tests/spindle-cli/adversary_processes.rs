@@ -58,7 +58,7 @@ fn environment(name: &str) -> PathBuf {
 }
 
 /// Every case of this file, in order: on Linux the `n`-th listens on `127.53.0.<n>`.
-const CASES: [&str; 11] = [
+const CASES: [&str; 13] = [
     "each_case_listens_on_a_loopback_host_of_its_own",
     "three_processes_play_the_match_one_process_plays_at_the_tested_speed",
     "three_processes_play_the_match_one_process_plays_on_a_fast_clock",
@@ -70,6 +70,8 @@ const CASES: [&str; 11] = [
     "a_peer_slow_to_start_is_reached_within_the_connect_bound",
     "a_peer_that_never_listens_ends_the_process_naming_it_within_the_bound",
     "a_connection_that_opens_and_closes_before_the_table_does_not_end_a_player",
+    "the_link_bound_defaults_to_30_seconds",
+    "a_link_bound_too_large_for_the_clock_sets_none",
 ];
 
 /// The loopback host the processes of `case` listen on: its own on Linux, `127.0.0.1` elsewhere.
@@ -135,6 +137,19 @@ impl Proc {
         target_score: u32,
         speed: u32,
     ) -> Self {
+        Self::spawn_with(dir, component, listen, peers, target_score, speed, &[])
+    }
+
+    /// As [`Proc::spawn`], with `extra` added to `play`'s arguments.
+    fn spawn_with(
+        dir: &Path,
+        component: &str,
+        listen: SocketAddr,
+        peers: &[(&str, SocketAddr)],
+        target_score: u32,
+        speed: u32,
+        extra: &[&str],
+    ) -> Self {
         let tmp = dir.join(format!("{component}.tmp"));
         std::fs::create_dir_all(&tmp).expect("the process's TMPDIR");
         let console = dir.join(format!("{component}.log"));
@@ -152,6 +167,7 @@ impl Proc {
                 "--speed".to_owned(),
                 speed.to_string(),
             ])
+            .args(extra)
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(err)
@@ -726,15 +742,16 @@ fn a_peer_that_never_listens_ends_the_process_naming_it_within_the_bound() {
         2,
     );
     let addresses = &ports.addresses;
-    let mut west = Proc::spawn(
+    let mut west = Proc::spawn_with(
         dir.path(),
         WEST,
         addresses[0],
         &[(TABLE, addresses[1])],
         1,
         50,
+        &["--link-within", "1"],
     );
-    let status = west.wait(Duration::from_secs(45));
+    let status = west.wait(Duration::from_secs(10));
     let console = west.console();
     assert!(
         status.is_some_and(|status| status.code().is_some_and(|code| code != 0)),
@@ -742,7 +759,80 @@ fn a_peer_that_never_listens_ends_the_process_naming_it_within_the_bound() {
         describe(status)
     );
     assert!(console.contains(TABLE), "{console}");
+    assert!(console.contains("within 1s"), "{console}");
     assert_eq!(west.left_behind(), Vec::<String>::new());
+}
+
+#[test]
+fn the_link_bound_defaults_to_30_seconds() {
+    use clap::{CommandFactory as _, Parser as _};
+    use spindle_cli::cli::Cli;
+
+    let case = "the_link_bound_defaults_to_30_seconds";
+    let command = Cli::command();
+    let play = command.find_subcommand("play").expect("the play command");
+    let link_within = play
+        .get_arguments()
+        .find(|argument| argument.get_id() == "link_within")
+        .unwrap_or_else(|| panic!("{case}: play has no link_within argument"));
+    assert_eq!(
+        link_within.get_default_values(),
+        ["30"],
+        "{case}: the default bound"
+    );
+    assert_eq!(
+        link_within.get_env().and_then(|name| name.to_str()),
+        Some("SPINDLE_SETTING_LINK_WITHIN"),
+        "{case}: the setting"
+    );
+    let line = |bound: &str| {
+        Cli::try_parse_from([
+            "b10x-spindle",
+            "play",
+            "examples/rally/ess",
+            "--environment",
+            "examples/environments/laptop-processes.toml",
+            "--component",
+            TABLE,
+            "--link-within",
+            bound,
+        ])
+    };
+    let refused = line("0").expect_err("a bound of 0 s is refused");
+    assert!(
+        refused.to_string().contains("--link-within"),
+        "{case}: {refused}"
+    );
+    line("1").unwrap_or_else(|error| panic!("{case}: a bound of 1 s parses: {error}"));
+}
+
+#[test]
+fn a_link_bound_too_large_for_the_clock_sets_none() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let ports = ports("a_link_bound_too_large_for_the_clock_sets_none", 2);
+    let addresses = &ports.addresses;
+    let mut west = Proc::spawn_with(
+        dir.path(),
+        WEST,
+        addresses[0],
+        &[(TABLE, addresses[1])],
+        1,
+        50,
+        &["--link-within", &u64::MAX.to_string()],
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !west.console().contains("\"listening\"") {
+        assert!(Instant::now() < deadline, "{}", west.console());
+        assert!(west.wait(Duration::ZERO).is_none(), "{}", west.console());
+        std::thread::sleep(POLL);
+    }
+    let status = west.wait(Duration::from_secs(1));
+    assert!(
+        status.is_none(),
+        "{WEST} with no bound ended while its table never listened: {}:\n{}",
+        describe(status),
+        west.console()
+    );
 }
 
 #[test]

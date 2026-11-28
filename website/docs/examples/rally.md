@@ -103,7 +103,8 @@ $ SPINDLE_COMPONENT=rally-player-west SPINDLE_LISTEN=127.0.0.1:7101 SPINDLE_PEER
 ```
 
 Each process listens, connects to every component its events lead to and waits for a link from
-every component whose events lead to it, up to 30 s in all. A link counts only once its first
+every component whose events lead to it, up to 30 s in all; `--link-within <SECONDS>` or the setting
+`link_within` (`SPINDLE_SETTING_LINK_WITHIN`) sets that bound. A link counts only once its first
 message names both ends, so a stray connection changes nothing. A component whose events lead to
 a peer with no `SPINDLE_PEER_<COMPONENT>` exits 1 before it runs anything, and its message lists
 each such peer and variable.
