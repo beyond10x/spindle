@@ -851,6 +851,337 @@ fn a_commit_under_a_taken_lease_is_refused() {
     drop(second);
 }
 
+/// What a case runs while [`Proxy`] holds a write's `COMMIT`.
+type Hook = Box<dyn FnOnce() -> Result<(), String> + Send>;
+
+/// The simple-query message `COMMIT`, as tokio-postgres sends it to end a transaction.
+const COMMIT: &[u8] = b"Q\0\0\0\x0bCOMMIT\0";
+
+/// A TCP proxy in front of the test database. Armed with a hook, it holds the first `COMMIT` a
+/// client sends on a connection that named `marker` since its last `COMMIT`, runs the hook, and
+/// drops that `COMMIT`: the server never reads it. What the server sends that connection
+/// meanwhile is held until the hook has run, so the client learns what the hook did to its
+/// session only after it. Every other byte passes as it is.
+struct Proxy {
+    address: std::net::SocketAddr,
+    /// The database's host and port, as the test database's URL names them.
+    target: String,
+    armed: Arc<std::sync::Mutex<Option<Hook>>>,
+    ran: Arc<std::sync::Mutex<Option<Result<(), String>>>>,
+}
+
+impl Proxy {
+    fn start(database: &Database, marker: &str) -> Self {
+        let config: tokio_postgres::Config = database.url.parse().expect("the test URL parses");
+        let host = match config.get_hosts().first() {
+            Some(tokio_postgres::config::Host::Tcp(host)) => host.clone(),
+            other => panic!("the test database is reached over TCP: {other:?}"),
+        };
+        let port = config.get_ports().first().copied().unwrap_or(5432);
+        let target = format!("{host}:{port}");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port for the proxy");
+        let address = listener.local_addr().expect("the proxy's address");
+        let armed: Arc<std::sync::Mutex<Option<Hook>>> = Arc::default();
+        let ran: Arc<std::sync::Mutex<Option<Result<(), String>>>> = Arc::default();
+        let (to, marker) = (target.clone(), marker.as_bytes().to_vec());
+        let (hooks, outcomes) = (Arc::clone(&armed), Arc::clone(&ran));
+        std::thread::spawn(move || {
+            for client in listener.incoming() {
+                let Ok(client) = client else { break };
+                let Ok(server) = std::net::TcpStream::connect(&to) else {
+                    break;
+                };
+                piped(
+                    client,
+                    server,
+                    marker.clone(),
+                    Arc::clone(&hooks),
+                    Arc::clone(&outcomes),
+                );
+            }
+        });
+        Self {
+            address,
+            target,
+            armed,
+            ran,
+        }
+    }
+
+    /// `database` reached through the proxy, in plain text, as a loopback database is.
+    fn database(&self, database: &Database) -> Database {
+        let url = database
+            .url
+            .replacen(&self.target, &self.address.to_string(), 1);
+        assert_ne!(url, database.url, "the URL names {}", self.target);
+        Database::new(url)
+    }
+
+    fn arm(&self, hook: Hook) {
+        *self
+            .armed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
+    }
+
+    /// What the hook answered, once it ran.
+    fn ran(&self) -> Option<Result<(), String>> {
+        self.ran
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+}
+
+fn contains(chunk: &[u8], part: &[u8]) -> bool {
+    chunk.windows(part.len()).any(|window| window == part)
+}
+
+/// Carries `client`'s bytes to `server` and back, as [`Proxy`] does.
+fn piped(
+    client: std::net::TcpStream,
+    server: std::net::TcpStream,
+    marker: Vec<u8>,
+    armed: Arc<std::sync::Mutex<Option<Hook>>>,
+    ran: Arc<std::sync::Mutex<Option<Result<(), String>>>>,
+) {
+    use std::io::{Read as _, Write as _};
+    let held = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    let (mut answers, mut asker) = (
+        server.try_clone().expect("the server's stream"),
+        client.try_clone().expect("the client's stream"),
+    );
+    let holding = Arc::clone(&held);
+    std::thread::spawn(move || {
+        let mut buffer = vec![0_u8; 64 * 1024];
+        loop {
+            let read = answers.read(&mut buffer).unwrap_or(0);
+            let (lock, released) = &*holding;
+            let mut hold = lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            while *hold {
+                hold = released
+                    .wait(hold)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
+            drop(hold);
+            if read == 0 || asker.write_all(&buffer[..read]).is_err() {
+                let _ = asker.shutdown(std::net::Shutdown::Both);
+                break;
+            }
+        }
+    });
+    std::thread::spawn(move || {
+        let (mut asks, mut server) = (client, server);
+        let mut buffer = vec![0_u8; 64 * 1024];
+        let mut named = false;
+        loop {
+            let read = asks.read(&mut buffer).unwrap_or(0);
+            if read == 0 {
+                let _ = server.shutdown(std::net::Shutdown::Both);
+                break;
+            }
+            let chunk = &buffer[..read];
+            named |= contains(chunk, &marker);
+            if contains(chunk, COMMIT) {
+                let hook = named
+                    .then(|| {
+                        armed
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take()
+                    })
+                    .flatten();
+                named = false;
+                if let Some(hook) = hook {
+                    let (lock, released) = &*held;
+                    *lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(hook))
+                        .unwrap_or_else(|_| Err("the hook panicked".to_owned()));
+                    *ran.lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome);
+                    *lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+                    released.notify_all();
+                    continue;
+                }
+            }
+            if server.write_all(chunk).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+/// The first value `query` answers on the test database, run as its owner.
+fn sql_value(query: &str) -> Option<String> {
+    let url = database().url;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    runtime.block_on(async {
+        let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+            .await
+            .expect("the test database accepts its owner");
+        let driver = tokio::spawn(connection);
+        let answered = client
+            .simple_query(query)
+            .await
+            .unwrap_or_else(|error| panic!("{query}: {error}"))
+            .into_iter()
+            .find_map(|message| match message {
+                tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0).map(str::to_owned),
+                _ => None,
+            });
+        drop(client);
+        let _ = driver.await;
+        answered
+    })
+}
+
+/// Ends, as the server ends an idle session (`pg_terminate_backend`, as an
+/// `idle_in_transaction_session_timeout` does), the session idle inside a write whose last
+/// statement named `marker`, and waits until it is gone.
+fn end_the_write(marker: &str) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let pid = loop {
+        if let Some(pid) = sql_value(&format!(
+            "SELECT pid::text FROM pg_stat_activity WHERE state = 'idle in transaction' \
+             AND position('{marker}' in query) > 0"
+        )) {
+            break pid;
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("no session idles inside a write naming {marker}"));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    sql_value(&format!("SELECT pg_terminate_backend({pid})::text"));
+    while sql_value(&format!(
+        "SELECT count(*)::text FROM pg_stat_activity WHERE pid = {pid}"
+    ))
+    .as_deref()
+        != Some("0")
+    {
+        if Instant::now() >= deadline {
+            return Err(format!("the write's session {pid} did not end"));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
+/// `story:several-writers-one-postgres` (D4): a write whose database session the server ended
+/// after its last statement and before its `COMMIT` reached it, as a leader paused there whose
+/// session the store's idle timeout ended, while another process took the lease, landed nothing,
+/// and says so: the store resolves the commit's outcome and refuses the write by the lease's fence
+/// rather than answering that its outcome is unknown. Nothing is held.
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn a_write_whose_session_ended_before_its_commit_once_the_lease_was_taken_is_fenced() {
+    let direct = database();
+    let component = fresh("ended");
+    let marker = format!("{}_append_groups", postgres_prefix(&component));
+    let proxy = Proxy::start(&direct, &marker);
+    let database = proxy.database(&direct);
+    let term = Duration::from_secs(3);
+    let mut first = Lease::connect(&database, term).expect("A connects for the lease");
+    let token = first
+        .take(&component)
+        .expect("the lease is read")
+        .expect("no process holds the lease: A takes it");
+    let mut a = open(&database, &component);
+    let (took, taken) = std::sync::mpsc::channel();
+    let (other, named) = (direct.clone(), component.clone());
+    proxy.arm(Box::new(move || {
+        end_the_write(&marker)?;
+        // A's lease ends too, as a paused leader's runs out, and B takes it.
+        drop(first);
+        let mut second = Lease::connect(&other, term).map_err(|error| error.to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(taken) = second.take(&named).map_err(|error| error.to_string())? {
+                let _ = took.send((taken, second));
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err("B never took the lease".to_owned());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }));
+    let committed = a.commit(&created("west"));
+    assert_eq!(proxy.ran(), Some(Ok(())), "the write's COMMIT was held");
+    let (taken, second) = taken.recv().expect("B took the lease");
+    assert!(taken > token, "B's token {taken} follows A's {token}");
+    let error = committed.expect_err("A's write is refused once B holds the lease");
+    assert!(
+        !matches!(error, spindle_kernel::StoreError::Unknown(_)),
+        "the write's outcome is resolved, not unknown: {error:?}"
+    );
+    let refused = error.to_string();
+    assert!(
+        refused.contains("fenced") && refused.contains(&component),
+        "the refusal is the lease's fence, naming the component: {refused}"
+    );
+    assert!(spindle_kernel::fenced().is_some(), "the store is fenced");
+    let mut reader = open(&direct, &component);
+    assert_eq!(
+        reader
+            .load("apart.match.Match", &json!("one"))
+            .expect("the store reads"),
+        None,
+        "the write landed nothing"
+    );
+    drop(second);
+}
+
+/// The same write whose session ended before its `COMMIT` reached the server, its lease still
+/// held: the store resolves the commit's outcome by sending the same write again, which lands
+/// once, rather than answering that its outcome is unknown.
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn a_write_whose_session_ended_before_its_commit_under_a_held_lease_lands_once() {
+    let direct = database();
+    let component = fresh("ended");
+    let marker = format!("{}_append_groups", postgres_prefix(&component));
+    let proxy = Proxy::start(&direct, &marker);
+    let database = proxy.database(&direct);
+    let term = Duration::from_secs(3);
+    let mut first = Lease::connect(&database, term).expect("A connects for the lease");
+    let token = first
+        .take(&component)
+        .expect("the lease is read")
+        .expect("no process holds the lease: A takes it");
+    let mut a = open(&database, &component);
+    proxy.arm(Box::new(move || end_the_write(&marker)));
+    let committed = a.commit(&created("west"));
+    assert_eq!(proxy.ran(), Some(Ok(())), "the write's COMMIT was held");
+    committed.expect("A's write lands under the lease A still holds");
+    assert!(
+        spindle_kernel::fenced().is_none(),
+        "the store is not fenced"
+    );
+    assert!(
+        first
+            .renew(&component, token)
+            .expect("A's renewal is answered"),
+        "A still holds the lease"
+    );
+    let mut reader = open(&direct, &component);
+    let loaded = reader
+        .load("apart.match.Match", &json!("one"))
+        .expect("the store reads")
+        .expect("A's write is held");
+    assert_eq!(side(&loaded), &json!("west"));
+    assert_eq!(loaded.version, 1, "the write landed once");
+}
+
 /// `story:seed-under-a-lease` (D3 A): the row `seed` of a component's lease table is written only
 /// while the lease row names the writer's token and session. Handle A holds the lease at token 1
 /// and records the seed; once its lease ran out and handle B took it at token 2, A's write of the
@@ -1537,3 +1868,6 @@ fn orphan_seed_records_are_removed_and_put_back_all_or_none() {
         .expect("both records are put back");
     assert_eq!(records(&mut lease), vec![Some(recorded); 2]);
 }
+
+#[path = "adversary_w36_u3.rs"]
+mod adversary_w36_u3;

@@ -6,6 +6,34 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- `toolchain install [VERSION]`, `toolchain list` and `toolchain which [VERSION]` install, list
+  and name a released `b10x-spindle`, so a project that runs `conform --suite` in CI pins its
+  version with one command instead of an install script. The version is the one given, else the
+  one the nearest `spindle-toolchain.toml` at or above the working directory pins
+  (`format = "spindle-toolchain/1"`, `version = "X.Y.Z"`). `install` fetches the archive for the
+  host's target from the release page, or from `SPINDLE_TOOLCHAIN_BASE_URL` (`https://`, `file://`
+  or a directory; plain `http://` is refused), checks it against the release's `SHA256SUMS`
+  always and, for a release that signs (0.29.0 and later), verifies the archive and `SHA256SUMS`
+  with the external `cosign verify-blob` against the release workflow's identity, and caches the
+  binary at `X.Y.Z/b10x-spindle` under `SPINDLE_TOOLCHAIN_DIR`, `$XDG_CACHE_HOME/b10x-spindle/toolchains`
+  or `$HOME/.cache/b10x-spindle/toolchains`. A mismatch, a missing or failing bundle, or no
+  `cosign` on `PATH` exits 1 and caches nothing; a release before 0.29.0 without a signature is
+  cached, named and exits 2, and `list` and `which` mark it unsigned (`story:toolchain-install`).
+
+### Fixed
+
+- A leader paused between the last statement of a write and its `COMMIT`, whose database session
+  the server ended meanwhile (the store's `idle_in_transaction_session_timeout`, or
+  `pg_terminate_backend`) while another process took its lease, now answers that command `503`
+  and exits 1, as for a pause anywhere else in the write, instead of `500` with
+  `"committed": "unknown"`. A write under a lease whose commit outcome is unknown is sent again
+  once with the same idempotency key: it is answered as landed where the first attempt
+  committed, refused by the lease's fence where another process holds the lease, and lands once
+  where the lease is still held; any other answer stays unknown. Writes without a lease are
+  unchanged.
+
 ## [0.30.0] - 2026-11-28
 
 ### Added

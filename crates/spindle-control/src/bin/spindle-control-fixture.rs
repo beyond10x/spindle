@@ -7,9 +7,10 @@
 //! `SPINDLE_PEER_<PEER>`, and a link that closes later does not end it. With
 //! the setting `seed_note` it writes that note first (`notes.pad.WriteNote`). With the setting
 //! `ingress` it serves the component's routes there, as `run` serves them, guarded by the token in
-//! `ingress_token` and a loopback `Host`, as `play --component` serves them. With `exit_after_ms` it
-//! exits 0 that long after it started; otherwise it runs until it is signalled, and at most ten
-//! minutes.
+//! `ingress_token` and a loopback `Host`, as `play --component` serves them; with `start_after_ms`
+//! it binds that ingress no sooner than that long after it started, saying so on its console. With
+//! `exit_after_ms` it exits 0 that long after it started; otherwise it runs until it is signalled,
+//! and at most ten minutes.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -94,8 +95,15 @@ fn main() {
         .expect("the seed note is written");
     }
 
+    let start_after = setting("start_after_ms")
+        .and_then(|millis| millis.parse().ok())
+        .map(Duration::from_millis);
     let listener = setting("ingress").map(|address| {
         let address: std::net::SocketAddr = address.parse().expect("an ingress address");
+        if let Some(after) = start_after {
+            eprintln!("start_after_ms: the ingress binds {after:?} after the start");
+            std::thread::sleep(after.saturating_sub(started.elapsed()));
+        }
         let surface = spindle_ingress::Surface::new(&ir, std::slice::from_ref(&component), None)
             .expect("the component's surface");
         let token = setting("ingress_token").expect("ingress_token beside ingress");

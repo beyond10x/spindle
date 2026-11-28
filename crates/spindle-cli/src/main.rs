@@ -17,6 +17,7 @@ mod serve;
 mod state;
 mod state_lock;
 mod token;
+mod toolchain;
 mod world;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,7 +68,16 @@ struct Request {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        // `toolchain install` exits 2 for a release cached without a signature, so a `toolchain`
+        // command line clap refuses exits 1, never clap's 2; `--help` and `--version` exit 0.
+        Err(error) if error.use_stderr() && toolchain::named() => {
+            let _ = error.print();
+            return ExitCode::FAILURE;
+        }
+        Err(error) => error.exit(),
+    };
     // `--log-format json` is read only by a served run, as the flags `--stdin` conflicts with in
     // clap are; `text` is its default, so clap cannot refuse it there and it is refused here, as
     // clap refuses a conflict.
@@ -368,6 +378,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     environment,
                 },
         } => state::move_from(&from, &spec, &environment),
+        Command::Toolchain { command } => toolchain::run(&command),
     }
 }
 

@@ -501,6 +501,13 @@
     },
     {
       "area": "Deploy",
+      "detail": "b10x-spindle toolchain install fetches the release a spindle-toolchain.toml at or above the working directory pins, or the version given, for the host's target from the release page (or SPINDLE_TOOLCHAIN_BASE_URL: https://, file:// or a directory; plain http:// refused), checks the archive against the release's SHA256SUMS always and, for a release that signs (0.29.0 and later), the archive and SHA256SUMS with cosign verify-blob against the release workflow's identity, and caches the binary; a release before 0.29.0 without a signature is cached, named and exits 2. toolchain list prints the cached releases oldest first, and toolchain which the release that would run here, why, and whether it is cached.",
+      "href": "/docs/reference/cli#toolchain-install",
+      "label": "A pinned release installed by b10x-spindle",
+      "status": "shipped"
+    },
+    {
+      "area": "Deploy",
       "detail": "Upload a bundle to deploy it; design milestone M4, no story yet.",
       "href": "/docs/concepts/deployment-targets",
       "label": "Bundle, deploy service and registry",

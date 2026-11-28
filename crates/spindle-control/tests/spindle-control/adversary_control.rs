@@ -2,21 +2,16 @@
 //! the telemetry socket believes, and what a stream opened late is told.
 //!
 //! Each case deploys the fixture system `tests/fixtures/notes` on the process target with
-//! `spindle-control-fixture` instances, as `control.rs` does.
+//! `spindle-control-fixture` instances, through `control.rs`'s `deploy`, and every wait reads the
+//! test's one deadline (`deadline.rs`), made at its start.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use std::time::{Duration, Instant};
+use spindle_control::Control;
 
-use serde_json::Value;
-use spindle_control::{Control, Options, PlacementDocument};
-use spindle_target::Artifact;
-
-const STARTUP: Duration = Duration::from_secs(60);
-const ANSWER: Duration = Duration::from_secs(10);
+use crate::control::{Answered, deploy, request, until_every_instance_is, until_ingress_answers};
+use crate::deadline::{ANSWER, Deadline, Lines, send_unix};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
@@ -24,10 +19,6 @@ fn root() -> PathBuf {
 
 fn spec() -> PathBuf {
     root().join("tests/fixtures/notes")
-}
-
-fn environment() -> PathBuf {
-    root().join("tests/fixtures/loopback.toml")
 }
 
 fn placement(pad: &str, shelf: &str) -> String {
@@ -54,77 +45,7 @@ settings = {{ {shelf} }}
     )
 }
 
-struct Deployed {
-    control: Control,
-    _work: tempfile::TempDir,
-}
-
-fn deploy(placement: &str) -> Deployed {
-    let work = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a work directory");
-    let loaded = spindle_spec::load(&spec()).expect("the fixture compiles");
-    let text = std::fs::read_to_string(environment()).expect("the environment is read");
-    let environment_document =
-        spindle_capability::Environment::parse(&text).expect("the environment parses");
-    let placement = PlacementDocument::parse(placement).expect("the placement parses");
-    let fixture = PathBuf::from(env!("CARGO_BIN_EXE_spindle-control-fixture"));
-    let args = vec![
-        spec().display().to_string(),
-        environment().display().to_string(),
-    ];
-    let control = Control::start(
-        loaded.ir,
-        environment_document,
-        placement,
-        Box::new(move |_component: &str| Artifact::HostBinary {
-            path: fixture.clone(),
-            args: args.clone(),
-        }),
-        Options::new(work.path()),
-    )
-    .expect("the control process starts");
-    Deployed {
-        control,
-        _work: work,
-    }
-}
-
-struct Answered {
-    status: u16,
-    body: String,
-}
-
-fn request(
-    address: SocketAddr,
-    method: &str,
-    path: &str,
-    host: &str,
-    headers: &[(&str, &str)],
-    body: &str,
-) -> Answered {
-    let mut stream = TcpStream::connect(address).expect("listening");
-    stream.set_read_timeout(Some(ANSWER)).expect("a timeout");
-    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
-    for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
-    head.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
-    stream.write_all(head.as_bytes()).expect("sent");
-    let mut raw = Vec::new();
-    let _ = stream.read_to_end(&mut raw);
-    let text = String::from_utf8_lossy(&raw).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|status| status.parse().ok())
-        .unwrap_or_else(|| panic!("no status line in {text:?}"));
-    Answered {
-        status,
-        body: body.to_owned(),
-    }
-}
-
-fn get(control: &Control, path: &str) -> Answered {
+fn get(control: &Control, path: &str, deadline: &Deadline) -> Answered {
     let address = control.local_addr();
     let separator = if path.contains('?') { '&' } else { '?' };
     let path = format!("{path}{separator}t={}", control.token());
@@ -135,48 +56,8 @@ fn get(control: &Control, path: &str) -> Answered {
         &format!("127.0.0.1:{}", address.port()),
         &[],
         "",
+        deadline,
     )
-}
-
-fn until_every_instance_is(control: &Control, state: &str) {
-    let deadline = Instant::now() + STARTUP;
-    loop {
-        let answered = get(control, "/api/deployment");
-        let deployment: Value = serde_json::from_str(&answered.body).expect("JSON");
-        let all = deployment["instances"]
-            .as_array()
-            .expect("instances")
-            .iter()
-            .all(|instance| instance["state"] == state);
-        if all {
-            return;
-        }
-        assert!(Instant::now() < deadline, "not all {state}: {deployment}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// Waits until pad-0's ingress answers its own view.
-fn until_ingress_answers(ingress: SocketAddr, token: &str) {
-    let bearer = format!("Bearer {token}");
-    let deadline = Instant::now() + STARTUP;
-    loop {
-        if TcpStream::connect(ingress).is_ok() {
-            let answered = request(
-                ingress,
-                "GET",
-                "/pad/views/AllNotes",
-                &ingress.to_string(),
-                &[("Authorization", &bearer)],
-                "",
-            );
-            if answered.status == 200 {
-                return;
-            }
-        }
-        assert!(Instant::now() < deadline, "no ingress at {ingress}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 fn write_note_route() -> (String, String) {
@@ -196,14 +77,15 @@ fn write_note_route() -> (String, String) {
 /// rebound to 127.0.0.1, with no token and a foreign `Host`.
 #[test]
 fn a_deployed_ingress_refuses_a_command_with_a_foreign_host() {
+    let deadline = Deadline::start();
     let deployed = deploy(&placement(
         "period_ms = \"200\", seed_note = \"n-1\"",
         "period_ms = \"200\"",
     ));
     let control = &deployed.control;
-    until_every_instance_is(control, "Running");
+    until_every_instance_is(control, "Running", &deadline);
     let ingress = control.ingress("pad-0").expect("pad has an ingress");
-    until_ingress_answers(ingress, control.ingress_token());
+    until_ingress_answers(&deployed, "pad-0", &deadline);
 
     let (method, path) = write_note_route();
     let foreign = format!("rebound.example.test:{}", ingress.port());
@@ -214,8 +96,9 @@ fn a_deployed_ingress_refuses_a_command_with_a_foreign_host() {
         &foreign,
         &[("Content-Type", "application/json")],
         r#"{"note_id":"n-planted","text":"from another site"}"#,
+        &deadline,
     );
-    let view = get(control, "/api/views/pad/notes.pad.AllNotes");
+    let view = get(control, "/api/views/pad/notes.pad.AllNotes", &deadline);
     assert!(
         (400..500).contains(&answered.status) && !view.body.contains("n-planted"),
         "{method} {path} with Host {foreign} and no token answered {} {}; the view through \
@@ -229,18 +112,19 @@ fn a_deployed_ingress_refuses_a_command_with_a_foreign_host() {
 /// The same ingress empties every store of the instance on `POST /api/reset`, from any Host.
 #[test]
 fn a_deployed_ingress_refuses_a_reset_with_a_foreign_host() {
+    let deadline = Deadline::start();
     let deployed = deploy(&placement(
         "period_ms = \"200\", seed_note = \"n-1\"",
         "period_ms = \"200\"",
     ));
     let control = &deployed.control;
-    until_every_instance_is(control, "Running");
+    until_every_instance_is(control, "Running", &deadline);
     let ingress = control.ingress("pad-0").expect("pad has an ingress");
-    until_ingress_answers(ingress, control.ingress_token());
+    until_ingress_answers(&deployed, "pad-0", &deadline);
 
     let foreign = format!("rebound.example.test:{}", ingress.port());
-    let answered = request(ingress, "POST", "/api/reset", &foreign, &[], "");
-    let view = get(control, "/api/views/pad/notes.pad.AllNotes");
+    let answered = request(ingress, "POST", "/api/reset", &foreign, &[], "", &deadline);
+    let view = get(control, "/api/views/pad/notes.pad.AllNotes", &deadline);
     assert!(
         (400..500).contains(&answered.status) && view.body.contains("n-1"),
         "POST /api/reset with Host {foreign} and no token answered {} {}; the view through \
@@ -265,23 +149,20 @@ fn socket_of(control: &Control) -> PathBuf {
 /// stream publishes it as pad-0's sample.
 #[test]
 fn a_frame_naming_another_instance_is_not_published_as_its_sample() {
+    let deadline = Deadline::start();
     let deployed = deploy(&placement("period_ms = \"200\"", "period_ms = \"200\""));
     let control = &deployed.control;
-    until_every_instance_is(control, "Running");
+    until_every_instance_is(control, "Running", &deadline);
     let socket = socket_of(control);
 
     let address = control.local_addr();
-    let mut stream = TcpStream::connect(address).expect("listening");
-    stream
-        .set_read_timeout(Some(Duration::from_millis(100)))
-        .expect("a timeout");
-    write!(
-        stream,
+    let raw = format!(
         "GET /api/stream?t={} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
         control.token(),
         address.port()
-    )
-    .expect("sent");
+    );
+    let mut stream = Lines::open(address, raw.as_bytes(), &deadline.step(ANSWER))
+        .unwrap_or_else(|error| panic!("opening the stream: {error}"));
 
     let forged = serde_json::json!({
         "instance_id": "pad-0",
@@ -294,17 +175,15 @@ fn a_frame_naming_another_instance_is_not_published_as_its_sample() {
         "resources": {"cpu_seconds": 0.0, "memory_bytes": 0},
         "dropped_frames": 0
     });
-    let mut forger = UnixStream::connect(&socket).expect("the telemetry socket accepts");
-    writeln!(forger, "{forged}").expect("the frame is sent");
+    let _forger = send_unix(
+        &socket,
+        format!("{forged}\n").as_bytes(),
+        &deadline.step(ANSWER),
+    )
+    .unwrap_or_else(|error| panic!("sending the forged frame to the telemetry socket: {error}"));
 
-    let mut reader = BufReader::new(stream);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let mut line = String::new();
-    while Instant::now() < deadline {
-        line.clear();
-        if reader.read_line(&mut line).is_err() {
-            continue;
-        }
+    let window = deadline.step(Duration::from_secs(3));
+    while let Some(line) = stream.next(&window) {
         if line.starts_with("data: ") && line.contains("987654321") {
             panic!("a frame from a connection that is not pad-0's was published: {line}");
         }

@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T23:40:49Z",
+  "actor": "human:operator",
+  "artifact": "story:paused-leader-answer-steady",
+  "kind": "story",
+  "revision": 8,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w36-paused-answer at f6ea758c: the CI test alone failed 2 of 30 runs before, 0 of 30 after; two kernel cases with a COMMIT-holding proxy red before, green after; adversary_w36_u3 three cases kill a fresh-key, an unleased-resend and a pass-the-error mutant. wave/36 at 52916e8f: task check exit 0, nextest 2299 passed in 23.1 s of 120 s; PostgreSQL lane pinned to 4 CPUs as on CI, 211 passed in 60.9 s of 100 s, slowest 11.7 s, each within 15 s; lane script 38 cases, lane adversary 21 cases."
+  }
+}

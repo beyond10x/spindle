@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T23:40:48Z",
+  "actor": "human:operator",
+  "artifact": "story:control-test-deadlines-under-the-kill",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w36-control-deadlines at fc570ef2: spindle-control 30 tests, 10 of 10 suite runs green in 4.07-4.18 s; no_control_test_waits_past_the_kill red before (23 unbounded waits), the late-ingress case fails named at 2.0 s; adversary_w36_u1 red before round 2, green after; a TEARDOWN mutant (3 instances) red. wave/36 at 52916e8f: task check exit 0, nextest 2299 passed in 23.1 s of 120 s; PostgreSQL lane pinned to 4 CPUs as on CI, 211 passed in 60.9 s of 100 s, slowest 11.7 s, each within 15 s; lane script 38 cases, lane adversary 21 cases."
+  }
+}
