@@ -6,6 +6,18 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- A leader paused between the last statement of a write and its `COMMIT`, whose database session
+  the server ended meanwhile (the store's `idle_in_transaction_session_timeout`, or
+  `pg_terminate_backend`) while another process took its lease, now answers that command `503`
+  and exits 1, as for a pause anywhere else in the write, instead of `500` with
+  `"committed": "unknown"`. A write under a lease whose commit outcome is unknown is sent again
+  once with the same idempotency key: it is answered as landed where the first attempt
+  committed, refused by the lease's fence where another process holds the lease, and lands once
+  where the lease is still held; any other answer stays unknown. Writes without a lease are
+  unchanged.
+
 ## [0.30.0] - 2026-11-28
 
 ### Added
@@ -57,15 +69,6 @@ are Spindle's releases.
   one that may have run, not one that did not run. `spindle_host::Failed::unknown` and
   `spindle_kernel::DeadLetter::unknown` carry the mark; every other store error retries and is
   rejected as before (`story:unknown-commit-in-seed-and-retries`).
-- A leader paused between the last statement of a write and its `COMMIT`, whose database session
-  the server ended meanwhile (the store's `idle_in_transaction_session_timeout`, or
-  `pg_terminate_backend`) while another process took its lease, now answers that command `503`
-  and exits 1, as for a pause anywhere else in the write, instead of `500` with
-  `"committed": "unknown"`. A write under a lease whose commit outcome is unknown is sent again
-  once with the same idempotency key: it is answered as landed where the first attempt
-  committed, refused by the lease's fence where another process holds the lease, and lands once
-  where the lease is still held; any other answer stays unknown. Writes without a lease are
-  unchanged.
 
 ## [0.29.0] - 2026-11-28
 
