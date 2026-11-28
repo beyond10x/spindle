@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:observe-label-vocabulary
 kind: story
-status: active
+status: implemented
 title: The metric label vocabulary and the family description are specified in spindle.observe
 relations:
 - serves: vision:spindle
@@ -24,10 +24,11 @@ scope:
   path: ess/generated/jsonschema
 - confidence: cited
   path: ui/src/api/generated
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T18:22:04Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-28T18:22:05Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "active", to: "implemented", at: "2026-11-28T21:11:37Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":2,"review_outcome":10}}}
 ---
 # The metric label vocabulary and the family description are specified in spindle.observe
 

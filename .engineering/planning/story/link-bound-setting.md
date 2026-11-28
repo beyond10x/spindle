@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:link-bound-setting
 kind: story
-status: active
+status: implemented
 title: The peer link bound is a setting, so its Gate test runs short
 relations:
 - serves: vision:spindle
@@ -21,10 +21,11 @@ scope:
   path: website/docs/examples/rally.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T18:22:04Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-28T18:22:04Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "active", to: "implemented", at: "2026-11-28T21:11:37Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":2,"review_outcome":8}}}
 ---
 ## Outcome
 
