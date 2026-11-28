@@ -1,0 +1,303 @@
+//! Adversary cases of wave 35, unit U2 (`story:observe-label-vocabulary`): the metric families
+//! fixture driven against the schemas the unit generated (`spindle.observe.MetricFamilies`,
+//! `MetricLevel`, `MetricUnit`, `MetricLabel`, `MetricLabelKind`), the levels and units the
+//! story and its decisions name, and the vocabulary's `kind` label against an exposition.
+//!
+//! The exposition case serves the fixture `tests/fixtures/adversary-w27-u7` (the till's `Post`,
+//! reached over the network) with the console, sends one `Post` and one `GET /api/model`, and
+//! reads `GET /__spindle/metrics`.
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use spindle_capability::Environment;
+use spindle_host::{Host, ManualClock, Retries};
+use spindle_ingress::{Listener, Surface};
+
+const ARRIVAL: Duration = Duration::from_secs(10);
+const POST: &str = "ledger.till.Post";
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn read_json(path: &Path) -> Value {
+    let text =
+        std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    serde_json::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+/// The generated schema document of `spindle.observe.<name>`.
+fn schema(name: &str) -> Value {
+    read_json(&root().join(format!(
+        "ess/generated/jsonschema/schema/types/spindle.observe.{name}.schema.json"
+    )))
+}
+
+/// The `enum` of the generated type `spindle.observe.<name>`, as strings.
+fn variants(name: &str) -> Vec<String> {
+    schema(name)["$defs"][format!("spindle.observe.{name}")]["enum"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{name} is an enum"))
+        .iter()
+        .map(|value| value.as_str().expect("a string variant").to_owned())
+        .collect()
+}
+
+fn families_fixture() -> Value {
+    read_json(&root().join("ess/fixtures/observe/metrics/families.json"))
+}
+
+/// The errors of `document` against the generated `spindle.observe.MetricFamilies` schema.
+fn violations(document: &Value) -> Vec<String> {
+    let validator =
+        jsonschema::draft202012::new(&schema("MetricFamilies")).expect("the schema compiles");
+    validator
+        .iter_errors(document)
+        .map(|error| format!("{error} at {}", error.instance_path()))
+        .collect()
+}
+
+/// Acceptance 4, in the default test step: the fixture validates against the regenerated
+/// `MetricFamilies` schema.
+#[test]
+fn the_families_fixture_validates_against_the_generated_schema() {
+    let fixture = families_fixture();
+    assert_eq!(violations(&fixture), Vec::<String>::new());
+    assert_eq!(
+        fixture["families"].as_array().map(Vec::len),
+        Some(18),
+        "the 18 existing families"
+    );
+}
+
+/// Acceptance 4: "in which `level` and `unit` are required", and each takes only a specified
+/// value. Kills the mutant that declares either field optional, and one that writes a level or
+/// unit the model does not specify (D3 B's `seed`, a `count` unit, a `null` for D5 B).
+#[test]
+fn the_schema_refuses_a_family_without_a_specified_level_and_unit() {
+    let fixture = families_fixture();
+    let changed = |field: &str, value: Option<Value>| {
+        let mut document = fixture.clone();
+        let family = document["families"][0]
+            .as_object_mut()
+            .expect("a family is an object");
+        match value {
+            Some(value) => family.insert(field.to_owned(), value),
+            None => family.remove(field),
+        };
+        document
+    };
+    for (field, value) in [
+        ("level", None),
+        ("unit", None),
+        ("level", Some(json!("seed"))),
+        ("level", Some(json!("observe"))),
+        ("unit", Some(json!("count"))),
+        ("unit", Some(Value::Null)),
+        ("unit", Some(json!(""))),
+    ] {
+        assert!(
+            !violations(&changed(field, value.clone())).is_empty(),
+            "the schema accepts a family with {field} {value:?}"
+        );
+    }
+}
+
+/// "Decided when scoped" D3 and D5, and the coordinator's levels for the events appended and the
+/// command failures, as literals: a mutant that changes one of them in the fixture and in
+/// `FAMILIES` alike passes every test of the unit and fails here.
+#[test]
+fn the_decided_levels_and_units_are_the_fixtures() {
+    let decided = [
+        ("spindle_bound_refusals_total", "binding", "none"),
+        ("spindle_seed_commands_total", "command", "none"),
+        ("spindle_resets_total", "store", "none"),
+        (
+            "spindle_metrics_scrape_duration_seconds",
+            "ingress",
+            "seconds",
+        ),
+        ("spindle_metrics_series_mode", "ingress", "none"),
+        ("spindle_events_appended_total", "store", "none"),
+        ("spindle_command_failures_total", "command", "none"),
+        ("spindle_commands_total", "command", "none"),
+    ];
+    let fixture = families_fixture();
+    let families = fixture["families"].as_array().expect("a list of families");
+    for (name, level, unit) in decided {
+        let family = families
+            .iter()
+            .find(|family| family["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is in the fixture"));
+        assert_eq!(
+            (family["level"].as_str(), family["unit"].as_str()),
+            (Some(level), Some(unit)),
+            "{name}"
+        );
+    }
+}
+
+/// A property of the fixture: a family whose name carries a unit the model specifies (as a `_`
+/// separated word) has that unit, and a family with such a unit names it, so a reader can tell
+/// the unit from the name as Prometheus' naming convention asks.
+#[test]
+fn a_unit_the_name_carries_is_the_families_unit() {
+    let named = ["seconds", "bytes", "rows", "ticks", "requests"];
+    let units = variants("MetricUnit");
+    for unit in named {
+        assert!(units.iter().any(|specified| specified == unit), "{unit}");
+    }
+    let fixture = families_fixture();
+    for family in fixture["families"].as_array().expect("a list of families") {
+        let name = family["name"].as_str().expect("a name");
+        let unit = family["unit"].as_str().expect("a unit");
+        let words = name.split('_').collect::<Vec<_>>();
+        for candidate in named {
+            assert_eq!(
+                words.contains(&candidate),
+                unit == candidate,
+                "{name} has unit {unit}"
+            );
+        }
+    }
+}
+
+fn in_memory() -> Environment {
+    Environment::parse(concat!(
+        "format = \"spindle-environment/1\"\n",
+        "name = \"observe\"\n",
+        "os = \"linux\"\n",
+        "arch = \"x86_64\"\n",
+        "\n",
+        "[provides]\n",
+        "\"store.durable\" = [\"memory\"]\n",
+        "\"store.ephemeral\" = [\"memory\"]\n",
+        "clock = [\"system\"]\n",
+        "timer = [\"tokio\"]\n",
+        "channel = [\"in-process\"]\n",
+        "projection = [\"in-process\"]\n",
+        "\"identity.mint\" = [\"uuid-v4\"]\n",
+        "\"ingress.network\" = [\"http-loopback\"]\n",
+    ))
+    .expect("the in-memory environment parses")
+}
+
+/// One `Connection: close` request: the status and the body as text.
+fn exchange(
+    address: SocketAddr,
+    method: &str,
+    target: &str,
+    body: Option<&Value>,
+) -> (u16, String) {
+    let body = body.map(Value::to_string).unwrap_or_default();
+    let mut stream = TcpStream::connect(address).expect("the listener accepts");
+    stream
+        .set_read_timeout(Some(ARRIVAL))
+        .expect("a read timeout");
+    write!(
+        stream,
+        "{method} {target} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("the request is written");
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .expect("the response is read");
+    let (head, answered) = response
+        .split_once("\r\n\r\n")
+        .unwrap_or_else(|| panic!("a response without a body: {response}"));
+    let status = head
+        .split(' ')
+        .nth(1)
+        .and_then(|status| status.parse().ok())
+        .unwrap_or_else(|| panic!("a response without a status: {head}"));
+    (status, answered.to_owned())
+}
+
+/// The values of the label `label` on the sample lines of `family` in `exposition`.
+fn label_values(exposition: &str, family: &str, label: &str) -> Vec<String> {
+    let needle = format!("{label}=\"");
+    exposition
+        .lines()
+        .filter_map(|line| line.strip_prefix(family))
+        .filter(|rest| rest.starts_with('{'))
+        .filter_map(|rest| {
+            let at = rest.find(&needle)? + needle.len();
+            let value = &rest[at..];
+            Some(value[..value.find('"')?].to_owned())
+        })
+        .collect()
+}
+
+/// The vocabulary names `kind` as a label whose values are `MetricLabelKind`'s, and the scope
+/// read the `kind` label of `spindle_http_requests_total` as holding `command` or `view`, "both
+/// values of the vocabulary's kind". The exposition writes `kind="console"` for a console route,
+/// a value the vocabulary's `kind` does not have: one label name, two sets of values in one
+/// exposition.
+#[test]
+fn every_kind_label_the_exposition_writes_is_a_metric_label_kind() {
+    let kinds = variants("MetricLabelKind");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/adversary-w27-u7");
+    let ir = spindle_spec::load(&fixture)
+        .expect("the fixture compiles")
+        .ir;
+    let surface = Surface::new(&ir, &["till".to_owned()], None)
+        .expect("the till surface is served")
+        .with_console(spindle_ingress::HTTP_LOOPBACK)
+        .expect("the console is served")
+        .observing(16);
+    let post = surface
+        .routes()
+        .iter()
+        .find(|route| route.operation.name() == POST)
+        .expect("the surface serves Post");
+    let (method, path) = (post.method.to_string().to_uppercase(), post.path.clone());
+    let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let mut host = Host::with_retries(
+        ir,
+        &in_memory(),
+        Arc::new(ManualClock::new()),
+        state.path(),
+        Retries::Retried,
+    )
+    .unwrap_or_else(|error| panic!("the host admits the fixture: {error}"));
+    let listener = Listener::bind_reading(0, surface, host.reader()).expect("the listener binds");
+    let address = listener.local_addr();
+
+    let body = json!({ "entry_id": "entry-1", "amount": 10 });
+    let asked = thread::spawn(move || exchange(address, &method, &path, Some(&body)));
+    listener
+        .next(ARRIVAL)
+        .expect("the post arrives as an exchange")
+        .serve(&mut host);
+    let (status, answer) = asked.join().expect("the request thread ends");
+    assert!((200..300).contains(&status), "{status} {answer}");
+
+    // A read the listener's reader answers on its own thread (`Listener::bind_reading`).
+    let (status, answer) = exchange(address, "GET", "/api/model", None);
+    assert_eq!(status, 200, "{answer}");
+
+    let (status, metrics) = exchange(address, "GET", "/__spindle/metrics", None);
+    assert_eq!(status, 200, "{metrics}");
+    let written = label_values(&metrics, "spindle_http_requests_total", "kind");
+    assert!(
+        written.iter().any(|kind| kind == "command"),
+        "the post is counted: {written:?}\n{metrics}"
+    );
+    let outside = written
+        .iter()
+        .filter(|kind| !kind.is_empty() && !kinds.contains(kind))
+        .collect::<Vec<_>>();
+    assert!(
+        outside.is_empty(),
+        "spindle_http_requests_total writes kind values {outside:?} that MetricLabelKind {kinds:?} \
+         does not have"
+    );
+}
