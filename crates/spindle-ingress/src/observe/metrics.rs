@@ -732,8 +732,8 @@ mod tests {
         schema["$defs"][name].clone()
     }
 
-    /// story:observe-label-vocabulary: the labels families built from now on carry, and the
-    /// rule that bounds every family's cardinality by the specification.
+    /// story:observe-label-vocabulary: the label vocabulary, and the rule that bounds the
+    /// cardinality of a family whose labels all come from it by the model.
     #[test]
     fn the_label_vocabulary_is_the_specified_vocabulary() {
         let vocabulary = specified_type("spindle.observe.MetricLabel");
@@ -743,7 +743,9 @@ mod tests {
         );
         assert_eq!(
             specified_type("spindle.observe.MetricLabelKind")["enum"],
-            serde_json::json!(["entity", "command", "view", "event", "external", "binding"])
+            serde_json::json!([
+                "entity", "command", "view", "event", "external", "binding", "console"
+            ])
         );
         let description = vocabulary["description"]
             .as_str()
@@ -762,7 +764,7 @@ mod tests {
     const KEPT_LABELS: [&str; 13] = [
         // The nine methods RFC 9110 registers and `other`.
         "method",
-        // `command` or `view`.
+        // `command`, `view` or `console` (`spindle.observe.MetricLabelKind`), empty unrouted.
         "kind",
         // The six request classes.
         "class",

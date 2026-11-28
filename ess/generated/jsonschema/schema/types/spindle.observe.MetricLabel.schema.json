@@ -5,13 +5,13 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:6dcb95552597c86a648efa167f4fdb91a5b1670611e669b3896ca24ea35c2874",
+    "contract_digest": "slice-sha256/2:c351d3fbd31a59da68470bbb457ab26ddde4e0f9830264b2339550f2593f04dc",
     "regenerate": "ess generate"
   },
   "$defs": {
     "spindle.observe.MetricLabel": {
       "title": "MetricLabel",
-      "description": "The label vocabulary of the metric families built from now on, each value a declared name of the model. `domain`: a domain by its qualified name. `component`: a component the run places. `kind`: what `name` names, a `spindle.observe.MetricLabelKind`. `name`: the qualified name of an entity, command, view, event, external cause or binding (a binding by its binding id). No label value is an entity identity, an actor, a path value or anything else the model does not declare, so every family's cardinality is bounded by the specification.",
+      "description": "The label vocabulary of the metric families. `domain`: a domain by its qualified name. `component`: a component the run places. `kind`: what `name` names, one of the fixed values of `spindle.observe.MetricLabelKind`. `name`: the qualified name of an entity, command, view, event, external cause or binding (a binding by its binding id). No label value is an entity identity, an actor, a path value or anything else the model does not declare, so a family whose labels all come from this vocabulary has its cardinality bounded by the model. The 18 families specified with the vocabulary (`story:observe-label-vocabulary`) keep their own labels, some of them with values Spindle defines, not the model: `method`, `class`, `status_class` and `failure`.",
       "x-ess-name": "spindle.observe.MetricLabel",
       "x-ess-kind": "enum",
       "type": "string",

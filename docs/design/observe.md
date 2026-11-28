@@ -290,11 +290,13 @@ and later stories of the epic serve them.
   `spindle-telemetry`'s catalogue (§ 2) are exposed under these families, with their dotted names
   split into labels. Each family in the fixture also names its `level`, where in the run it
   measures, and its `unit`, `none` for a family that counts things the other units do not name.
-- **Families built from now on take their labels from `MetricLabel`**: `domain`, `component`,
-  `kind` (`MetricLabelKind`: `entity`, `command`, `view`, `event`, `external`, `binding`) and
-  `name`, each value a declared name of the model. No label value is an entity identity, an
-  actor, a path value or anything else the model does not declare, so every family's cardinality
-  is bounded by the specification. The 18 families exposed before the vocabulary keep their labels.
+- **The label vocabulary is `MetricLabel`**: `domain`, `component`, `kind` (`MetricLabelKind`:
+  `entity`, `command`, `view`, `event`, `external`, `binding`, and `console` for a request to the
+  console) and `name`. No label value is an entity identity, an actor, a path value or anything
+  else the model does not declare, so a family whose labels all come from this vocabulary has its
+  cardinality bounded by the model. The 18 families specified with the vocabulary
+  (`story:observe-label-vocabulary`) keep their own labels, some of them with values Spindle
+  defines, not the model: `method`, `class`, `status_class` and `failure`.
 - **The topology is derived, never authored**: from the loaded specifications and the routes the
   ingress serves. A `contains` edge carries no traffic. Node ids are unique within one
   specification's topology: `ingress`; the specification by its system identifier prefixed by

@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:71d1b0cc0206413990a361fbf559db39b742012891ac74524cd12b3d96b05b09",
+    "contract_digest": "slice-sha256/2:4e5ffefe97e9bf037bf55c8a7b693c0aca5d92802c2586f1b0161c84bd326a3b",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -42,7 +42,7 @@
           "$ref": "#/$defs/spindle.observe.MetricKind"
         },
         "labels": {
-          "description": "The label names every sample of the family carries, in order. A family built from now on takes its labels from `spindle.observe.MetricLabel`, under its rule.",
+          "description": "The label names every sample of the family carries, in order. A family whose labels all come from `spindle.observe.MetricLabel` has its cardinality bounded by the model.",
           "type": "array",
           "items": {
             "type": "string"

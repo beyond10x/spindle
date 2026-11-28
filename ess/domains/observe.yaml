@@ -535,8 +535,8 @@ types:
       - name: labels
         type: List<String>
         summary: >-
-          The label names every sample of the family carries, in order. A family built from
-          now on takes its labels from `spindle.observe.MetricLabel`, under its rule.
+          The label names every sample of the family carries, in order. A family whose labels
+          all come from `spindle.observe.MetricLabel` has its cardinality bounded by the model.
       - name: summary
         type: String
       - name: level
@@ -578,20 +578,25 @@ types:
     kind: enum
     naming:
       summary: >-
-        The label vocabulary of the metric families built from now on, each value a declared
-        name of the model. `domain`: a domain by its qualified name. `component`: a component
-        the run places. `kind`: what `name` names, a `spindle.observe.MetricLabelKind`. `name`:
-        the qualified name of an entity, command, view, event, external cause or binding (a
-        binding by its binding id). No label value is an entity identity, an actor, a path value
-        or anything else the model does not declare, so every family's cardinality is bounded
-        by the specification.
+        The label vocabulary of the metric families. `domain`: a domain by its qualified name.
+        `component`: a component the run places. `kind`: what `name` names, one of the fixed
+        values of `spindle.observe.MetricLabelKind`. `name`: the qualified name of an entity,
+        command, view, event, external cause or binding (a binding by its binding id). No label
+        value is an entity identity, an actor, a path value or anything else the model does not
+        declare, so a family whose labels all come from this vocabulary has its cardinality
+        bounded by the model. The 18 families specified with the vocabulary
+        (`story:observe-label-vocabulary`) keep their own labels, some of them with values
+        Spindle defines, not the model: `method`, `class`, `status_class` and `failure`.
     variants: [domain, component, kind, name]
 
   - name: spindle.observe.MetricLabelKind
     kind: enum
     naming:
-      summary: The values of the `kind` label of `spindle.observe.MetricLabel`.
-    variants: [entity, command, view, event, external, binding]
+      summary: >-
+        The values of the `kind` label of `spindle.observe.MetricLabel`: what its `name` names.
+        `console`: a request to the console, which names nothing of the model; the `kind` label
+        of `spindle_http_requests_total` writes it beside `command` and `view`.
+    variants: [entity, command, view, event, external, binding, console]
 
   - name: spindle.observe.NodeKind
     kind: enum

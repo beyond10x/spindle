@@ -25,11 +25,11 @@ are Spindle's releases.
   of the run, so a backfill passes beside the attestations of the tag run and of earlier
   backfills. The README tells a
   consumer how to verify each (`story:release-artifacts-signed`).
-- `spindle.observe` specifies the label vocabulary of the metric families built from now on,
-  `MetricLabel` (`domain`, `component`, `kind`, `name`, each value a declared name of the model)
-  with `MetricLabelKind` (`entity`, `command`, `view`, `event`, `external`, `binding`), and its
-  rule: no label value is an entity identity, an actor, a path value or anything else the model
-  does not declare, so every family's cardinality is bounded by the specification.
+- `spindle.observe` specifies the label vocabulary of the metric families, `MetricLabel`
+  (`domain`, `component`, `kind`, `name`) with `MetricLabelKind` (`entity`, `command`, `view`,
+  `event`, `external`, `binding`, `console`), and its rule: no label value is an entity
+  identity, an actor, a path value or anything else the model does not declare, so a family
+  whose labels all come from the vocabulary has its cardinality bounded by the model.
   `MetricFamily` gains two required fields, `level` (`MetricLevel`: where in the run the family
   measures) and `unit` (`MetricUnit`, `none` for a family that counts things the other units do
   not name); `ess/fixtures/observe/metrics/families.json` gives both for each of the 18 families.
