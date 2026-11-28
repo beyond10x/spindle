@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:control-test-deadlines-under-the-kill
 kind: story
-status: draft
+status: active
 title: A slow control start fails with its own message before the 60 s kill
 relations:
 - serves: vision:spindle
@@ -17,7 +17,10 @@ scope:
   path: crates/spindle-control/tests/spindle-control/adversary_control.rs
 - confidence: cited
   path: crates/spindle-control/tests/spindle-control/control.rs
-revision: 4
+revision: 6
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "proposed", to: "active", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":7}}}
 ---
 ## Outcome
 
@@ -49,12 +52,14 @@ TIMEOUT with no assertion message, and the log does not say which step waited.
   delays the ingress bind), the test fails within 5 s with a message naming the step, `pad-0`'s
   state from `/api/deployment` and the end of its console log, not a nextest TIMEOUT.
 - The port-race hypothesis of `## Measured when scoped` is tested by a test that forces the
-  collision: a listener takes the port between `free_address` and the fixture's bind, and the
-  control test fails within its budget with a message naming the step and the fixture's failure,
-  not a nextest TIMEOUT. If the race is the cause, `free_address` is changed so the forced
-  collision no longer fails the deployment, that test is green, and `CHANGELOG.md` gets a `Fixed`
-  bullet. If it is not, `## Notes` of this story records the measured cause candidate and the
-  budget that turns any later hang into a named failure.
+  collision: a listener is bound on the address `free_address` returned, before the fixture binds
+  it, through a seam in `crates/spindle-control/src/control.rs` if one is needed (otherwise in the
+  test file). The test branches on what the forced collision does to the deployment today:
+  - if it fails the deployment (a hang, or an ingress or link to the wrong process), `free_address`
+    is fixed so the same forced collision leaves the deployment answering through its own ingress,
+    the test is green, and `CHANGELOG.md` gets a `Fixed` bullet;
+  - otherwise the deployment answers despite the collision, and `## Notes` of this story records
+    the forced run's result and the 45 s budget that turns any later hang into a named failure.
 - No test is added to the PostgreSQL lane; each test ends within 60 s; `.config/nextest.toml` is
   unchanged.
 
@@ -86,8 +91,9 @@ port 0 and drops the listener, so with 8 test threads another test can bind that
   and loops.
 - `crates/spindle-control/src/bin/spindle-control-fixture.rs` (inferred): a `start_after_ms`
   setting beside `exit_after_ms`, read from `SPINDLE_SETTING_*`.
-- `crates/spindle-control/src/control.rs` (inferred): `free_address`, only if the port race is the
-  cause; then `CHANGELOG.md` (`Fixed`) too.
+- `crates/spindle-control/src/control.rs` (inferred): `free_address`, and the seam that lets a test
+  bind the returned address before the fixture does, if the test file cannot do it alone; if the
+  port race is the cause, `CHANGELOG.md` (`Fixed`) too.
 
 ## Decided when scoped
 

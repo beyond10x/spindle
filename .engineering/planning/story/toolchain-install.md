@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:toolchain-install
 kind: story
-status: draft
+status: active
 title: b10x-spindle installs a pinned release of itself
 relations:
 - serves: vision:spindle
@@ -39,7 +39,10 @@ scope:
   path: website/docs/reference/cli.md
 - confidence: inferred
   path: website/docs/status.md
-revision: 4
+revision: 6
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "proposed", to: "active", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":7}}}
 ---
 ## Outcome
 
@@ -70,15 +73,25 @@ cache directory and a POSIX sh stub `cosign` on a private `PATH`; no network in 
   cached.
 - A signed release with no `cosign` on `PATH` is refused with exit 1 naming `cosign`; nothing is
   cached (D7).
-- A release before 0.29.0 with no bundle is cached, one line of the output names the missing
-  signature, and the exit code is 2. A release of 0.29.0 or later with no bundle for its archive is
+- A release before 0.29.0 with no bundle is cached, one line of the output names the asset whose
+  signature bundle is missing, and the exit code is 2. A release of 0.29.0 or later with no bundle for its archive is
   refused with exit 1 naming the asset; nothing is cached (D8).
 - A second install of a cached version exits 0 after the recorded release directory has been
   removed, so it fetched nothing.
 - With a project file pinning a version, `toolchain install` with no `<version>` installs the pinned
   one; with a `<version>` it installs that one (D1).
+- The pin file is `spindle-toolchain.toml` with `format = "spindle-toolchain/1"` and
+  `version = "X.Y.Z"`; the nearest one at or above the working directory is used, so a file in a
+  parent directory is found from a subdirectory, and a nearer file wins over a farther one (D3).
+- The cache directory is `$SPINDLE_TOOLCHAIN_DIR` when it is absolute, else
+  `$XDG_CACHE_HOME/b10x-spindle/toolchains`, else `$HOME/.cache/b10x-spindle/toolchains`: with each
+  of the three set in turn (and the ones before it unset or relative), an install lands in that
+  directory (D4).
 - With a project file pinning a version, `toolchain which` names that version and the file; with a
   `<version>` given as well, it names the given version and `the argument` as its reason (D1, D9).
+- With neither a pin file nor an argument, `toolchain which` names this `b10x-spindle`'s own
+  version with the reason `this b10x-spindle`; in every case it says whether the named version is
+  cached (D9).
 - `toolchain list` prints the cached versions oldest first (0.9.0 before 0.29.0), and `list` and
   `which` mark a release cached without a signature as unsigned (D8).
 - An unknown version, or a target with no archive, exits 1 naming what is missing.
