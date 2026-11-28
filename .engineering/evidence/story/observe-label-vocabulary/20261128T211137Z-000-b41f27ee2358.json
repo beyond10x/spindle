@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T21:11:37Z",
+  "actor": "human:operator",
+  "artifact": "story:observe-label-vocabulary",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46189234090 (PR 113 Gate, PostgreSQL, macOS green on b06325f7; merged b45ba3332f742932034441e6703035831360c834)"
+  }
+}

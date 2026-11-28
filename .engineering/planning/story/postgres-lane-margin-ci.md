@@ -2,14 +2,15 @@
 format: aep.planning-md/3
 id: story:postgres-lane-margin-ci
 kind: story
-status: active
+status: implemented
 title: The PostgreSQL lane keeps a quarter of its bound free on CI
 relations:
 - serves: vision:spindle
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T19:11:56Z", actor: "human:operator", revision: 6}
 - {from: "proposed", to: "active", at: "2026-11-28T19:11:56Z", actor: "human:operator", revision: 7}
+- {from: "active", to: "implemented", at: "2026-11-28T21:11:38Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"test_result":1}}}
 ---
 ## Outcome
 

@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T21:11:38Z",
+  "actor": "human:operator",
+  "artifact": "story:postgres-lane-margin-ci",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46181941397 (PR 112 PostgreSQL lane within 49.444 s of 100 s) and https://github.com/beyond10x/spindle/actions/runs/46189234090 (PR 113 Gate, PostgreSQL, macOS green on b06325f7; merged b45ba3332f742932034441e6703035831360c834)"
+  }
+}

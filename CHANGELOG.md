@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-11-28
+
 ### Added
 
 - `play --component` takes the bound within which its peers must listen and link as
