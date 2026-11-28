@@ -30,9 +30,10 @@ are Spindle's releases.
   `event`, `external`, `binding`, `console`), and its rule: no label value is an entity
   identity, an actor, a path value or anything else the model does not declare, so a family
   whose labels all come from the vocabulary has its cardinality bounded by the model; a series
-  whose `kind` is `console` carries no `name`. The 18 existing families keep their own labels,
-  some with values Spindle defines, not the model: `carried`, `class`, `counted`, `failure`,
-  `method`, `mode`, `refusal`, `retried`, `source`, `status_class` and `timed`.
+  whose `kind` is `console` carries no `name`, its `route` holds the console's own path and its
+  `operation` `<METHOD> <path>`, values Spindle defines. The 18 existing families keep their own
+  labels, some with values Spindle defines, not the model: `carried`, `class`, `counted`,
+  `failure`, `method`, `mode`, `refusal`, `retried`, `source`, `status_class` and `timed`.
   `MetricFamily` gains two required fields, `level` (`MetricLevel`: where in the run the family
   measures) and `unit` (`MetricUnit`, `none` for a family that counts things the other units do
   not name); `ess/fixtures/observe/metrics/families.json` gives both for each of the 18 families.
