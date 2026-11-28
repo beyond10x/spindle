@@ -477,33 +477,62 @@ fn every_http_label_value_the_model_does_not_declare_is_under_a_label_the_except
     let (status, metrics) = exchange(address, "GET", "/__spindle/metrics", None);
     assert_eq!(status, 200, "{metrics}");
 
-    let mut console_series = 0;
-    let mut outside = Vec::new();
-    for family in [
+    // Round 5 (D-U2-R4 A, a change the coordinator ordered): the labels the description's console
+    // sentence names, read from the model text, hold values Spindle defines on the series of a
+    // console request. The sentence is the one that names `console` and says "Spindle defines".
+    let console_named = text
+        .split(". ")
+        .filter(|sentence| sentence.contains("`console`") && sentence.contains("Spindle defines"))
+        .flat_map(quoted)
+        .collect::<Vec<_>>();
+
+    let series = [
         "spindle_http_requests_total",
         "spindle_http_request_duration_seconds",
-    ] {
-        for line in metrics.lines() {
-            let Some(rest) = line.strip_prefix(family) else {
-                continue;
-            };
-            let Some(at) = rest.find('{') else { continue };
-            let pairs = label_pairs(&rest[at..]);
-            if pairs
-                .iter()
-                .any(|(label, value)| label == "kind" && value == "console")
-            {
-                console_series += 1;
-            }
-            for (label, value) in pairs {
-                let allowed = value.is_empty()
-                    || label == "le"
-                    || named.contains(&label)
-                    || declared.contains(&value)
-                    || (label == "kind" && kinds.contains(&value));
-                if !allowed && !outside.contains(&(label.clone(), value.clone())) {
-                    outside.push((label, value));
-                }
+    ]
+    .into_iter()
+    .flat_map(|family| {
+        metrics.lines().filter_map(move |line| {
+            let rest = line.strip_prefix(family)?;
+            let at = rest.find('{')?;
+            Some(label_pairs(&rest[at..]))
+        })
+    })
+    .collect::<Vec<_>>();
+    let is_console = |pairs: &[(String, String)]| {
+        pairs
+            .iter()
+            .any(|(label, value)| label == "kind" && value == "console")
+    };
+    // A family without a `kind` label (the duration histogram) writes a console request's series
+    // under the route a `kind="console"` series of the request counter wrote.
+    let console_routes = series
+        .iter()
+        .filter(|pairs| is_console(pairs))
+        .flat_map(|pairs| pairs.iter().filter(|(label, _)| label == "route"))
+        .map(|(_, value)| value.clone())
+        .collect::<Vec<_>>();
+
+    let mut console_series = 0;
+    let mut outside = Vec::new();
+    for pairs in series {
+        let console = is_console(&pairs)
+            || (pairs.iter().all(|(label, _)| label != "kind")
+                && pairs
+                    .iter()
+                    .any(|(label, value)| label == "route" && console_routes.contains(value)));
+        if is_console(&pairs) {
+            console_series += 1;
+        }
+        for (label, value) in pairs {
+            let allowed = value.is_empty()
+                || label == "le"
+                || named.contains(&label)
+                || declared.contains(&value)
+                || (label == "kind" && kinds.contains(&value))
+                || (console && console_named.contains(&label));
+            if !allowed && !outside.contains(&(label.clone(), value.clone())) {
+                outside.push((label, value));
             }
         }
     }
@@ -514,6 +543,7 @@ fn every_http_label_value_the_model_does_not_declare_is_under_a_label_the_except
     assert!(
         outside.is_empty(),
         "the HTTP families write label values {outside:?} that the model does not declare, \
-         under labels the rule's exception {named:?} does not name"
+         under labels the rule's exception {named:?} does not name, nor, for a console \
+         request's series, its console sentence {console_named:?}"
     );
 }

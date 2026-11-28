@@ -1,12 +1,12 @@
 {
   "format": "ess-types-report/3",
-  "source_digest": "3e516e5ff4011adab42c461c1613cd1b9f648746d521fe5e362036d378a16874",
+  "source_digest": "350d26447ce9cbc94a858d6fd37e106ab0ecc48da56e3a7cc274842e1fdcee32",
   "input": {
     "kind": "model",
     "system": "spindle",
     "specification_version": "v1",
     "contract_digest": "slice-sha256/2:58c7e61448f01879aa3da86892f9cf18b54716133982ac786005fd708317bf6c",
-    "projection_digest": "9ed7a1c1105cb8851a500fca0affab2a84ed344748c3d55d3edcb6726cf09135"
+    "projection_digest": "776a0c629c01be07cc069fb61c9f7f9a7a894aef0498946a8b9840463b9ede2b"
   },
   "generator_version": "0.99.2",
   "target": "rust",
