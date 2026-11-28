@@ -406,3 +406,114 @@ fn every_operation_kind_is_a_metric_label_kind() {
         );
     }
 }
+
+/// The label pairs of one sample line's label set `rest` (`{name="value",...}`), in order.
+fn label_pairs(rest: &str) -> Vec<(String, String)> {
+    let Some(inside) = rest
+        .strip_prefix('{')
+        .and_then(|rest| rest.split_once('}'))
+        .map(|(inside, _)| inside)
+    else {
+        return Vec::new();
+    };
+    let mut pairs = Vec::new();
+    let mut left = inside;
+    while let Some((name, after)) = left.split_once("=\"") {
+        let Some(end) = after.find('"') else { break };
+        pairs.push((
+            name.trim_start_matches(',').to_owned(),
+            after[..end].to_owned(),
+        ));
+        left = &after[end + 1..];
+    }
+    pairs
+}
+
+/// Round 3, the rule as 12e5a206 rewrote it: "No label value is an entity identity, an actor, a
+/// path value or anything else the model does not declare", with the exception "The 18 families
+/// ... keep their own labels, some of them with values Spindle defines, not the model:" and 11
+/// labels. A request to the console is counted by both HTTP families with `route` and
+/// `operation` values Spindle defines (`listener.rs`, `noted`: the console's path and
+/// `"GET /api/model"`), a path value the model does not declare, and neither label is in the
+/// exception. Driven from the exposition: every non-empty label value the two HTTP families
+/// write is declared by the model (a route template or operation the surface serves), a
+/// `MetricLabelKind` for `kind`, or written under a label the exception names.
+#[test]
+fn every_http_label_value_the_model_does_not_declare_is_under_a_label_the_exception_names() {
+    let text = description("MetricLabel");
+    let (_, listed) = text
+        .split_once("not the model:")
+        .unwrap_or_else(|| panic!("the rule names its exception: {text}"));
+    let named = quoted(listed);
+    let kinds = variants("MetricLabelKind");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/adversary-w27-u7");
+    let ir = spindle_spec::load(&fixture)
+        .expect("the fixture compiles")
+        .ir;
+    let surface = Surface::new(&ir, &["till".to_owned()], None)
+        .expect("the till surface is served")
+        .with_console(spindle_ingress::HTTP_LOOPBACK)
+        .expect("the console is served")
+        .observing(16);
+    let declared = surface
+        .routes()
+        .iter()
+        .flat_map(|route| [route.path.clone(), route.operation.name().to_string()])
+        .collect::<Vec<_>>();
+    let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let host = Host::with_retries(
+        ir,
+        &in_memory(),
+        Arc::new(ManualClock::new()),
+        state.path(),
+        Retries::Retried,
+    )
+    .unwrap_or_else(|error| panic!("the host admits the fixture: {error}"));
+    let listener = Listener::bind_reading(0, surface, host.reader()).expect("the listener binds");
+    let address = listener.local_addr();
+
+    let (status, answer) = exchange(address, "GET", "/api/model", None);
+    assert_eq!(status, 200, "{answer}");
+    let (status, metrics) = exchange(address, "GET", "/__spindle/metrics", None);
+    assert_eq!(status, 200, "{metrics}");
+
+    let mut console_series = 0;
+    let mut outside = Vec::new();
+    for family in [
+        "spindle_http_requests_total",
+        "spindle_http_request_duration_seconds",
+    ] {
+        for line in metrics.lines() {
+            let Some(rest) = line.strip_prefix(family) else {
+                continue;
+            };
+            let Some(at) = rest.find('{') else { continue };
+            let pairs = label_pairs(&rest[at..]);
+            if pairs
+                .iter()
+                .any(|(label, value)| label == "kind" && value == "console")
+            {
+                console_series += 1;
+            }
+            for (label, value) in pairs {
+                let allowed = value.is_empty()
+                    || label == "le"
+                    || named.contains(&label)
+                    || declared.contains(&value)
+                    || (label == "kind" && kinds.contains(&value));
+                if !allowed && !outside.contains(&(label.clone(), value.clone())) {
+                    outside.push((label, value));
+                }
+            }
+        }
+    }
+    assert!(
+        console_series > 0,
+        "the console request is counted:\n{metrics}"
+    );
+    assert!(
+        outside.is_empty(),
+        "the HTTP families write label values {outside:?} that the model does not declare, \
+         under labels the rule's exception {named:?} does not name"
+    );
+}
