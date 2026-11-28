@@ -201,12 +201,11 @@ fn validator(name: &str) -> schema_contract::bundle::RootValidator {
     bundle.validator(&root).expect("the root compiles")
 }
 
-/// The state of each instance in `deployment`, by id.
+/// The state of each instance in `deployment`, by id; an answer without a list of instances fails.
 fn states(deployment: &Value) -> Vec<(String, String)> {
     deployment["instances"]
         .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+        .unwrap_or_else(|| panic!("the deployment answer lists no instances: {deployment}"))
         .iter()
         .map(|instance| {
             (
@@ -220,8 +219,21 @@ fn states(deployment: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-/// What a wait that ran out of time names about `instance`: its state in `/api/deployment`, read
-/// within [`DIAGNOSIS`], and the end of its console.
+/// A deployment answer without its list of instances is no answer that every instance is in a
+/// state: the wait fails on it rather than taking it as all of them.
+#[test]
+fn a_deployment_answer_without_instances_fails_the_wait() {
+    for answer in [
+        serde_json::json!({}),
+        serde_json::json!({"instances": "pad-0"}),
+    ] {
+        let read = std::panic::catch_unwind(|| states(&answer));
+        assert!(read.is_err(), "{answer} was read as the states {read:?}");
+    }
+}
+
+/// What a wait that ran out of time names, `instance` first and then every other instance: its
+/// state in `/api/deployment`, read within [`DIAGNOSIS`], and the end of its console.
 fn diagnosis(deployed: &Deployed, instance: &str) -> String {
     let control = &deployed.control;
     let address = control.local_addr();
@@ -230,34 +242,54 @@ fn diagnosis(deployed: &Deployed, instance: &str) -> String {
         "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
         address.port()
     );
-    let state = match deadline::exchange(address, raw.as_bytes(), &Deadline::after(DIAGNOSIS)) {
-        Ok(raw) => answered(&raw)
-            .and_then(|answered| serde_json::from_str::<Value>(&answered.body).ok())
-            .and_then(|deployment| {
-                states(&deployment)
-                    .into_iter()
-                    .find(|(id, _)| id == instance)
-                    .map(|(_, state)| state)
-            })
-            .unwrap_or_else(|| "not listed".to_owned()),
-        Err(error) => format!("unread ({error})"),
-    };
-    let console = deployed
-        .work
-        .path()
-        .join("consoles")
-        .join(format!("{instance}.log"));
-    let tail = match std::fs::read_to_string(&console) {
-        Ok(text) => {
-            let lines = text.lines().collect::<Vec<_>>();
-            lines[lines.len().saturating_sub(CONSOLE_TAIL)..].join("\n")
-        }
-        Err(error) => format!("(unread: {error})"),
-    };
-    format!(
-        "{instance} is {state} in /api/deployment; the end of its console {}:\n{tail}",
-        console.display()
-    )
+    let listed = deadline::exchange(address, raw.as_bytes(), &Deadline::after(DIAGNOSIS))
+        .map_err(|error| error.to_string())
+        .and_then(|raw| {
+            answered(&raw)
+                .and_then(|answered| serde_json::from_str::<Value>(&answered.body).ok())
+                .and_then(|deployment| deployment["instances"].as_array().cloned())
+                .ok_or_else(|| "no list of instances".to_owned())
+        });
+    let mut ids = vec![instance.to_owned()];
+    if let Ok(listed) = &listed {
+        ids.extend(
+            listed
+                .iter()
+                .filter_map(|listed| listed["instance_id"].as_str())
+                .filter(|id| *id != instance)
+                .map(str::to_owned),
+        );
+    }
+    ids.iter()
+        .map(|id| {
+            let state = match &listed {
+                Ok(listed) => listed
+                    .iter()
+                    .find(|listed| listed["instance_id"] == id.as_str())
+                    .and_then(|listed| listed["state"].as_str())
+                    .unwrap_or("not listed")
+                    .to_owned(),
+                Err(error) => format!("unread ({error})"),
+            };
+            let console = deployed
+                .work
+                .path()
+                .join("consoles")
+                .join(format!("{id}.log"));
+            let tail = match std::fs::read_to_string(&console) {
+                Ok(text) => {
+                    let lines = text.lines().collect::<Vec<_>>();
+                    lines[lines.len().saturating_sub(CONSOLE_TAIL)..].join("\n")
+                }
+                Err(error) => format!("(unread: {error})"),
+            };
+            format!(
+                "{id} is {state} in /api/deployment; the end of its console {}:\n{tail}",
+                console.display()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Waits until every instance of the deployment answer is `state`, at most [`STARTUP`] and never

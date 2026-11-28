@@ -31,10 +31,7 @@ fn every_wait_of_a_control_test_reads_its_deadline_whatever_its_spelling() {
     for file in ["control.rs", "adversary_control.rs"] {
         let source = std::fs::read_to_string(tests.join(file)).expect("the test file is read");
         for (index, line) in source.lines().enumerate() {
-            if WAITS_THE_SCAN_MISSES
-                .iter()
-                .any(|form| line.contains(form))
-            {
+            if WAITS_THE_SCAN_MISSES.iter().any(|form| line.contains(form)) {
                 waits.push(format!("{file}:{}: {}", index + 1, line.trim()));
             }
         }

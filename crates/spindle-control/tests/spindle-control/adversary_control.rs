@@ -5,15 +5,13 @@
 //! `spindle-control-fixture` instances, through `control.rs`'s `deploy`, and every wait reads the
 //! test's one deadline (`deadline.rs`), made at its start.
 
-use std::io::Write;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use spindle_control::Control;
 
 use crate::control::{Answered, deploy, request, until_every_instance_is, until_ingress_answers};
-use crate::deadline::{ANSWER, Deadline, Lines};
+use crate::deadline::{ANSWER, Deadline, Lines, send_unix};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
@@ -177,8 +175,12 @@ fn a_frame_naming_another_instance_is_not_published_as_its_sample() {
         "resources": {"cpu_seconds": 0.0, "memory_bytes": 0},
         "dropped_frames": 0
     });
-    let mut forger = UnixStream::connect(&socket).expect("the telemetry socket accepts");
-    writeln!(forger, "{forged}").expect("the frame is sent");
+    let _forger = send_unix(
+        &socket,
+        format!("{forged}\n").as_bytes(),
+        &deadline.step(ANSWER),
+    )
+    .unwrap_or_else(|error| panic!("sending the forged frame to the telemetry socket: {error}"));
 
     let window = deadline.step(Duration::from_secs(3));
     while let Some(line) = stream.next(&window) {
