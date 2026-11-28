@@ -1868,3 +1868,6 @@ fn orphan_seed_records_are_removed_and_put_back_all_or_none() {
         .expect("both records are put back");
     assert_eq!(records(&mut lease), vec![Some(recorded); 2]);
 }
+
+#[path = "adversary_w36_u3.rs"]
+mod adversary_w36_u3;
