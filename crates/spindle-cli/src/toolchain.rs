@@ -512,8 +512,22 @@ impl Source {
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| DEFAULT_BASE_URL.to_owned());
         let trimmed = base.trim_end_matches('/').to_owned();
-        let kind = if let Some(rest) = trimmed.strip_prefix("file://") {
-            SourceKind::Directory(file_path(&base, rest)?)
+        let file = trimmed
+            .get(..5)
+            .filter(|scheme| scheme.eq_ignore_ascii_case("file:"))
+            .map(|_| &trimmed[5..]);
+        let kind = if let Some(rest) = file {
+            // `file://<host>/<path>`, or `file:/<path>` with no authority (RFC 8089 2); the
+            // slashes `trimmed` lost leave `file:` alone for the root.
+            match rest.strip_prefix("//") {
+                Some(rest) => SourceKind::Directory(file_path(&base, rest)?),
+                None if rest.is_empty() => SourceKind::Directory(PathBuf::from("/")),
+                None if rest.starts_with('/') => SourceKind::Directory(file_path(&base, rest)?),
+                None => bail!(
+                    "{BASE_URL}={base} is refused: a file: URL names an absolute path, \
+                     file:///<path> or file:/<path>"
+                ),
+            }
         } else if trimmed
             .get(..8)
             .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
@@ -595,17 +609,18 @@ fn percent_decode(text: &str) -> Vec<u8> {
 }
 
 /// `reference`, a redirect's `Location`, resolved against the absolute URL `base` (RFC 3986 5.2):
-/// a URL with a scheme as it is, a network-path reference `//host/path` on `base`'s scheme, an
-/// absolute path on `base`'s authority, and a relative path merged with `base`'s directory, dot
-/// segments removed. The fragment is dropped: it is never sent.
+/// a URL with a scheme, a network-path reference `//host/path` on `base`'s scheme, an absolute
+/// path on `base`'s authority, and a relative path merged with `base`'s directory; in each the
+/// dot segments of the path are removed (5.2.2, 5.2.4). The fragment is dropped: it is never
+/// sent.
 fn resolve(base: &str, reference: &str) -> String {
     let reference = reference.split('#').next().unwrap_or_default();
     if has_scheme(reference) {
-        return reference.to_owned();
+        return normalise(reference);
     }
     let (scheme, rest) = base.split_once("://").unwrap_or(("https", base));
     if let Some(network) = reference.strip_prefix("//") {
-        return format!("{scheme}://{network}");
+        return normalise(&format!("{scheme}://{network}"));
     }
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(end);
@@ -635,6 +650,26 @@ fn resolve(base: &str, reference: &str) -> String {
     };
     let query = query.map(|query| format!("?{query}")).unwrap_or_default();
     format!("{scheme}://{authority}{path}{query}")
+}
+
+/// `url`, `scheme://authority/path?query`, with the dot segments of its path removed and its
+/// fragment dropped; a URL without `://` or without a path is returned as it is.
+fn normalise(url: &str) -> String {
+    let url = url.split('#').next().unwrap_or_default();
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let (path, query) = match tail.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (tail, None),
+    };
+    if path.is_empty() {
+        return url.to_owned();
+    }
+    let query = query.map(|query| format!("?{query}")).unwrap_or_default();
+    format!("{scheme}://{authority}{}{query}", remove_dot_segments(path))
 }
 
 /// Whether `reference` begins with a scheme, `ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":"`.
@@ -711,7 +746,8 @@ mod https {
     }
 
     async fn follow(url: &str, tls: &tokio_rustls::TlsConnector) -> Result<Option<Vec<u8>>> {
-        let mut current = url.to_owned();
+        // The configured base too is requested with its dot segments removed.
+        let mut current = super::normalise(url);
         for _ in 0..=REDIRECTS {
             let uri: Uri = current
                 .parse()
@@ -854,9 +890,20 @@ mod tests {
             ("/a/./b/../../../c", "https://origin.test/c"),
             ("?y=2", "https://origin.test/releases/0.30.0/a.tar.gz?y=2"),
             ("", "https://origin.test/releases/0.30.0/a.tar.gz?x=1"),
+            (
+                "https://cdn.test/x/./../blob?a=../b",
+                "https://cdn.test/blob?a=../b",
+            ),
+            ("//cdn.test/x/../y/./blob", "https://cdn.test/y/blob"),
+            ("https://cdn.test/..", "https://cdn.test/"),
+            ("https://cdn.test", "https://cdn.test"),
         ] {
             assert_eq!(resolve(base, reference), resolved, "{reference}");
         }
+        assert_eq!(
+            normalise("https://origin.test/a/../releases/./0.30.0/SHA256SUMS#f"),
+            "https://origin.test/releases/0.30.0/SHA256SUMS"
+        );
         assert_eq!(resolve("https://origin.test", "b"), "https://origin.test/b");
     }
 

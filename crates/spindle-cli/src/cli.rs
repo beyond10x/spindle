@@ -895,8 +895,9 @@ pub enum ToolchainCommand {
     /// or above the working directory pins (`format = "spindle-toolchain/1"`, `version =
     /// "X.Y.Z"`); with neither, nothing is installed. Its archive
     /// `b10x-spindle-X.Y.Z-<target>.tar.gz`, for the target this binary was built for, is read
-    /// from `SPINDLE_TOOLCHAIN_BASE_URL` (an `https://` URL, a `file://` URL, its host empty or
-    /// `localhost` and its path percent-decoded, or a directory, each holding `X.Y.Z/<asset>`;
+    /// from `SPINDLE_TOOLCHAIN_BASE_URL` (an `https://` URL, a `file:` URL, `file:///<path>`,
+    /// `file://localhost/<path>` or `file:/<path>` with its path percent-decoded, or a directory,
+    /// each holding `X.Y.Z/<asset>`;
     /// plain `http://` is refused), by default the GitHub release page, whose redirects, each
     /// resolved against the URL that answered it, are followed over `https://` only. The archive is checked against the
     /// release's `SHA256SUMS`, which is always required. A release that signs its assets, every
