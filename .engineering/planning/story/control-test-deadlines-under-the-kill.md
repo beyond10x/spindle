@@ -17,7 +17,11 @@ scope:
   path: crates/spindle-control/tests/spindle-control/adversary_control.rs
 - confidence: cited
   path: crates/spindle-control/tests/spindle-control/control.rs
-revision: 8
+- confidence: cited
+  path: crates/spindle-control/tests/spindle-control/deadline.rs
+- confidence: cited
+  path: crates/spindle-control/tests/spindle-control/main.rs
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":7}}}
@@ -114,3 +118,14 @@ bind each ingress and link listener itself and hand the open socket to the insta
 process and its instances fit together, so it left this story for
 `story:control-binds-instance-listeners` (backlog draft). Within this story, the forced collision
 now fails within 3.1 s naming the exit and the bind error, under the 45 s budget.
+
+## Delivered
+
+Wave 36, unit U1, merged into wave/36 at 98f48842 (unit f4143d2b, round 2 fc570ef2); adversary round 1 found an unbounded telemetry connect and three weakened checks, all fixed in round 2.
+
+Changed from the plan, by the coordinator during the wave:
+
+- The port race is reproduced, not fixed: a forced collision on `pad-0`'s ingress address makes it exit on `AddrInUse`, and the test asserts a named failure within 3.1 s. The fix (the control process binds each listener and hands the socket over) is `story:control-binds-instance-listeners`, a backlog draft.
+- In 2 of 100 suite runs `pad-0` exited at startup with "Peer shelf closed before the run ended"; recorded under the same backlog story. The failure message now lists every instance's state and console.
+- `TEARDOWN` is asserted against the launcher's grace times the instance count; the source scan for unbounded waits holds 16 forms.
+- 30 tests (24 before), 10 of 10 suite runs green in 4.07 to 4.18 s; no test over 5 s.

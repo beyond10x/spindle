@@ -7,7 +7,7 @@ title: The paused-leader lane test answers 503 on every run
 relations:
 - serves: vision:spindle
 scope:
-- confidence: inferred
+- confidence: cited
   path: CHANGELOG.md
 - confidence: inferred
   path: crates/spindle-cli/src/database.rs
@@ -15,7 +15,15 @@ scope:
   path: crates/spindle-cli/src/serve.rs
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/adversary_w31_u6.rs
-revision: 6
+- confidence: cited
+  path: crates/spindle-kernel/src/sqlite.rs
+- confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/postgres.rs
+- confidence: cited
+  path: website/docs/concepts/capabilities.md
+- confidence: cited
+  path: website/docs/concepts/environment-and-admission.md
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-28T21:52:48Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":7}}}
@@ -79,3 +87,14 @@ errors, or which of two events (the lost lease, the ended session), the leader s
 Filed and taken into wave 36 on 2026-11-28 as a test-budget fix under the host operator's standing
 rule (budget fixes first). The diagnosis started before the wave was activated, on
 `unit/w36-paused-answer` forked from `main` at b45ba333.
+
+## Delivered
+
+Wave 36, unit U3, merged into wave/36 at 014978fa (unit f6ea758c, adversary 207147d7); adversary round 1 confirmed the change with three kept cases that kill a fresh-key, an unleased-resend and a pass-the-error mutant.
+
+Changed from the plan, by the coordinator during the wave:
+
+- The cause is in the product, not the test: a leader whose write session the server ended between the write's last statement and its `COMMIT` sent the `COMMIT` on resume; eventlog reports that as an unknown commit, answered 500. The fix lands in `crates/spindle-kernel/src/sqlite.rs` (`LogStore::grouped`), not in `spindle-cli` as scoped: a leased write with an unknown outcome is sent once more with the same idempotency key.
+- The idle-timeout path has the same window; `postgres::replicas::a_leader_paused_inside_a_write_is_taken_over_whole_within_the_lease_and_the_idle_timeout` keeps asserting 503 on it, unchanged.
+- The CI test failed 2 of 30 runs before, 0 of 30 after; two kernel cases with a proxy that holds the `COMMIT` were red before and green after (1.6 to 2.8 s).
+- Adversary note, not reached: a leased write can spend a second 10 s transaction deadline on the resend; the reached cases end within about 12 s, `store_wait`.

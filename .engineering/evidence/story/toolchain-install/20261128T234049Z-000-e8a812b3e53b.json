@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T23:40:49Z",
+  "actor": "human:operator",
+  "artifact": "story:toolchain-install",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w36-toolchain-install at e26f975a: spindle-cli and spindle-docs 813 run, 810 passed (3 ui/dist tests fail on the base too, not built in the unit tree); 18 toolchain tests red before the command existed; adversary_w36_u2 7 cases red before rounds 2 and 3, green after; docs-check current. wave/36 at 52916e8f: task check exit 0, nextest 2299 passed in 23.1 s of 120 s; PostgreSQL lane pinned to 4 CPUs as on CI, 211 passed in 60.9 s of 100 s, slowest 11.7 s, each within 15 s; lane script 38 cases, lane adversary 21 cases."
+  }
+}

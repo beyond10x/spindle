@@ -39,7 +39,7 @@ scope:
   path: website/docs/reference/cli.md
 - confidence: inferred
   path: website/docs/status.md
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-28T21:52:47Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":7}}}
@@ -170,3 +170,14 @@ Read on 2026-11-28 at 9a6bb69c (release 0.30.0).
   naming the asset.
 - D9 `which` prints the version, then `reason:` (`the argument`, `pinned in <file>`, or
   `this b10x-spindle`), then the binary path and whether it is cached.
+
+## Delivered
+
+Wave 36, unit U2, merged into wave/36 at 2f05122e (unit dbd8fe73, rounds 2 and 3 d2903f85 and e26f975a); adversary round 1 found a malformed version exiting 2 and two URL forms, round 2 four URL forms; all fixed.
+
+Changed from the plan, by the coordinator during the wave:
+
+- Every command line `toolchain` refuses exits 1, never 2, so 2 means only a release cached without a signature; other commands keep clap's 2.
+- A redirect Location is resolved per RFC 3986 (dot segments removed) before https is required; a `file:` base is percent-decoded, case-insensitive, and its host is empty or `localhost`; `file:/abs` reads that path.
+- `install` with neither a version nor a pin exits 1 asking for one; a cached unsigned release exits 2 again; a release before 0.29.0 that has a bundle is verified.
+- Checked once outside the test step against the release page with cosign 3.1.6: `install 0.30.0` exit 0, `install 0.28.0` exit 2 and marked unsigned.
