@@ -80,7 +80,9 @@ binding did not escalate, is kept as a dead letter in the store of the component
 and attempts, never a value of its input; it survives a restart on the same `--state`, is no event
 of `GET /api/events`, and a reset forgets it. `POST /api/dead-letters/replay` with
 `{"component", "id"}` runs it once more, without the binding's retries, and a refused or failed
-replay is kept as a new dead letter; a letter is replayed at most once. `--console off` (or `SPINDLE_SETTING_CONSOLE=off`)
+replay is kept as a new dead letter; a letter is replayed at most once. A command whose commit
+outcome the store reports as unknown may have been written: it is not retried, and is kept marked
+`"committed": "unknown"`, and a replay that meets one answers `"result": "unknown"`. `--console off` (or `SPINDLE_SETTING_CONSOLE=off`)
 turns them off: each answers `404` as an unrouted path does, whatever secret the request carries.
 A run whose `--address` is off loopback serves them only with `--console on`. A route the
 specification publishes at a console path exits 1 before listening, the console on or off.
@@ -102,7 +104,9 @@ Within one start, an entry whose request id an earlier applied
 or already-there entry carried is not submitted again. A declared refusal is logged and the rest still run; one line on
 stderr gives the counts when the seed ends. An entry that did not run (the host or the kernel
 refused it before an outcome, such as `not_granted`) is counted `rejected`, and once the seed ends
-the run exits 1. `POST /api/reset` drops the entries not yet sent; with no
+the run exits 1. So is an entry whose commit outcome the store reports as unknown, logged at error
+level as one that may have been written; the seed record keeps it done, so a restart does not send
+it again. `POST /api/reset` drops the entries not yet sent; with no
 world it then submits the seed again, from its first entry, before it answers, and with a world it
 loads that world alone and records every entry done. `play` and `deploy` refuse an environment with a `[seed]` table.
 
