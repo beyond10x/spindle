@@ -683,7 +683,11 @@ leader whose last renewal began two thirds of the lease ago or longer, as after 
 until it has renewed its leases or found one taken. A write the check refuses counts as a lease
 found taken, as when the session holding the lease ended and another process took it before the
 leader's next renewal; so does a write that failed committing nothing where the leader then finds
-a lease taken. A leader that finds its lease taken answers the request it took and those
+a lease taken. A write whose commit outcome is unknown, as one whose session the store's idle
+timeout ended while the leader was paused between its last statement and its COMMIT, is sent once
+more with the same idempotency key: it is answered as landed where the first attempt committed,
+refused by the check where another process took the lease, and lands once where the lease is still
+held. A leader that finds its lease taken answers the request it took and those
 already queued `503`, prints a line naming the lease on stderr, as below, and exits 1, for its
 supervisor to start it again as a standby. While its lease is not known still held, its egress
 posts nothing. The process that takes over posts from the last position the old leader saved, so
