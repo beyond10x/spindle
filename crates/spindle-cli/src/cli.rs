@@ -712,11 +712,13 @@ pub enum Command {
     /// component in this process instead, admitted on its own, its bindings carried over TCP: the
     /// environment binds `channel` to `tcp`. It listens on `--listen` (`SPINDLE_LISTEN`) for the
     /// links its peers open and connects to each component its events lead to at the address in
-    /// `SPINDLE_PEER_<COMPONENT>`, waiting up to 30 s for it to listen; a peer without one exits
-    /// 1 naming every such peer and variable, before anything runs. It prints
-    /// `{"component", "listening", "peers"}` once listening and waits up to 30 s more for a link
-    /// from each component whose events lead to it; a connection counts as one only once its
-    /// first message names both ends. Then it prints one JSON line per command it runs,
+    /// `SPINDLE_PEER_<COMPONENT>`, waiting for it to listen; a peer without one exits 1 naming
+    /// every such peer and variable, before anything runs. It prints
+    /// `{"component", "listening", "peers"}` once listening and waits for a link from each
+    /// component whose events lead to it; a connection counts as one only once its first message
+    /// names both ends. One bound, `--link-within` (the setting `link_within`, 30 s by default),
+    /// covers both, reaching the peers and their links: a peer not reached or not linked within it
+    /// exits 1 naming the peer. Then it prints one JSON line per command it runs,
     /// `{"ran", "cause", "outcome"}`. Each command's consequences on every process run before
     /// the next tick, so the match is the one a single process plays. The component that accepts
     /// `OpenMatch` opens the match, runs the tick, prints `{"view": <MatchState>}` after each and,
@@ -754,6 +756,18 @@ pub enum Command {
         /// The address the component listens on for its peers' links; only with `--component`.
         #[arg(long, env = "SPINDLE_LISTEN", requires = "component")]
         listen: Option<std::net::SocketAddr>,
+        /// How many seconds, at least 1, the component waits in all for its peers to listen and
+        /// for their links, one bound for both; a bound too large for the clock sets none. Read
+        /// from the setting `SPINDLE_SETTING_LINK_WITHIN` where the flag is not given. Only with
+        /// `--component`; ignored otherwise.
+        #[arg(
+            long,
+            value_name = "SECONDS",
+            env = "SPINDLE_SETTING_LINK_WITHIN",
+            default_value_t = 30,
+            value_parser = clap::value_parser!(u64).range(1..)
+        )]
+        link_within: u64,
     },
     /// Deploy a specification: place and launch every instance of a placement, collect what
     /// they send, and serve the read-only observe API and UI on 127.0.0.1 until SIGINT, SIGTERM

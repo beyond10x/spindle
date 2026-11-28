@@ -50,6 +50,13 @@ pub(crate) struct Family {
     pub(crate) kind: &'static str,
     pub(crate) labels: &'static [&'static str],
     pub(crate) summary: &'static str,
+    /// Where in the run the family measures, a `spindle.observe.MetricLevel`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) level: &'static str,
+    /// What one unit of its value is, a `spindle.observe.MetricUnit`; `none` where it counts
+    /// things the other units do not name.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) unit: &'static str,
 }
 
 /// Every family the metrics expose, in the order `ess/fixtures/observe/metrics/families.json`
@@ -58,6 +65,8 @@ pub(crate) const FAMILIES: [Family; 18] = [
     Family {
         name: "spindle_http_requests_total",
         kind: "counter",
+        level: "ingress",
+        unit: "requests",
         labels: &[
             "method",
             "route",
@@ -73,6 +82,8 @@ pub(crate) const FAMILIES: [Family; 18] = [
     Family {
         name: "spindle_http_request_duration_seconds",
         kind: "histogram",
+        level: "ingress",
+        unit: "seconds",
         labels: &["method", "route"],
         summary: "From a request's head read to its answer handed back, on the listener thread, \
                   for every request counted by spindle_http_requests_total, by method and route \
@@ -81,30 +92,40 @@ pub(crate) const FAMILIES: [Family; 18] = [
     Family {
         name: "spindle_commands_total",
         kind: "counter",
+        level: "command",
+        unit: "none",
         labels: &["command", "outcome"],
         summary: "Commands executed, by the declared outcome the model selected.",
     },
     Family {
         name: "spindle_command_failures_total",
         kind: "counter",
+        level: "command",
+        unit: "none",
         labels: &["command", "failure"],
         summary: "Commands the kernel did not execute, by why.",
     },
     Family {
         name: "spindle_command_duration_seconds",
         kind: "histogram",
+        level: "command",
+        unit: "seconds",
         labels: &["command"],
         summary: "How long the kernel took to execute a command.",
     },
     Family {
         name: "spindle_events_appended_total",
         kind: "counter",
+        level: "store",
+        unit: "none",
         labels: &["event"],
         summary: "Events appended to a store.",
     },
     Family {
         name: "spindle_bindings_total",
         kind: "counter",
+        level: "binding",
+        unit: "envelopes",
         labels: &["component", "binding", "carried"],
         summary: "Envelopes of an event binding, by what happened to each: sent, delivered, \
                   redelivered or dropped, at the component that measured it.",
@@ -112,30 +133,40 @@ pub(crate) const FAMILIES: [Family; 18] = [
     Family {
         name: "spindle_binding_retries_total",
         kind: "counter",
+        level: "binding",
+        unit: "none",
         labels: &["binding", "retried"],
         summary: "Invocations of a retrying binding's command, attempted or exhausted.",
     },
     Family {
         name: "spindle_timer_ticks_total",
         kind: "counter",
+        level: "timer",
+        unit: "ticks",
         labels: &["binding", "timed"],
         summary: "Ticks of a periodic binding, fired, late or dropped.",
     },
     Family {
         name: "spindle_store_rows_written_total",
         kind: "counter",
+        level: "store",
+        unit: "rows",
         labels: &["component"],
         summary: "Rows a component's store wrote.",
     },
     Family {
         name: "spindle_store_bytes_written_total",
         kind: "counter",
+        level: "store",
+        unit: "bytes",
         labels: &["component"],
         summary: "Bytes a component's store wrote.",
     },
     Family {
         name: "spindle_entity_rows",
         kind: "gauge",
+        level: "store",
+        unit: "rows",
         labels: &["entity"],
         summary: "Rows each entity holds now, kept from the writes this process lands and taken \
                   once from its store when the store opens; written from the first scrape that \
@@ -144,12 +175,16 @@ pub(crate) const FAMILIES: [Family; 18] = [
     Family {
         name: "spindle_resets_total",
         kind: "counter",
+        level: "store",
+        unit: "none",
         labels: &[],
         summary: "Resets of the run's stores through POST /api/reset.",
     },
     Family {
         name: "spindle_external_causes_total",
         kind: "counter",
+        level: "external",
+        unit: "none",
         labels: &["command", "outcome", "source"],
         summary: "External causes a served command asked about, by what answered each: world, \
                   file, default, call or unanswered.",
@@ -157,6 +192,8 @@ pub(crate) const FAMILIES: [Family; 18] = [
     Family {
         name: "spindle_bound_refusals_total",
         kind: "counter",
+        level: "binding",
+        unit: "none",
         labels: &["binding", "command", "refusal"],
         summary: "Commands an event binding invoked while a request was answered that were \
                   refused, as the request's record lists them, by binding, command and refusal: \
@@ -165,6 +202,8 @@ pub(crate) const FAMILIES: [Family; 18] = [
     Family {
         name: "spindle_seed_commands_total",
         kind: "counter",
+        level: "command",
+        unit: "none",
         labels: &["counted"],
         summary: "Entries of the run's seed file: sent, then each applied, already_there (an \
                   existing_instance: outcome, or a request id an earlier entry carried) or \
@@ -174,6 +213,8 @@ pub(crate) const FAMILIES: [Family; 18] = [
     Family {
         name: "spindle_metrics_scrape_duration_seconds",
         kind: "gauge",
+        level: "ingress",
+        unit: "seconds",
         labels: &[],
         summary: "How long the last GET /__spindle/metrics before this one took to read the \
                   counts and write them; absent until one was answered.",
@@ -181,6 +222,8 @@ pub(crate) const FAMILIES: [Family; 18] = [
     Family {
         name: "spindle_metrics_series_mode",
         kind: "gauge",
+        level: "ingress",
+        unit: "none",
         labels: &["mode"],
         summary: "1, labelled with how the run writes the labels whose values come from the \
                   specification: per-command, each value its own series, or aggregated, every \
@@ -668,10 +711,52 @@ mod tests {
                     "kind": family.kind,
                     "labels": family.labels,
                     "summary": family.summary,
+                    "level": family.level,
+                    "unit": family.unit,
                 })
             })
             .collect::<Vec<_>>();
         assert_eq!(Value::Array(exposed), specified()["families"]);
+    }
+
+    /// The type `name` of the observe model, read from its generated schema.
+    fn specified_type(name: &str) -> Value {
+        let path = format!(
+            "{}/../../ess/generated/jsonschema/schema/types/{name}.schema.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let schema: Value = serde_json::from_str(
+            &std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}")),
+        )
+        .expect("the schema is JSON");
+        schema["$defs"][name].clone()
+    }
+
+    /// story:observe-label-vocabulary: the label vocabulary, and the rule that bounds the
+    /// cardinality of a family whose labels all come from it by the model.
+    #[test]
+    fn the_label_vocabulary_is_the_specified_vocabulary() {
+        let vocabulary = specified_type("spindle.observe.MetricLabel");
+        assert_eq!(
+            vocabulary["enum"],
+            serde_json::json!(["domain", "component", "kind", "name"])
+        );
+        assert_eq!(
+            specified_type("spindle.observe.MetricLabelKind")["enum"],
+            serde_json::json!([
+                "entity", "command", "view", "event", "external", "binding", "console"
+            ])
+        );
+        let description = vocabulary["description"]
+            .as_str()
+            .expect("the vocabulary is described");
+        assert!(
+            description.contains(
+                "No label value is an entity identity, an actor, a path value or anything else \
+                 the model does not declare"
+            ),
+            "{description}"
+        );
     }
 
     /// The labels an aggregated scrape keeps, each with what its values are: a new label of a
@@ -679,7 +764,7 @@ mod tests {
     const KEPT_LABELS: [&str; 13] = [
         // The nine methods RFC 9110 registers and `other`.
         "method",
-        // `command` or `view`.
+        // `command`, `view` or `console` (`spindle.observe.MetricLabelKind`), empty unrouted.
         "kind",
         // The six request classes.
         "class",

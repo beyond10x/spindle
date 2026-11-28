@@ -4,109 +4,145 @@
       "name": "spindle_http_requests_total",
       "kind": "counter",
       "labels": ["method", "route", "operation", "kind", "class", "status_class"],
-      "summary": "Requests the run answered outside /__spindle/, by method, route template, operation, kind, class and status class; an unrouted request has an empty route, operation and kind."
+      "summary": "Requests the run answered outside /__spindle/, by method, route template, operation, kind, class and status class; an unrouted request has an empty route, operation and kind.",
+      "level": "ingress",
+      "unit": "requests"
     },
     {
       "name": "spindle_http_request_duration_seconds",
       "kind": "histogram",
       "labels": ["method", "route"],
-      "summary": "From a request's head read to its answer handed back, on the listener thread, for every request counted by spindle_http_requests_total, by method and route template; an unrouted request has an empty route."
+      "summary": "From a request's head read to its answer handed back, on the listener thread, for every request counted by spindle_http_requests_total, by method and route template; an unrouted request has an empty route.",
+      "level": "ingress",
+      "unit": "seconds"
     },
     {
       "name": "spindle_commands_total",
       "kind": "counter",
       "labels": ["command", "outcome"],
-      "summary": "Commands executed, by the declared outcome the model selected."
+      "summary": "Commands executed, by the declared outcome the model selected.",
+      "level": "command",
+      "unit": "none"
     },
     {
       "name": "spindle_command_failures_total",
       "kind": "counter",
       "labels": ["command", "failure"],
-      "summary": "Commands the kernel did not execute, by why."
+      "summary": "Commands the kernel did not execute, by why.",
+      "level": "command",
+      "unit": "none"
     },
     {
       "name": "spindle_command_duration_seconds",
       "kind": "histogram",
       "labels": ["command"],
-      "summary": "How long the kernel took to execute a command."
+      "summary": "How long the kernel took to execute a command.",
+      "level": "command",
+      "unit": "seconds"
     },
     {
       "name": "spindle_events_appended_total",
       "kind": "counter",
       "labels": ["event"],
-      "summary": "Events appended to a store."
+      "summary": "Events appended to a store.",
+      "level": "store",
+      "unit": "none"
     },
     {
       "name": "spindle_bindings_total",
       "kind": "counter",
       "labels": ["component", "binding", "carried"],
-      "summary": "Envelopes of an event binding, by what happened to each: sent, delivered, redelivered or dropped, at the component that measured it."
+      "summary": "Envelopes of an event binding, by what happened to each: sent, delivered, redelivered or dropped, at the component that measured it.",
+      "level": "binding",
+      "unit": "envelopes"
     },
     {
       "name": "spindle_binding_retries_total",
       "kind": "counter",
       "labels": ["binding", "retried"],
-      "summary": "Invocations of a retrying binding's command, attempted or exhausted."
+      "summary": "Invocations of a retrying binding's command, attempted or exhausted.",
+      "level": "binding",
+      "unit": "none"
     },
     {
       "name": "spindle_timer_ticks_total",
       "kind": "counter",
       "labels": ["binding", "timed"],
-      "summary": "Ticks of a periodic binding, fired, late or dropped."
+      "summary": "Ticks of a periodic binding, fired, late or dropped.",
+      "level": "timer",
+      "unit": "ticks"
     },
     {
       "name": "spindle_store_rows_written_total",
       "kind": "counter",
       "labels": ["component"],
-      "summary": "Rows a component's store wrote."
+      "summary": "Rows a component's store wrote.",
+      "level": "store",
+      "unit": "rows"
     },
     {
       "name": "spindle_store_bytes_written_total",
       "kind": "counter",
       "labels": ["component"],
-      "summary": "Bytes a component's store wrote."
+      "summary": "Bytes a component's store wrote.",
+      "level": "store",
+      "unit": "bytes"
     },
     {
       "name": "spindle_entity_rows",
       "kind": "gauge",
       "labels": ["entity"],
-      "summary": "Rows each entity holds now, kept from the writes this process lands and taken once from its store when the store opens; written from the first scrape that finds the entity holding a row, and falls on a reset."
+      "summary": "Rows each entity holds now, kept from the writes this process lands and taken once from its store when the store opens; written from the first scrape that finds the entity holding a row, and falls on a reset.",
+      "level": "store",
+      "unit": "rows"
     },
     {
       "name": "spindle_resets_total",
       "kind": "counter",
       "labels": [],
-      "summary": "Resets of the run's stores through POST /api/reset."
+      "summary": "Resets of the run's stores through POST /api/reset.",
+      "level": "store",
+      "unit": "none"
     },
     {
       "name": "spindle_external_causes_total",
       "kind": "counter",
       "labels": ["command", "outcome", "source"],
-      "summary": "External causes a served command asked about, by what answered each: world, file, default, call or unanswered."
+      "summary": "External causes a served command asked about, by what answered each: world, file, default, call or unanswered.",
+      "level": "external",
+      "unit": "none"
     },
     {
       "name": "spindle_bound_refusals_total",
       "kind": "counter",
       "labels": ["binding", "command", "refusal"],
-      "summary": "Commands an event binding invoked while a request was answered that were refused, as the request's record lists them, by binding, command and refusal: the refusing outcome, or the kernel's error kind where it selected none."
+      "summary": "Commands an event binding invoked while a request was answered that were refused, as the request's record lists them, by binding, command and refusal: the refusing outcome, or the kernel's error kind where it selected none.",
+      "level": "binding",
+      "unit": "none"
     },
     {
       "name": "spindle_seed_commands_total",
       "kind": "counter",
       "labels": ["counted"],
-      "summary": "Entries of the run's seed file: sent, then each applied, already_there (an existing_instance: outcome, or a request id an earlier entry carried) or refused; written from the first scrape of a run given a seed, absent without one."
+      "summary": "Entries of the run's seed file: sent, then each applied, already_there (an existing_instance: outcome, or a request id an earlier entry carried) or refused; written from the first scrape of a run given a seed, absent without one.",
+      "level": "command",
+      "unit": "none"
     },
     {
       "name": "spindle_metrics_scrape_duration_seconds",
       "kind": "gauge",
       "labels": [],
-      "summary": "How long the last GET /__spindle/metrics before this one took to read the counts and write them; absent until one was answered."
+      "summary": "How long the last GET /__spindle/metrics before this one took to read the counts and write them; absent until one was answered.",
+      "level": "ingress",
+      "unit": "seconds"
     },
     {
       "name": "spindle_metrics_series_mode",
       "kind": "gauge",
       "labels": ["mode"],
-      "summary": "1, labelled with how the run writes the labels whose values come from the specification: per-command, each value its own series, or aggregated, every route, operation, command, outcome, event, binding and entity, and each refusal that names a declared outcome, written empty and the series that then share their labels summed."
+      "summary": "1, labelled with how the run writes the labels whose values come from the specification: per-command, each value its own series, or aggregated, every route, operation, command, outcome, event, binding and entity, and each refusal that names a declared outcome, written empty and the series that then share their labels summed.",
+      "level": "ingress",
+      "unit": "none"
     }
   ]
 }
