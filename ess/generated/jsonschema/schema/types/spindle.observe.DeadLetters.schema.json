@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:19b478712081bd3b52b6ef0208860d13b9fefaca1d4e1b83bf6c6ea5dd1a2433",
+    "contract_digest": "slice-sha256/2:921ffde907b0baf16c6180c7dcb00a29a6fcd36d15d148b90982e02f0018f9d8",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -50,6 +50,10 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 5
+        },
+        "committed": {
+          "$ref": "#/$defs/spindle.observe.DeadLetterCommitted",
+          "description": "`unknown` where the store could not say whether the last attempt's commit landed, as a PostgreSQL commit whose deadline fired after COMMIT was sent: the command may have been written, so it was not retried, and an operator checks before replaying it. Absent for every other dead letter, whose command wrote nothing."
         }
       },
       "required": [
@@ -65,6 +69,16 @@
         "id >= 1",
         "attempts >= 1",
         "attempts <= 5"
+      ]
+    },
+    "spindle.observe.DeadLetterCommitted": {
+      "title": "DeadLetterCommitted",
+      "description": "Whether a dead letter's command may have been written. `unknown`: the store could not say whether its last attempt's commit landed, as `{\"committed\": \"unknown\"}` answers a command whose commit outcome is unknown.",
+      "x-ess-name": "spindle.observe.DeadLetterCommitted",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "unknown"
       ]
     },
     "spindle.observe.DeadLetters": {

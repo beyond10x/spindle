@@ -275,6 +275,10 @@
           "description": "The qualified name of the command.",
           "type": "string"
         },
+        "committed": {
+          "$ref": "#/$defs/spindle.observe.DeadLetterCommitted",
+          "description": "`unknown` where the store could not say whether the last attempt's commit landed, as a PostgreSQL commit whose deadline fired after COMMIT was sent: the command may have been written, so it was not retried, and an operator checks before replaying it. Absent for every other dead letter, whose command wrote nothing."
+        },
         "component": {
           "description": "The component that accepts the command and keeps the dead letter.",
           "type": "string"
@@ -314,6 +318,16 @@
       ],
       "x-ess-kind": "struct",
       "x-ess-name": "spindle.observe.DeadLetter"
+    },
+    "spindle.observe.DeadLetterCommitted": {
+      "description": "Whether a dead letter's command may have been written. `unknown`: the store could not say whether its last attempt's commit landed, as `{\"committed\": \"unknown\"}` answers a command whose commit outcome is unknown.",
+      "enum": [
+        "unknown"
+      ],
+      "title": "DeadLetterCommitted",
+      "type": "string",
+      "x-ess-kind": "enum",
+      "x-ess-name": "spindle.observe.DeadLetterCommitted"
     },
     "spindle.observe.DeadLetters": {
       "additionalProperties": false,
@@ -1163,7 +1177,7 @@
           "type": "integer"
         },
         "rejected": {
-          "description": "Entries that did not run: the host or the kernel refused them before an outcome. A seed run that ends with one stops the run with exit 1.",
+          "description": "Entries that did not run: the host or the kernel refused them before an outcome; and entries whose outcome the store reported as unknown, which may have been written and are recorded done, not sent again by a run that keeps a seed record. A seed run that ends with one stops the run with exit 1.",
           "type": "integer"
         },
         "sent": {
@@ -1582,8 +1596,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:b981cfadfb7a79fa6d778afc0a36cc1c97e4d0037a83d7beec80f632b5cf837e",
-    "source_digest": "b6f0694e443b747d92db8242928bd4e79f4d3dd633544c41b9a5db337c14ad11",
+    "contract_digest": "slice-sha256/2:3ddf3858c159ac0d825c379f01f65e06cca5d11f44a288612d5a5e9f0bf6ed4a",
+    "source_digest": "5cd224d8dd5738e3ec77fe8e94ffc2d43903a94648fae5814d7feae2899edf6f",
     "specification_version": "v1",
     "system": "spindle"
   }

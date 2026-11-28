@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.DeadLetterCommitted.schema.json",
+  "$ref": "#/$defs/spindle.observe.DeadLetterCommitted",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:ed77ffd667996c4af588cdec48d9b83ab068f9f4b670688219d6274e2ccd85e5",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.DeadLetterCommitted": {
+      "title": "DeadLetterCommitted",
+      "description": "Whether a dead letter's command may have been written. `unknown`: the store could not say whether its last attempt's commit landed, as `{\"committed\": \"unknown\"}` answers a command whose commit outcome is unknown.",
+      "x-ess-name": "spindle.observe.DeadLetterCommitted",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "unknown"
+      ]
+    }
+  }
+}

@@ -545,8 +545,12 @@ pub enum Command {
         /// `existing_instance:`, or a request id an earlier applied or already-there entry of this
         /// start carried, not submitted again), refused (a declared refusing outcome) or rejected
         /// (it did not run: the host or the kernel refused it before an outcome, such as
-        /// `not_granted`); each refusal and rejection is printed on stderr with the entry,
-        /// command, request id and error name, and the next entry is submitted. One line on
+        /// `not_granted`; or its store could not say whether its write landed, so it may have
+        /// been written: such an entry is recorded done, its request id remembered, and it is
+        /// not sent again by a run that keeps a seed record); each refusal and rejection is
+        /// printed on stderr with the entry, command, request id and error name, an entry whose
+        /// outcome is unknown at error level as one to check before sending it again, and the
+        /// next entry is submitted. One line on
         /// stderr gives the counts when the seed ends; with `--observe`, `GET /__spindle/metrics`
         /// has them as `spindle_seed_commands_total`, a rejected entry counted `refused` there.
         /// With or without `--observe`, `GET /__spindle/seed` answers `{"state": "running" |
@@ -558,7 +562,8 @@ pub enum Command {
         /// exits 1 once the end line is printed. Only where `run` serves HTTP. With `--state`,
         /// `seed.json` there records the seed file's digest, how many entries were sent and which
         /// of them were rejected, written after each: a restart with the same file sends the
-        /// rejected entries again, then those after the ones sent, remembering the request ids
+        /// rejected entries again, but not one whose outcome was unknown, which is recorded
+        /// done, then those after the ones sent, remembering the request ids
         /// of the entries sent before it, and prints that the seed already ran once every one is
         /// done; one with another file exits 1 before listening, naming both digests, unless the
         /// state holds no row. A state without `seed.json` gets the whole seed, then the record,
@@ -577,7 +582,8 @@ pub enum Command {
         /// process holds that lease. One schema holds one leased deployment. A
         /// store with rows and no record (seeded by an earlier release, or filled by `state
         /// move`) is taken as seeded: the record is written with every entry done and none is
-        /// sent. Otherwise nothing is recorded and every start sends the whole seed. `POST
+        /// sent. Otherwise nothing is recorded and every start sends the whole seed, an entry
+        /// whose outcome was unknown included. `POST
         /// /api/reset` drops the entries not yet sent; with no world it then records 0 entries done and submits the seed
         /// again, from its first entry, before it answers, its end line counting that run alone,
         /// and with a world it loads that world alone and records every entry done.

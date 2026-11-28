@@ -5,20 +5,21 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:72bdc47c862e344dc16e3fa8373b60214eac318e2b5bb4e434ac7235bb62aeb5",
+    "contract_digest": "slice-sha256/2:e526348f10f3bff0c6e56a11af3f3a963d13df2292a86d25c99d106314a79724",
     "regenerate": "ess generate"
   },
   "$defs": {
     "spindle.console.ReplayResult": {
       "title": "ReplayResult",
-      "description": "What the replayed command did. `ran`: it took effect, and what its events lead to ran after it. `refused`: an outcome that declares an error refused it. `failed`: the kernel rejected it. A refused or failed replay is kept as a new dead letter.",
+      "description": "What the replayed command did. `ran`: it took effect, and what its events lead to ran after it. `refused`: an outcome that declares an error refused it. `failed`: the kernel rejected it. `unknown`: the store could not say whether its commit landed, so it may have been written. A refused, failed or unknown replay is kept as a new dead letter, an unknown one marked so.",
       "x-ess-name": "spindle.console.ReplayResult",
       "x-ess-kind": "enum",
       "type": "string",
       "enum": [
         "ran",
         "refused",
-        "failed"
+        "failed",
+        "unknown"
       ]
     }
   }

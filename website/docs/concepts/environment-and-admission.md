@@ -257,7 +257,7 @@ listener: on a run with `--trusted-caller-header` it needs no proxy secret, and 
 | `applied` | whose outcome took effect |
 | `already_there` | whose outcome the specification declares `existing_instance:`, or whose request id an earlier entry carried that was applied or already there |
 | `refused` | answered by any other outcome the specification declares with an error. It is logged as `seed <file> entry <n>: <command> (request id <id>) refused: <error>` and the next entry is submitted |
-| `rejected` | that did not run: the host or the kernel refused it before an outcome, such as `not_granted` for a caller its command does not grant. It is logged as `seed <file> entry <n>: <command> (request id <id>) rejected: <error>` and the next entry is submitted |
+| `rejected` | that did not run: the host or the kernel refused it before an outcome, such as `not_granted` for a caller its command does not grant. It is logged as `seed <file> entry <n>: <command> (request id <id>) rejected: <error>` and the next entry is submitted. Also an entry whose outcome the store reports as unknown, as when a PostgreSQL commit's deadline fires after the commit was sent: it may have been written, so it is logged at error level as `seed <file> entry <n>: <command> (request id <id>) outcome unknown: it may have been written; check before sending it again: <error>`, recorded done, its request id remembered, and not sent again by a `--state` run or a leased run |
 
 `sent` counts every entry taken from the file. An entry that repeats the request id of a refused
 or rejected entry is submitted again and counted by what it becomes. A refusal does not stop the
@@ -292,8 +292,10 @@ the record as it was. On the next start:
   entry, so an update or a move in the seed is applied once.
 - With the same seed file and some entries not done, as after a run stopped mid-seed, it sends the
   entries rejected before again, then the entries after those sent. An entry rejected again stops
-  the run with exit 1 once the seed ends, as on the first start. An entry the run was stopped in
-  may have been applied without being counted, and is then sent again.
+  the run with exit 1 once the seed ends, as on the first start. An entry whose outcome was
+  unknown is not among them: `seed.json` records it done, so it is not sent again; check whether
+  it was written. An entry the run was stopped in may have been applied without being counted,
+  and is then sent again.
 - With another seed file, `run` exits 1 before listening, naming both digests, unless the state
   holds no row; then the new file runs from its first entry.
 - On a state written without `seed.json`, the whole seed is sent, as before, and `seed.json` is
@@ -372,7 +374,8 @@ removal and the put-back as long as their statements may take, a statement's tim
 Where the removal of a current table's row fails after the reset, a line names that table. Any
 other store, in PostgreSQL without `database_lease` or in memory, records
 nothing: every start sends the whole seed, so a second start applies nothing new only where every
-entry is a create whose command declares `existing_instance:`.
+entry is a create whose command declares `existing_instance:`. On PostgreSQL without a lease there
+is no seed record, so an entry whose outcome was unknown is sent again at the next start, too.
 
 ### What a seed does not do
 

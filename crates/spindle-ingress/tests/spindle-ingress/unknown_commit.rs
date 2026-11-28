@@ -9,23 +9,31 @@
 //! The fixture `tests/fixtures/desk` declares one component, `desk`, owning `Desk`, created by
 //! `study.desk.OpenDesk`. Its store is a memory store whose every write fails with an unknown
 //! outcome.
+//!
+//! A bound command whose commit outcome is unknown is kept as a dead letter marked unknown, which
+//! `GET /api/dead-letters` lists with `"committed": "unknown"`, and a replay that meets an unknown
+//! outcome answers `result: "unknown"` (`story:unknown-commit-in-seed-and-retries`, D2 A, D3 A).
+//! The host's fixture `filing` files with `desk`, and `record-filing` (`on_failure: retry`)
+//! carries each filing to the ledger's `Record`, which the ledger holds back (refused `held`) or
+//! records; the ledger's store is the store above.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use spindle_capability::Environment;
 use spindle_host::{Host, ManualClock, Seed, Stores, World};
-use spindle_ingress::console::Worlds;
+use spindle_ingress::console::{self, Worlds};
 use spindle_ingress::{Answer, Exchange, Listener, Surface};
 use spindle_kernel::{
-    Change, MemoryStore, Reading, Removal, Row, Scan, Store, StoreError, Stored, Write as Written,
+    Change, DeadLetter, External, MemoryStore, Reading, Removal, Row, Scan, Store, StoreError,
+    Stored, Write as Written,
 };
 
 const COMPONENT: &str = "desk";
@@ -53,6 +61,7 @@ fn environment() -> Environment {
         "projection = [\"in-process\"]\n",
         "\"identity.mint\" = [\"uuid-v4\"]\n",
         "\"ingress.network\" = [\"http-loopback\"]\n",
+        "\"external.*\" = [\"operator-prompt\"]\n",
     ))
     .expect("the environment parses")
 }
@@ -93,6 +102,18 @@ impl Store for UnknownOutcome {
 
     fn reading(&mut self) -> Option<Arc<dyn Reading>> {
         self.inner.reading()
+    }
+
+    fn keep_dead_letter(&mut self, letter: &DeadLetter) -> Result<u64, StoreError> {
+        self.inner.keep_dead_letter(letter)
+    }
+
+    fn dead_letters(&mut self) -> Result<Vec<(u64, DeadLetter)>, StoreError> {
+        self.inner.dead_letters()
+    }
+
+    fn take_dead_letter(&mut self, id: u64) -> Result<Option<DeadLetter>, StoreError> {
+        self.inner.take_dead_letter(id)
     }
 }
 
@@ -301,4 +322,140 @@ fn an_unknown_commit_is_not_read_as_uncommitted() {
     assert_eq!(told, [false], "the answer is not read as uncommitted");
     assert_eq!(status, 500, "{body}");
     assert_eq!(body, unknown_body(), "{body}");
+}
+
+const RECORD: &str = "filing.ledger.Record";
+
+/// The errors of `body` against the generated schema `spindle.<name>`.
+fn violations(name: &str, body: &Value) -> Vec<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../ess/generated/jsonschema/schema/types/spindle.{name}.schema.json"
+    ));
+    let text = std::fs::read_to_string(&path).expect("the schema reads");
+    let document: Value = serde_json::from_str(&text).expect("the schema is JSON");
+    let validator = jsonschema::draft202012::new(&document).expect("a schema");
+    validator
+        .iter_errors(body)
+        .map(|error| format!("{error} at {}", error.instance_path()))
+        .collect()
+}
+
+/// The filing host: its desk on a memory store, its ledger on a store whose every write ends
+/// unknown, and the ledger holding each entry back while `held` reads `true`.
+fn filing(held: &Arc<AtomicBool>) -> Host {
+    let ir = spindle_spec::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../spindle-host/tests/fixtures/retry"),
+    )
+    .expect("the filing fixture compiles")
+    .ir;
+    let ledger = UnknownOutcome {
+        inner: MemoryStore::default(),
+        commits: Arc::new(AtomicUsize::new(0)),
+    };
+    let stores = Stores::from([
+        (
+            "desk".to_owned(),
+            Box::new(MemoryStore::default()) as Box<dyn Store>,
+        ),
+        ("ledger".to_owned(), Box::new(ledger) as Box<dyn Store>),
+    ]);
+    let holding = Arc::clone(held);
+    let decider = move |question: &External<'_>| -> Result<bool, String> {
+        assert_eq!((question.command, question.outcome), (RECORD, "held"));
+        Ok(holding.load(Ordering::SeqCst))
+    };
+    Host::supplied(
+        ir,
+        &environment(),
+        Arc::new(ManualClock::new()),
+        Some(Box::new(decider)),
+        stores,
+    )
+    .unwrap_or_else(|error| panic!("the host opens on the supplied stores: {error}"))
+}
+
+fn file(host: &mut Host, filing: &str) {
+    let Value::Object(input) = json!({"filing_id": filing}) else {
+        unreachable!("the filing input is an object")
+    };
+    host.submit("filing.desk.File", input)
+        .expect("the filing is taken");
+}
+
+/// The dead letters of `record-filing` `GET /api/dead-letters` lists, the whole answer checked
+/// against its schema. (`log-note`'s `Log` writes to the same store, and is kept too.)
+fn listed(host: &mut Host) -> Vec<Value> {
+    let answer = console::dead_letters(host);
+    let body = answer.body.unwrap_or_default();
+    assert_eq!(answer.status, 200, "{body}");
+    assert_eq!(
+        violations("observe.DeadLetters", &body),
+        Vec::<String>::new(),
+        "{body}"
+    );
+    body["dead_letters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|letter| letter["binding"] == "record-filing")
+        .cloned()
+        .collect()
+}
+
+/// The letter of a command whose commit outcome is unknown is listed with `"committed":
+/// "unknown"`; that of a refused command is listed without the key.
+#[test]
+fn the_dead_letter_listing_marks_an_unknown_commit() {
+    let held = Arc::new(AtomicBool::new(true));
+    let mut host = filing(&held);
+    file(&mut host, "f-1");
+    held.store(false, Ordering::SeqCst);
+    file(&mut host, "f-2");
+
+    let letters = listed(&mut host);
+    assert_eq!(letters.len(), 2, "{letters:?}");
+    let refused = &letters[0];
+    assert_eq!(refused["outcome"], "held", "{refused}");
+    assert_eq!(refused["attempts"], 5, "{refused}");
+    assert!(
+        refused.get("committed").is_none(),
+        "a refused command wrote nothing: {refused}"
+    );
+    let unknown = &letters[1];
+    assert_eq!(unknown["command"], RECORD, "{unknown}");
+    assert_eq!(unknown["error"], "store", "{unknown}");
+    assert_eq!(unknown["attempts"], 1, "not sent again: {unknown}");
+    assert_eq!(unknown["committed"], "unknown", "{unknown}");
+}
+
+/// A replay whose run meets an unknown commit answers `200` with `result: "unknown"` and the id
+/// of the new dead letter, which the listing marks unknown.
+#[test]
+fn a_replay_whose_commit_is_unknown_answers_result_unknown() {
+    let held = Arc::new(AtomicBool::new(true));
+    let mut host = filing(&held);
+    file(&mut host, "f-1");
+    let letters = listed(&mut host);
+    assert_eq!(letters.len(), 1, "{letters:?}");
+    let id = letters[0]["id"].clone();
+
+    held.store(false, Ordering::SeqCst);
+    let request = json!({"component": "ledger", "id": id}).to_string();
+    let (answer, _) = console::replay(&mut host, request.as_bytes());
+    let body = answer.body.unwrap_or_default();
+    assert_eq!(answer.status, 200, "{body}");
+    assert_eq!(
+        violations("console.ReplayAnswer", &body),
+        Vec::<String>::new(),
+        "{body}"
+    );
+    assert_eq!(body["result"], "unknown", "{body}");
+    assert_eq!(body["command"], RECORD, "{body}");
+    assert!(body.get("outcome").is_none(), "{body}");
+
+    let letters = listed(&mut host);
+    assert_eq!(letters.len(), 1, "{letters:?}");
+    assert_eq!(body["dead_letter"], letters[0]["id"], "{body} {letters:?}");
+    assert_ne!(letters[0]["id"], id, "a new dead letter: {letters:?}");
+    assert_eq!(letters[0]["committed"], "unknown", "{letters:?}");
 }

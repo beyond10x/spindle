@@ -53,6 +53,18 @@ are Spindle's releases.
   does not put back what it removed for the reset.
   Only the PostgreSQL store returns it; a store failure before COMMIT answers `503` or `501` as
   before (`story:unknown-commit-answered-as-unknown`).
+- A bound command or a seed entry whose PostgreSQL commit has an unknown outcome is no longer
+  sent again as if it had not run. A bound command under `on_failure: retry` stops after that
+  attempt, counts no exhausted retry, and is kept as a dead letter marked unknown, which
+  `GET /api/dead-letters` lists with `"committed": "unknown"`; a replay that meets an unknown
+  outcome answers `200` with `"result": "unknown"` and the id of its new, marked dead letter. A
+  binding that escalates still escalates. A seed entry whose outcome is unknown is logged at
+  error level as one that may have been written, counted `rejected`, and ends the seed failed
+  (exit 1), but `seed.json` or a leased run's record keeps it done with its request id
+  remembered, so a restart does not send it again. A served run prints such a bound command as
+  one that may have run, not one that did not run. `spindle_host::Failed::unknown` and
+  `spindle_kernel::DeadLetter::unknown` carry the mark; every other store error retries and is
+  rejected as before (`story:unknown-commit-in-seed-and-retries`).
 
 ## [0.28.0] - 2026-11-28
 

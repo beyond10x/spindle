@@ -759,6 +759,7 @@ fn a_dead_letter_survives_on_postgres() {
         outcome: None,
         error: "undecided".to_owned(),
         attempts: 5,
+        unknown: false,
     };
     let id = open(&database, &component)
         .keep_dead_letter(&letter)
