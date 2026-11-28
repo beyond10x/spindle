@@ -395,3 +395,84 @@ fn a_percent_encoded_file_url_reads_the_directory_it_names() {
         binary_bytes("0.30.0")
     );
 }
+
+// ---- round 2: against d2903f853 ----
+
+/// An origin that redirects the archive of 0.30.0 to `location(mirror)`, and a mirror that serves
+/// the archive at `/blobs/<archive>` only.
+fn redirected_install(location: impl Fn(&Server, &str) -> String) -> (Output, Vec<String>, Bench) {
+    let bench = Bench::new();
+    let authority = Authority::generate();
+    let assets = bench.root.join("assets");
+    Bench::publish_into(&assets, "0.30.0");
+    let origin = Server::start(&authority, Some(assets.clone()));
+    let mirror = Server::start(&authority, None);
+    let name = archive_name("0.30.0");
+    mirror.route(
+        &format!("/blobs/{name}"),
+        Answer::File(assets.join("0.30.0").join(&name)),
+    );
+    origin.route(
+        &format!("/releases/0.30.0/{name}"),
+        Answer::Redirect(location(&mirror, &name)),
+    );
+    let output = https_install(&bench, &authority, &origin, "0.30.0");
+    let requested = mirror.requested();
+    (output, requested, bench)
+}
+
+/// RFC 3986 5.2.2: a reference with an authority takes `remove_dot_segments(R.path)` as the
+/// target's path, so `//mirror/x/../blobs/a` asks the mirror for `/blobs/a`.
+#[test]
+fn a_network_path_redirect_has_its_dot_segments_removed() {
+    let (output, requested, bench) =
+        redirected_install(|mirror, name| format!("//{}/x/../blobs/{name}", mirror.address));
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "mirror saw {requested:?}: {}",
+        text(&output)
+    );
+    assert!(bench.cached("0.30.0").is_file());
+}
+
+/// RFC 3986 5.2.2: a reference with a scheme takes `remove_dot_segments(R.path)` too.
+#[test]
+fn an_absolute_redirect_has_its_dot_segments_removed() {
+    let (output, requested, bench) = redirected_install(|mirror, name| {
+        format!("https://{}/x/./../blobs/{name}", mirror.address)
+    });
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "mirror saw {requested:?}: {}",
+        text(&output)
+    );
+    assert!(bench.cached("0.30.0").is_file());
+}
+
+/// RFC 3986 3.1: a scheme is case-insensitive. `HTTPS://` is taken; `FILE://` is refused as if it
+/// were plain http.
+#[test]
+fn an_uppercase_file_scheme_reads_the_directory_it_names() {
+    let bench = Bench::new();
+    bench.publish("0.30.0");
+    let url = format!("FILE://{}", bench.releases.display());
+    let output = run(bench
+        .command(&["toolchain", "install", "0.30.0"])
+        .env("SPINDLE_TOOLCHAIN_BASE_URL", &url));
+    assert_eq!(output.status.code(), Some(0), "{url}: {}", text(&output));
+}
+
+/// RFC 8089 2: `file:/path`, a file URL without an authority, names the local path; it is read
+/// as the relative directory `file:/path` instead.
+#[test]
+fn a_file_url_without_an_authority_reads_the_directory_it_names() {
+    let bench = Bench::new();
+    bench.publish("0.30.0");
+    let url = format!("file:{}", bench.releases.display());
+    let output = run(bench
+        .command(&["toolchain", "install", "0.30.0"])
+        .env("SPINDLE_TOOLCHAIN_BASE_URL", &url));
+    assert_eq!(output.status.code(), Some(0), "{url}: {}", text(&output));
+}
