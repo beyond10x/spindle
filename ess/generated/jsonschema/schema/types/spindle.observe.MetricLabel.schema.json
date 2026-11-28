@@ -5,13 +5,13 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:c351d3fbd31a59da68470bbb457ab26ddde4e0f9830264b2339550f2593f04dc",
+    "contract_digest": "slice-sha256/2:0e884cc53a0191d3f0e18bd7febbf6faf5add79368e48509e61a9ec2a9bcb68d",
     "regenerate": "ess generate"
   },
   "$defs": {
     "spindle.observe.MetricLabel": {
       "title": "MetricLabel",
-      "description": "The label vocabulary of the metric families. `domain`: a domain by its qualified name. `component`: a component the run places. `kind`: what `name` names, one of the fixed values of `spindle.observe.MetricLabelKind`. `name`: the qualified name of an entity, command, view, event, external cause or binding (a binding by its binding id). No label value is an entity identity, an actor, a path value or anything else the model does not declare, so a family whose labels all come from this vocabulary has its cardinality bounded by the model. The 18 families specified with the vocabulary (`story:observe-label-vocabulary`) keep their own labels, some of them with values Spindle defines, not the model: `method`, `class`, `status_class` and `failure`.",
+      "description": "The label vocabulary of the metric families. `domain`: a domain by its qualified name. `component`: a component the run places. `kind`: what `name` names, one of the fixed values of `spindle.observe.MetricLabelKind`. `name`: the qualified name of an entity, command, view, event, external cause or binding (a binding by its binding id); a series whose `kind` is `console` carries no `name`, since a console request names nothing of the model. No label value is an entity identity, an actor, a path value or anything else the model does not declare, so a family whose labels all come from this vocabulary has its cardinality bounded by the model. The 18 families specified with the vocabulary (`story:observe-label-vocabulary`) keep their own labels, some of them with values Spindle defines, not the model: `carried`, `class`, `counted`, `failure`, `method`, `mode`, `refusal`, `retried`, `source`, `status_class` and `timed`.",
       "x-ess-name": "spindle.observe.MetricLabel",
       "x-ess-kind": "enum",
       "type": "string",
