@@ -3,5 +3,7 @@
 //! module path.
 
 mod adversary_control;
+mod adversary_w36_u1;
 mod control;
+mod deadline;
 mod unknown_component;
