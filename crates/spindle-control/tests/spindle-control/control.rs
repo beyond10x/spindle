@@ -6,24 +6,25 @@
 //! telemetry and, for `pad`, serves its ingress. Answers are validated against the JSON Schema
 //! ESS generates for `spindle.observe` (`ess/generated/jsonschema`), read by ESS's own
 //! `schema-contract`.
+//!
+//! Every wait reads the test's one deadline (`deadline.rs`), made at its start.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 use spindle_control::{Clock, Control, History, Options, PlacementDocument};
 use spindle_target::Artifact;
 
-/// How long the control process and its instances may take to come up.
-const STARTUP: Duration = Duration::from_secs(60);
-/// How long one request may take.
-const ANSWER: Duration = Duration::from_secs(10);
+use crate::deadline::{self, ANSWER, DIAGNOSIS, Deadline, Lines, STARTUP};
+
 /// The telemetry period the fixture instances run with.
 const PERIOD_MS: u64 = 200;
+/// How many lines of an instance's console a failed wait names.
+const CONSOLE_TAIL: usize = 20;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
@@ -37,9 +38,9 @@ fn environment() -> PathBuf {
     root().join("tests/fixtures/loopback.toml")
 }
 
-/// A placement of one `pad` and one `shelf` instance on one process target; `shelf` takes the
-/// extra settings in `shelf_settings`.
-fn placement(shelf_settings: &str) -> String {
+/// A placement of one `pad` and one `shelf` instance on one process target; `pad` takes the
+/// extra settings in `pad_settings`, `shelf` those in `shelf_settings`.
+fn placement(pad_settings: &str, shelf_settings: &str) -> String {
     format!(
         r#"format = "spindle-placement/1"
 
@@ -52,7 +53,7 @@ environment = "loopback"
 id = "pad-0"
 component = "pad"
 target = "host"
-settings = {{ period_ms = "{PERIOD_MS}", seed_note = "n-1" }}
+settings = {{ period_ms = "{PERIOD_MS}", seed_note = "n-1"{pad_settings} }}
 
 [[instances]]
 id = "shelf-0"
@@ -63,12 +64,12 @@ settings = {{ period_ms = "{PERIOD_MS}"{shelf_settings} }}
     )
 }
 
-struct Deployed {
-    control: Control,
-    _work: tempfile::TempDir,
+pub(crate) struct Deployed {
+    pub(crate) control: Control,
+    work: tempfile::TempDir,
 }
 
-fn deploy(placement: &str) -> Deployed {
+pub(crate) fn deploy(placement: &str) -> Deployed {
     let work = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a work directory");
     let loaded = spindle_spec::load(&spec()).expect("the fixture compiles");
     let text = std::fs::read_to_string(environment()).expect("the environment is read");
@@ -91,45 +92,24 @@ fn deploy(placement: &str) -> Deployed {
         Options::new(work.path()),
     )
     .expect("the control process starts");
-    Deployed {
-        control,
-        _work: work,
-    }
+    Deployed { control, work }
 }
 
 /// One answered request: its status and body.
-struct Answered {
-    status: u16,
-    body: String,
+pub(crate) struct Answered {
+    pub(crate) status: u16,
+    pub(crate) body: String,
 }
 
-/// `method path` with `host` as the `Host` header and `headers` beside it.
-fn request(
-    address: SocketAddr,
-    method: &str,
-    path: &str,
-    host: &str,
-    headers: &[(&str, &str)],
-) -> Answered {
-    let mut stream = TcpStream::connect(address).expect("the control process listens");
-    stream.set_read_timeout(Some(ANSWER)).expect("a timeout");
-    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
-    for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
-    head.push_str("Content-Length: 0\r\n\r\n");
-    stream
-        .write_all(head.as_bytes())
-        .expect("the request is sent");
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).expect("the answer is read");
-    let text = String::from_utf8_lossy(&raw).into_owned();
+/// The status and body of the raw answer `raw`, a chunked body joined; `None` without a status
+/// line.
+fn answered(raw: &[u8]) -> Option<Answered> {
+    let text = String::from_utf8_lossy(raw).into_owned();
     let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
     let status = head
         .split_whitespace()
         .nth(1)
-        .and_then(|status| status.parse().ok())
-        .unwrap_or_else(|| panic!("no status line in {text:?}"));
+        .and_then(|status| status.parse().ok())?;
     let body = if head
         .to_ascii_lowercase()
         .contains("transfer-encoding: chunked")
@@ -138,7 +118,37 @@ fn request(
     } else {
         body.to_owned()
     };
-    Answered { status, body }
+    Some(Answered { status, body })
+}
+
+/// `method path` with `host` as the `Host` header, `headers` and `body` beside it, answered
+/// within `deadline`; a request that is not answered in time panics naming it.
+pub(crate) fn request(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    host: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+    deadline: &Deadline,
+) -> Answered {
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+    let raw = deadline::exchange(address, head.as_bytes(), deadline).unwrap_or_else(|error| {
+        panic!(
+            "{method} {path} at {address}: {error} after {:?}",
+            deadline.elapsed()
+        )
+    });
+    answered(&raw).unwrap_or_else(|| {
+        panic!(
+            "{method} {path} at {address}: no status line in {:?}",
+            String::from_utf8_lossy(&raw)
+        )
+    })
 }
 
 fn unchunk(mut body: &str) -> String {
@@ -156,7 +166,7 @@ fn unchunk(mut body: &str) -> String {
     out
 }
 
-fn get(control: &Control, path: &str) -> Answered {
+fn get(control: &Control, path: &str, deadline: &Deadline) -> Answered {
     let address = control.local_addr();
     request(
         address,
@@ -164,10 +174,12 @@ fn get(control: &Control, path: &str) -> Answered {
         path,
         &format!("127.0.0.1:{}", address.port()),
         &[],
+        "",
+        deadline,
     )
 }
 
-fn with_token(control: &Control, path: &str) -> String {
+pub(crate) fn with_token(control: &Control, path: &str) -> String {
     let separator = if path.contains('?') { '&' } else { '?' };
     format!("{path}{separator}t={}", control.token())
 }
@@ -189,27 +201,125 @@ fn validator(name: &str) -> schema_contract::bundle::RootValidator {
     bundle.validator(&root).expect("the root compiles")
 }
 
-/// Waits until every instance of the deployment answer is `state`, at most [`STARTUP`].
-fn until_every_instance_is(control: &Control, state: &str) -> Value {
-    let deadline = Instant::now() + STARTUP;
+/// The state of each instance in `deployment`, by id.
+fn states(deployment: &Value) -> Vec<(String, String)> {
+    deployment["instances"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|instance| {
+            (
+                instance["instance_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                instance["state"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// What a wait that ran out of time names about `instance`: its state in `/api/deployment`, read
+/// within [`DIAGNOSIS`], and the end of its console.
+fn diagnosis(deployed: &Deployed, instance: &str) -> String {
+    let control = &deployed.control;
+    let address = control.local_addr();
+    let path = with_token(control, "/api/deployment");
+    let raw = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+        address.port()
+    );
+    let state = match deadline::exchange(address, raw.as_bytes(), &Deadline::after(DIAGNOSIS)) {
+        Ok(raw) => answered(&raw)
+            .and_then(|answered| serde_json::from_str::<Value>(&answered.body).ok())
+            .and_then(|deployment| {
+                states(&deployment)
+                    .into_iter()
+                    .find(|(id, _)| id == instance)
+                    .map(|(_, state)| state)
+            })
+            .unwrap_or_else(|| "not listed".to_owned()),
+        Err(error) => format!("unread ({error})"),
+    };
+    let console = deployed
+        .work
+        .path()
+        .join("consoles")
+        .join(format!("{instance}.log"));
+    let tail = match std::fs::read_to_string(&console) {
+        Ok(text) => {
+            let lines = text.lines().collect::<Vec<_>>();
+            lines[lines.len().saturating_sub(CONSOLE_TAIL)..].join("\n")
+        }
+        Err(error) => format!("(unread: {error})"),
+    };
+    format!(
+        "{instance} is {state} in /api/deployment; the end of its console {}:\n{tail}",
+        console.display()
+    )
+}
+
+/// Waits until every instance of the deployment answer is `state`, at most [`STARTUP`] and never
+/// past `deadline`.
+pub(crate) fn until_every_instance_is(
+    control: &Control,
+    state: &str,
+    deadline: &Deadline,
+) -> Value {
+    let within = deadline.step(STARTUP);
     loop {
-        let answered = get(control, &with_token(control, "/api/deployment"));
+        let answered = get(control, &with_token(control, "/api/deployment"), &within);
         assert_eq!(answered.status, 200, "{}", answered.body);
         let deployment: Value = serde_json::from_str(&answered.body).expect("JSON");
-        let states = deployment["instances"]
-            .as_array()
-            .expect("instances")
-            .iter()
-            .map(|instance| instance["state"].as_str().unwrap_or_default().to_owned())
-            .collect::<Vec<_>>();
-        if states.iter().all(|seen| seen == state) {
+        let seen = states(&deployment);
+        if seen.iter().all(|(_, seen)| seen == state) {
             return deployment;
         }
         assert!(
-            Instant::now() < deadline,
-            "the instances are {states:?}, not all {state}, after {STARTUP:?}"
+            !within.passed(),
+            "waiting for every instance to be {state}: the instances are {seen:?} after {:?}",
+            deadline.elapsed()
         );
-        std::thread::sleep(Duration::from_millis(20));
+        within.pause();
+    }
+}
+
+/// Waits until `instance`'s ingress answers its own view `/pad/views/AllNotes`, at most
+/// [`STARTUP`] and never past `deadline`; its body. Out of time, it panics naming the step, the
+/// instance's state and the end of its console.
+pub(crate) fn until_ingress_answers(
+    deployed: &Deployed,
+    instance: &str,
+    deadline: &Deadline,
+) -> String {
+    let control = &deployed.control;
+    let ingress = control
+        .ingress(instance)
+        .unwrap_or_else(|| panic!("{instance} has no ingress"));
+    let own_path = "/pad/views/AllNotes";
+    let raw = format!(
+        "GET {own_path} HTTP/1.1\r\nHost: {ingress}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n",
+        control.ingress_token()
+    );
+    let within = deadline.step(STARTUP);
+    loop {
+        if let Some(answered) = deadline::exchange(ingress, raw.as_bytes(), &within)
+            .ok()
+            .and_then(|raw| answered(&raw))
+            && answered.status == 200
+        {
+            return answered.body;
+        }
+        if within.passed() {
+            panic!(
+                "waiting for {instance}'s ingress at {ingress} to answer {own_path}: no answer \
+                 after {:?}; {}",
+                deadline.elapsed(),
+                diagnosis(deployed, instance)
+            );
+        }
+        within.pause();
     }
 }
 
@@ -222,55 +332,36 @@ struct Message {
 
 /// An open `GET /api/stream`.
 struct Stream {
-    reader: BufReader<TcpStream>,
+    lines: Lines,
 }
 
 impl Stream {
-    fn open(control: &Control) -> Self {
+    /// Opens the stream and reads its status line, within [`ANSWER`] and `deadline`.
+    fn open(control: &Control, deadline: &Deadline) -> Self {
         let address = control.local_addr();
-        let mut stream = TcpStream::connect(address).expect("the control process listens");
-        stream
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .expect("a timeout");
         let path = with_token(control, "/api/stream");
-        write!(
-            stream,
+        let raw = format!(
             "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
             address.port()
-        )
-        .expect("the request is sent");
-        let mut reader = BufReader::new(stream);
-        let mut status = String::new();
-        let deadline = Instant::now() + ANSWER;
-        while status.is_empty() {
-            assert!(Instant::now() < deadline, "the stream does not answer");
-            let _ = reader.read_line(&mut status);
-        }
+        );
+        let within = deadline.step(ANSWER);
+        let mut lines = Lines::open(address, raw.as_bytes(), &within)
+            .unwrap_or_else(|error| panic!("opening the stream: {error}"));
+        let status = lines.next(&within).unwrap_or_else(|| {
+            panic!(
+                "opening the stream: no status line after {:?}",
+                deadline.elapsed()
+            )
+        });
         assert!(status.contains(" 200 "), "the stream answers {status}");
-        Self { reader }
+        Self { lines }
     }
 
     /// The next message, waiting until `deadline`; `None` when none arrived by then. Chunk-size
     /// lines and blank lines between messages are skipped.
-    fn next(&mut self, deadline: Instant) -> Option<Message> {
+    fn next(&mut self, deadline: &Deadline) -> Option<Message> {
         let mut event = None;
-        let mut line = String::new();
-        while Instant::now() < deadline {
-            line.clear();
-            match self.reader.read_line(&mut line) {
-                Ok(0) => return None,
-                Ok(_) => {}
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    continue;
-                }
-                Err(error) => panic!("reading the stream: {error}"),
-            }
-            let line = line.trim_end_matches(['\r', '\n']);
+        while let Some(line) = self.lines.next(deadline) {
             if let Some(name) = line.strip_prefix("event: ") {
                 event = Some(name.to_owned());
             } else if let Some(data) = line.strip_prefix("data: ") {
@@ -287,7 +378,8 @@ impl Stream {
 
 #[test]
 fn a_request_without_the_token_is_refused() {
-    let deployed = deploy(&placement(""));
+    let deadline = Deadline::start();
+    let deployed = deploy(&placement("", ""));
     let control = &deployed.control;
     let address = control.local_addr();
     let host = format!("127.0.0.1:{}", address.port());
@@ -303,7 +395,7 @@ fn a_request_without_the_token_is_refused() {
             vec![("Authorization", bearer.as_str())],
         ),
     ] {
-        let answered = request(address, "GET", &path, &host, &headers);
+        let answered = request(address, "GET", &path, &host, &headers, "", &deadline);
         assert!(
             (400..500).contains(&answered.status),
             "{path} {headers:?} answered {}",
@@ -324,20 +416,23 @@ fn a_request_without_the_token_is_refused() {
             "GET",
             "/api/deployment",
             &host,
-            &[("Authorization", &right)]
+            &[("Authorization", &right)],
+            "",
+            &deadline
         )
         .status,
         200
     );
     assert_eq!(
-        get(control, &with_token(control, "/api/deployment")).status,
+        get(control, &with_token(control, "/api/deployment"), &deadline).status,
         200
     );
 }
 
 #[test]
 fn a_request_with_a_foreign_host_header_is_refused() {
-    let deployed = deploy(&placement(""));
+    let deadline = Deadline::start();
+    let deployed = deploy(&placement("", ""));
     let control = &deployed.control;
     let address = control.local_addr();
     let port = address.port();
@@ -348,7 +443,7 @@ fn a_request_with_a_foreign_host_header_is_refused() {
         format!("127.0.0.1:{}", port.wrapping_add(1)),
         format!("localhost.example.test:{port}"),
     ] {
-        let answered = request(address, "GET", &path, &foreign, &[]);
+        let answered = request(address, "GET", &path, &foreign, &[], "", &deadline);
         assert!(
             (400..500).contains(&answered.status),
             "Host {foreign} answered {}",
@@ -357,14 +452,14 @@ fn a_request_with_a_foreign_host_header_is_refused() {
         assert!(!answered.body.contains("pad-0"), "{}", answered.body);
     }
     for own in [format!("127.0.0.1:{port}"), format!("localhost:{port}")] {
-        let answered = request(address, "GET", &path, &own, &[]);
+        let answered = request(address, "GET", &path, &own, &[], "", &deadline);
         assert_eq!(answered.status, 200, "Host {own}: {}", answered.body);
     }
 }
 
 #[test]
 fn the_listener_binds_loopback_only() {
-    let deployed = deploy(&placement(""));
+    let deployed = deploy(&placement("", ""));
     let address = deployed.control.local_addr();
     assert_eq!(address.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
     assert_ne!(address.port(), 0);
@@ -380,9 +475,10 @@ fn the_listener_binds_loopback_only() {
 
 #[test]
 fn the_deployment_answer_validates_against_its_schema() {
-    let deployed = deploy(&placement(""));
+    let deadline = Deadline::start();
+    let deployed = deploy(&placement("", ""));
     let control = &deployed.control;
-    let deployment = until_every_instance_is(control, "Running");
+    let deployment = until_every_instance_is(control, "Running", &deadline);
     let errors = validator("Deployment").validate(&deployment);
     assert!(errors.is_empty(), "{errors:?}\n{deployment:#}");
 
@@ -416,17 +512,21 @@ fn the_deployment_answer_validates_against_its_schema() {
 
 #[test]
 fn the_stream_carries_one_sample_per_instance_per_period() {
-    let deployed = deploy(&placement(""));
+    let deadline = Deadline::start();
+    let deployed = deploy(&placement("", ""));
     let control = &deployed.control;
-    let mut stream = Stream::open(control);
+    let mut stream = Stream::open(control, &deadline);
     let sample = validator("Sample");
     let mut seen: BTreeMap<String, Vec<u64>> = BTreeMap::new();
-    let deadline = Instant::now() + STARTUP;
+    let within = deadline.step(STARTUP);
     let mut samples = 0;
     while samples < 6 {
-        let message = stream
-            .next(deadline)
-            .unwrap_or_else(|| panic!("six samples did not arrive; seen {seen:?}"));
+        let message = stream.next(&within).unwrap_or_else(|| {
+            panic!(
+                "waiting for six samples: seen {seen:?} after {:?}",
+                deadline.elapsed()
+            )
+        });
         if message.event != "sample" {
             continue;
         }
@@ -460,22 +560,26 @@ fn the_stream_carries_one_sample_per_instance_per_period() {
 
 #[test]
 fn a_state_change_is_streamed() {
-    let deployed = deploy(&placement(", exit_after_ms = \"3000\""));
+    let deadline = Deadline::start();
+    let deployed = deploy(&placement("", ", exit_after_ms = \"3000\""));
     let control = &deployed.control;
-    let mut stream = Stream::open(control);
+    let mut stream = Stream::open(control, &deadline);
     let changes = validator("StateChange");
-    let deadline = Instant::now() + STARTUP;
+    let within = deadline.step(STARTUP);
     let mut exited = Vec::new();
     while exited.is_empty() {
-        let message = stream
-            .next(deadline)
-            .expect("shelf-0 exits within the startup bound");
+        let message = stream.next(&within).unwrap_or_else(|| {
+            panic!(
+                "waiting for shelf-0 to exit: no state change after {:?}",
+                deadline.elapsed()
+            )
+        });
         if message.event == "state" && message.data["instance_id"] == "shelf-0" {
             exited.push(message.data);
         }
     }
-    let settle = Instant::now() + Duration::from_millis(PERIOD_MS * 5);
-    while let Some(message) = stream.next(settle) {
+    let settle = deadline.step(Duration::from_millis(PERIOD_MS * 5));
+    while let Some(message) = stream.next(&settle) {
         if message.event == "state" && message.data["instance_id"] == "shelf-0" {
             exited.push(message.data);
         }
@@ -486,74 +590,131 @@ fn a_state_change_is_streamed() {
     assert!(errors.is_empty(), "{errors:?}\n{change:#}");
     assert_eq!(change["from"], "Running");
     assert_eq!(change["to"], "Exited");
-    let deployment: Value =
-        serde_json::from_str(&get(control, &with_token(control, "/api/deployment")).body)
-            .expect("JSON");
-    let states = deployment["instances"]
-        .as_array()
-        .expect("instances")
-        .iter()
-        .map(|instance| {
-            (
-                instance["instance_id"].as_str().unwrap_or_default(),
-                instance["state"].as_str().unwrap_or_default(),
-            )
+    let deployment: Value = serde_json::from_str(
+        &get(control, &with_token(control, "/api/deployment"), &deadline).body,
+    )
+    .expect("JSON");
+    let states = states(&deployment);
+    assert_eq!(
+        states,
+        [
+            ("pad-0".to_owned(), "Running".to_owned()),
+            ("shelf-0".to_owned(), "Exited".to_owned())
+        ]
+    );
+}
+
+/// The text a panic carried.
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| {
+            payload
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_owned())
         })
-        .collect::<Vec<_>>();
-    assert_eq!(states, [("pad-0", "Running"), ("shelf-0", "Exited")]);
+        .unwrap_or_default()
+}
+
+/// The instance start of the 2026-11-28 Gate run that nextest killed at 60 s, delayed in the
+/// fixture: the wait for the ingress fails at its own deadline, naming its step, the instance's
+/// state and the end of its console.
+#[test]
+fn a_late_ingress_fails_naming_the_step_and_the_instance_states() {
+    let deadline = Deadline::after(Duration::from_secs(2));
+    let deployed = deploy(&placement(", start_after_ms = \"10000\"", ""));
+    let waited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        until_ingress_answers(&deployed, "pad-0", &deadline)
+    }));
+    let took = deadline.elapsed();
+    let message = match waited {
+        Ok(body) => panic!(
+            "pad-0's ingress binds 10 s after its start, yet the wait answered {body} after \
+             {took:?}"
+        ),
+        Err(payload) => panic_text(payload.as_ref()),
+    };
+    assert!(
+        took < Duration::from_secs(5),
+        "the wait failed after {took:?}: {message}"
+    );
+    for named in [
+        "waiting for pad-0's ingress",
+        "pad-0 is Running",
+        "start_after_ms: the ingress binds",
+    ] {
+        assert!(message.contains(named), "{named:?} is not in: {message}");
+    }
+}
+
+/// The port race of `free_address`, forced: the control process picks pad-0's ingress address by
+/// binding port 0 and letting it go, and another listener takes it before pad-0 binds it. Today
+/// that leaves the deployment without pad-0's ingress (pad-0 exits on the bind); the wait fails at
+/// its own deadline, naming pad-0's exit and the bind its console reports, not a nextest TIMEOUT.
+/// When the race is closed, this case becomes one where the deployment answers.
+#[test]
+fn a_taken_ingress_address_fails_naming_the_exit_and_the_bind() {
+    let deadline = Deadline::after(Duration::from_secs(3));
+    let deployed = deploy(&placement(", start_after_ms = \"1000\"", ""));
+    let ingress = deployed
+        .control
+        .ingress("pad-0")
+        .expect("pad has an ingress");
+    let _taken = std::net::TcpListener::bind(ingress)
+        .expect("pad-0's ingress address is free until pad-0 binds it, a second after its start");
+    let waited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        until_ingress_answers(&deployed, "pad-0", &deadline)
+    }));
+    let took = deadline.elapsed();
+    let message = match waited {
+        Ok(body) => panic!("pad-0's ingress answered {body} on an address another listener holds"),
+        Err(payload) => panic_text(payload.as_ref()),
+    };
+    assert!(
+        took < Duration::from_secs(5),
+        "the wait failed after {took:?}: {message}"
+    );
+    for named in [
+        "waiting for pad-0's ingress",
+        "pad-0 is Exited",
+        "Address already in use",
+    ] {
+        assert!(message.contains(named), "{named:?} is not in: {message}");
+    }
 }
 
 #[test]
 fn a_view_is_answered_through_the_instance_ingress() {
-    let deployed = deploy(&placement(""));
+    let deadline = Deadline::start();
+    let deployed = deploy(&placement("", ""));
     let control = &deployed.control;
-    until_every_instance_is(control, "Running");
+    until_every_instance_is(control, "Running", &deadline);
     let ingress = control
         .ingress("pad-0")
         .expect("pad is reached over the network, so its instance has an ingress");
     assert_eq!(ingress.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
     let own_path = "/pad/views/AllNotes";
-    let deadline = Instant::now() + STARTUP;
-    let own = loop {
-        if let Ok(mut stream) = TcpStream::connect(ingress) {
-            let _ = stream.set_read_timeout(Some(ANSWER));
-            let _ = write!(
-                stream,
-                "GET {own_path} HTTP/1.1\r\nHost: {ingress}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n",
-                control.ingress_token()
-            );
-            let mut raw = String::new();
-            let _ = stream.read_to_string(&mut raw);
-            if let Some((_, body)) = raw.split_once("\r\n\r\n")
-                && raw.starts_with("HTTP/1.1 200")
-            {
-                break body.to_owned();
-            }
-        }
-        assert!(
-            Instant::now() < deadline,
-            "pad-0 serves no view at {ingress}"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let own = until_ingress_answers(&deployed, "pad-0", &deadline);
     let own: Value = serde_json::from_str(&own).expect("the instance answers JSON");
     assert_eq!(own["rows"][0]["note_id"], "n-1", "{own:#}");
-    let mut bare = TcpStream::connect(ingress).expect("the ingress listens");
-    bare.set_read_timeout(Some(ANSWER)).expect("a timeout");
-    write!(
-        bare,
-        "GET {own_path} HTTP/1.1\r\nHost: {ingress}\r\nConnection: close\r\n\r\n"
-    )
-    .expect("sent");
-    let mut raw = String::new();
-    let _ = bare.read_to_string(&mut raw);
-    assert!(
-        raw.starts_with("HTTP/1.1 401"),
-        "the ingress answers without its token: {raw}"
+    let bare = request(
+        ingress,
+        "GET",
+        own_path,
+        &ingress.to_string(),
+        &[],
+        "",
+        &deadline,
+    );
+    assert_eq!(
+        bare.status, 401,
+        "the ingress answers without its token: {}",
+        bare.body
     );
 
     let path = with_token(control, "/api/views/pad/notes.pad.AllNotes");
-    let answered = get(control, &path);
+    let answered = get(control, &path, &deadline);
     assert_eq!(answered.status, 200, "{}", answered.body);
     let through: Value = serde_json::from_str(&answered.body).expect("JSON");
     assert_eq!(through, own);
@@ -561,16 +722,19 @@ fn a_view_is_answered_through_the_instance_ingress() {
     let address = control.local_addr();
     let host = format!("127.0.0.1:{}", address.port());
     for method in ["POST", "PUT", "DELETE"] {
-        let refused = request(address, method, &path, &host, &[]);
+        let refused = request(address, method, &path, &host, &[], "", &deadline);
         assert_eq!(refused.status, 405, "{method} {path}: {}", refused.body);
     }
     for unknown in [
         "/api/views/pad/notes.pad.NoView",
         "/api/views/nobody/notes.pad.AllNotes",
     ] {
-        assert_eq!(get(control, &with_token(control, unknown)).status, 404);
+        assert_eq!(
+            get(control, &with_token(control, unknown), &deadline).status,
+            404
+        );
     }
-    assert_eq!(get(control, &path).body, answered.body);
+    assert_eq!(get(control, &path, &deadline).body, answered.body);
 }
 
 /// A clock the test moves by hand.

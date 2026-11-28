@@ -4,4 +4,5 @@
 
 mod adversary_control;
 mod control;
+mod deadline;
 mod unknown_component;
