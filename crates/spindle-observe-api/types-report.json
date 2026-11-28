@@ -1,12 +1,12 @@
 {
   "format": "ess-types-report/3",
-  "source_digest": "350d26447ce9cbc94a858d6fd37e106ab0ecc48da56e3a7cc274842e1fdcee32",
+  "source_digest": "d1aa64ae4ffc32369512d94dba4cb6389596b48ae62d41ab4e3723c9643cf377",
   "input": {
     "kind": "model",
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:58c7e61448f01879aa3da86892f9cf18b54716133982ac786005fd708317bf6c",
-    "projection_digest": "776a0c629c01be07cc069fb61c9f7f9a7a894aef0498946a8b9840463b9ede2b"
+    "contract_digest": "slice-sha256/2:43246f88e7ca626f5ad2cfd0c3e4d1cd39d6ac11582e2cbe4858ea2d19e1eb26",
+    "projection_digest": "0ddc218c3b231de6674aa243e38dc184ae48e347ee7bd78bf717b1c367abaf98"
   },
   "generator_version": "0.99.2",
   "target": "rust",
@@ -40,6 +40,7 @@
     "spindle.observe.CounterSource": "CounterSource",
     "spindle.observe.CounterValue": "CounterValue",
     "spindle.observe.DeadLetter": "DeadLetter",
+    "spindle.observe.DeadLetterCommitted": "DeadLetterCommitted",
     "spindle.observe.DeadLetters": "DeadLetters",
     "spindle.observe.DeliveryGuarantee": "DeliveryGuarantee",
     "spindle.observe.DeployedInstance": "DeployedInstance",
@@ -374,6 +375,11 @@
       "detail": "retained in source.schema.json; no decoder behavior inferred"
     },
     {
+      "pointer": "/$defs/spindle.observe.DeadLetter/properties/committed/description",
+      "rule": "description",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
       "pointer": "/$defs/spindle.observe.DeadLetter/properties/component/description",
       "rule": "description",
       "detail": "retained in source.schema.json; no decoder behavior inferred"
@@ -410,6 +416,26 @@
     },
     {
       "pointer": "/$defs/spindle.observe.DeadLetter/x-ess-name",
+      "rule": "x-ess-name",
+      "detail": "model identity and wire mapping retained in source.schema.json"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.DeadLetterCommitted/description",
+      "rule": "description",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.DeadLetterCommitted/title",
+      "rule": "title",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.DeadLetterCommitted/x-ess-kind",
+      "rule": "x-ess-kind",
+      "detail": "model identity and wire mapping retained in source.schema.json"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.DeadLetterCommitted/x-ess-name",
       "rule": "x-ess-name",
       "detail": "model identity and wire mapping retained in source.schema.json"
     },
