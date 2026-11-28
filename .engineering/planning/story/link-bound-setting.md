@@ -21,7 +21,7 @@ scope:
   path: website/docs/examples/rally.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 11
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T18:22:04Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-28T18:22:04Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":7}}}
@@ -128,3 +128,14 @@ from the story or the tree) or **inferred** (a reading that could be wrong).
 - **Would collide with:** anything editing `spindle-cli`'s `play --component` link set-up (`component.rs`, the `Play` definition in `cli.rs`, the `Play` arm in `main.rs`), the generated `reference/cli.md`, or the `Proc` helper in `adversary_processes.rs`
 - **Safety fact:** `LINK_WITHIN` is read only in `linked` (`component.rs:144,154,171`). One deadline covers both connecting and accepting, so with the default left at 30 s every timing is unchanged — step 2, unproven
 - **Checked when planned (2026-11-28, read against b546d6d2):** no file under `crates/` changed between 42488ced and b546d6d2. Moved from the scoper's lines: the `Play` description ends at `:729` and its "up to 30 s" lines are `:709` and `:711` (not `:715` and `:718`); the test spans `:721-745` (not `:722-746`) — cited. Under D1 A the `Play` arm in `main.rs` passes the bound to `Playing`, so `main.rs` is edited — cited from the decision. The new default test goes in `adversary_processes.rs`, an existing module, so `crates/spindle-cli/tests/spindle-cli/main.rs` is not edited — inferred. `story:run-one-component` (not in wave 35) shares `component.rs`, `cli.rs` and `main.rs` — cited (its scope entries).
+
+## Delivered
+
+Wave 35, unit U1, merged into wave/35 at 3fa772d1; adversary round 1 confirmed two mutants, killed by kept cases.
+
+Changed from the plan, by the coordinator during the wave:
+
+- A `--link-within` too large for the clock sets no deadline, as `--request-timeout` does (`a_link_bound_too_large_for_the_clock_sets_none`).
+- The never-listens test checks `within 1s` in the output instead of a wall-clock bound; nextest records its time (1.05 s, from 30.03 s).
+- `--link-within` carries no `requires = "component"`; the help says it is ignored without `--component`.
+- The adversary's `one_bound_covers_reaching_the_peer_and_its_link` runs with a 3 s bound, a peer 2.5 s late and a 4.5 s ceiling, so the right code ends 1.4 s inside it and a second deadline for the link phase 1.0 s past it.

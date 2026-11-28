@@ -24,7 +24,7 @@ scope:
   path: ess/generated/jsonschema
 - confidence: cited
   path: ui/src/api/generated
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T18:22:04Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-28T18:22:05Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":7}}}
@@ -187,3 +187,16 @@ read the tree of 2026-11-10. Every line is **cited** (read from the story or the
 ## Notes
 
 Revision 3's two notes are decisions now: the parallel-safety note is D4, the label name D2.
+
+## Delivered
+
+Wave 35, unit U2, merged into wave/35 at 4a2874a4; adversary rounds 1-3, each fixed; no round 4 (text-only findings).
+
+Changed from the plan, by the coordinator during the wave:
+
+- `MetricLabel` and `MetricLabelKind` are JSON schema only: no Rust or TypeScript type, because no generated root reaches them.
+- `spindle_events_appended_total` has level `store` (there is no event level) and `spindle_command_failures_total` level `command`.
+- `MetricLabelKind` holds `console`, the kind `spindle_http_requests_total` writes for a console request (round 1).
+- The rule's exception names all 11 labels whose values Spindle defines, and says what `route` and `operation` hold for a console request; a `console` series carries no `name` (rounds 2-3).
+- `ui/src/api/shapes.ts` and `types.ts` follow the two new required fields `level` and `unit`.
+- `domain` and `name` are not yet in `SPECIFIED_LABELS`; the first family that carries them settles it.

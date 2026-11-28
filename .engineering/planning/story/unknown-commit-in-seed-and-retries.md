@@ -50,7 +50,7 @@ scope:
   path: website/docs/concepts/environment-and-admission.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 15
+revision: 16
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T18:22:05Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-28T18:22:05Z", actor: "human:operator", revision: 15, decided_on: {"recorded":{"review_outcome":7}}}
@@ -318,3 +318,16 @@ from the story or the tree) or **inferred** (a reading that could be wrong).
   lane story left wave 35, so no `serve.rs` overlap remains in the wave. Still open: whether
   `Host::supplied`/`with_stores` admits a seed fixture whose component is reached over the network;
   the seed unit test may need the `notebooks` fixture or another one — inferred
+
+## Delivered
+
+Wave 35, unit U3, merged into wave/35 at 1e59352c; adversary rounds 1-2, each fixed.
+
+Changed from the plan, by the coordinator during the wave:
+
+- The README's dead-letter and seed paragraphs state the rule.
+- An unknown seed entry's log line carries the error's name, `store`, in its `error` field, as every other rejected line does; the store's text is in the message (round 1).
+- The design document (retry and dead-letter rows), the environment-and-admission page, `SeedProgress`'s doc, the `--seed` help and the status page's seed row state the rule (rounds 1-2).
+- The listing's mark is the new type `spindle.observe.DeadLetterCommitted`; `DeadLetter::unknown` is stored only when true, so older letters read the same.
+- The branch merged wave/35 with U1 and U2 and regenerated the observe files and `cli.md` on top; that merge moved U1's and U2's CHANGELOG bullets from under [0.29.0] back to [Unreleased].
+- Found, not in scope: a bound command whose commit is unknown is listed under a request record's `refused_bound` with no mark (`story:refused-bound-marks-an-unknown-commit`, a backlog draft).

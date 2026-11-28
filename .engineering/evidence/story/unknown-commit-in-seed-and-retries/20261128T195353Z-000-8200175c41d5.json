@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-28T19:53:53Z",
+  "actor": "human:operator",
+  "artifact": "story:unknown-commit-in-seed-and-retries",
+  "kind": "story",
+  "revision": 16,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:wave35-adversary-U3-r1",
+    "review": "review-result:wave35-adversary-U3-r1",
+    "outcome": "fixed"
+  }
+}

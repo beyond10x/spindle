@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T19:53:46Z",
+  "actor": "human:operator",
+  "artifact": "story:observe-label-vocabulary",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w35-label-vocabulary at 96de1a02: spindle-ingress 24 + 244 passed; check:ui 59 passed; the observe domain validates, no generated-type drift, the families fixture validates against its schema. wave/35 at 1e59352c: task check exit 0, nextest 2262 passed in 19.8 s of 120 s; PostgreSQL lane pinned to 4 CPUs as on CI, 206 passed in 66.6 s of 100 s, slowest 13.1 s, each within 15 s; lane script 38 cases, lane adversary 21 cases."
+  }
+}
