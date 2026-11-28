@@ -301,3 +301,108 @@ fn every_kind_label_the_exposition_writes_is_a_metric_label_kind() {
          does not have"
     );
 }
+
+/// The `description` of the generated type `spindle.observe.<name>`.
+fn description(name: &str) -> String {
+    schema(name)["$defs"][format!("spindle.observe.{name}")]["description"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{name} has a description"))
+        .to_owned()
+}
+
+/// The names between backticks in `text`.
+fn quoted(text: &str) -> Vec<String> {
+    text.split('`')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Round 2. The labels whose values come from the specification, as
+/// `spindle_ingress::observe::metrics::SPECIFIED_LABELS` lists them (crate-private, so written
+/// here as a literal): an aggregated scrape writes each of them empty.
+const SPECIFIED_LABELS: [&str; 7] = [
+    "route",
+    "operation",
+    "command",
+    "outcome",
+    "event",
+    "binding",
+    "entity",
+];
+
+/// Round 2, the rule as 22766874 rewrote it: "No label value is ... anything else the model
+/// does not declare", then the exception "The 18 families ... keep their own labels, some of
+/// them with values Spindle defines, not the model: `method`, `class`, `status_class` and
+/// `failure`." The 18 families carry seven more labels whose values Spindle defines and the
+/// model does not: `carried`, `retried`, `timed`, `source`, `refusal`, `counted` and `mode`
+/// (their values are listed in `KEPT_LABELS`, `metrics.rs`). Read literally, the model's rule
+/// is broken by every one of them and its exception does not name them.
+#[test]
+fn the_rules_exception_names_every_label_whose_values_spindle_defines() {
+    let text = description("MetricLabel");
+    let (_, listed) = text
+        .split_once("not the model:")
+        .unwrap_or_else(|| panic!("the rule names its exception: {text}"));
+    let mut named = quoted(listed);
+    named.sort();
+    let vocabulary = variants("MetricLabel");
+    let fixture = families_fixture();
+    let mut spindle_defined = fixture["families"]
+        .as_array()
+        .expect("a list of families")
+        .iter()
+        .flat_map(|family| family["labels"].as_array().expect("labels").clone())
+        .map(|label| label.as_str().expect("a label name").to_owned())
+        .filter(|label| !SPECIFIED_LABELS.contains(&label.as_str()))
+        .filter(|label| !vocabulary.contains(label))
+        .collect::<Vec<_>>();
+    spindle_defined.sort();
+    spindle_defined.dedup();
+    assert_eq!(
+        named, spindle_defined,
+        "the labels the rule's exception names, against the labels of the 18 families whose \
+         values neither the specification nor the vocabulary gives"
+    );
+}
+
+/// Round 2. `kind` is "what `name` names, one of the fixed values of MetricLabelKind", and
+/// 22766874 added `console`, which "names nothing of the model". The `name` clause of the
+/// vocabulary still lists only the six model constructs, so a family carrying `kind="console"`
+/// has no specified `name`, and any value it writes there is something "the model does not
+/// declare", which the rule forbids. Each kind is named by the `name` clause.
+#[test]
+fn every_metric_label_kind_says_what_name_holds_for_it() {
+    let text = description("MetricLabel");
+    let clause = text
+        .split("`name`: ")
+        .nth(1)
+        .and_then(|rest| rest.split(". ").next())
+        .unwrap_or_else(|| panic!("the vocabulary says what `name` holds: {text}"));
+    let missing = variants("MetricLabelKind")
+        .into_iter()
+        .filter(|kind| !clause.contains(kind.as_str()))
+        .collect::<Vec<_>>();
+    assert!(
+        missing.is_empty(),
+        "the `name` clause \"{clause}\" says nothing of what `name` holds for kind {missing:?}"
+    );
+}
+
+/// Round 2, kept: `MetricLabelKind`'s summary says the `kind` label of
+/// `spindle_http_requests_total` writes its values, and that label writes a request record's
+/// `kind`, a `spindle.observe.OperationKind`. The two enums are declared apart; a variant added
+/// to `OperationKind` and not to `MetricLabelKind` brings back round 1's F1.
+#[test]
+fn every_operation_kind_is_a_metric_label_kind() {
+    let kinds = variants("MetricLabelKind");
+    let operations = variants("OperationKind");
+    assert_eq!(operations, ["command", "view", "console"]);
+    for operation in &operations {
+        assert!(
+            kinds.contains(operation),
+            "OperationKind {operation} is not a MetricLabelKind {kinds:?}"
+        );
+    }
+}
