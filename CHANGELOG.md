@@ -6,6 +6,22 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- `toolchain install [VERSION]`, `toolchain list` and `toolchain which [VERSION]` install, list
+  and name a released `b10x-spindle`, so a project that runs `conform --suite` in CI pins its
+  version with one command instead of an install script. The version is the one given, else the
+  one the nearest `spindle-toolchain.toml` at or above the working directory pins
+  (`format = "spindle-toolchain/1"`, `version = "X.Y.Z"`). `install` fetches the archive for the
+  host's target from the release page, or from `SPINDLE_TOOLCHAIN_BASE_URL` (`https://`, `file://`
+  or a directory; plain `http://` is refused), checks it against the release's `SHA256SUMS`
+  always and, for a release that signs (0.29.0 and later), verifies the archive and `SHA256SUMS`
+  with the external `cosign verify-blob` against the release workflow's identity, and caches the
+  binary at `X.Y.Z/b10x-spindle` under `SPINDLE_TOOLCHAIN_DIR`, `$XDG_CACHE_HOME/b10x-spindle/toolchains`
+  or `$HOME/.cache/b10x-spindle/toolchains`. A mismatch, a missing or failing bundle, or no
+  `cosign` on `PATH` exits 1 and caches nothing; a release before 0.29.0 without a signature is
+  cached, named and exits 2, and `list` and `which` mark it unsigned (`story:toolchain-install`).
+
 ### Fixed
 
 - A leader paused between the last statement of a write and its `COMMIT`, whose database session

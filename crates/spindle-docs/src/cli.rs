@@ -108,9 +108,10 @@ pub fn page() -> String {
         .unwrap_or_default();
     page.push_str(&format!(
         "`b10x-spindle`: {}. Generated from `crates/spindle-cli/src/cli.rs`.\n\n\
-         Exit statuses: `0` success, `1` an error (printed on stderr as `b10x-spindle: …`), `3` \
-         admission refused (`admit`, `run`, `play`), `130` or `143` when `play` is stopped by \
-         SIGINT or SIGTERM.\n\n",
+         Exit statuses: `0` success, `1` an error (printed on stderr as `b10x-spindle: …`), `2` \
+         a release cached without a signature (`toolchain install`; a `toolchain` command line \
+         that cannot be parsed exits 1), `3` admission refused \
+         (`admit`, `run`, `play`), `130` or `143` when `play` is stopped by SIGINT or SIGTERM.\n\n",
         passive(&about)
     ));
     let names: Vec<String> = root
@@ -153,12 +154,15 @@ mod tests {
     #[test]
     fn every_command_has_a_section_with_its_usage_and_arguments() {
         let page = page();
-        for name in ["check", "capabilities", "admit", "run", "play"] {
+        for name in ["check", "capabilities", "admit", "run", "play", "toolchain"] {
             assert!(page.contains(&format!("## `{name}`\n")), "{name}");
             assert!(
                 page.contains(&format!("b10x-spindle {name} ")),
                 "{name} usage"
             );
+        }
+        for nested in ["toolchain install", "toolchain list", "toolchain which"] {
+            assert!(page.contains(&format!("## `{nested}`\n")), "{nested}");
         }
         assert!(!page.contains("## `help`"));
         assert!(page.contains("| `--environment <ENVIRONMENT>` | yes |"));
