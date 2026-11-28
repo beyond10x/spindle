@@ -6,7 +6,7 @@ status: draft
 title: b10x-spindle installs a pinned release of itself
 relations:
 - serves: vision:spindle
-revision: 1
+revision: 2
 ---
 ## Outcome
 
@@ -40,3 +40,21 @@ the same through `ess specify toolchain install|list|which`.
 A backlog draft from a consumer's request. It enters no wave until accepted. Open: whether `which`
 reads a pin from a project file (as `ess` reads `requires:`), and whether the cosign check is
 required or used when `cosign` is on the path.
+
+## Decided by the requester
+
+Answered by the requesting consumer on 2026-11-28:
+
+- D1 the pin: `which` and `install` read a pinned version from a project file when one exists; an
+  explicit `<version>` on the command line wins over it.
+- D2 the checks: the `SHA256SUMS` check is always required. The cosign check is required for every
+  release that publishes a signature (0.29.0 and later); a release whose asset has no signature
+  bundle is reported by name and does not pass silently.
+
+Acceptance lines for D1 and D2:
+
+- With a project file pinning a version, `toolchain which` names that version and the file; with
+  `<version>` given as well, it names the given version.
+- Against a recorded release that publishes `<asset>.sigstore.json`, a bundle that does not verify
+  is refused with exit 1 naming the asset; against a recorded release with no bundle, the command
+  names the missing signature in its output and its exit code says so.
