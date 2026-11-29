@@ -9,6 +9,8 @@ relations:
 - serves: vision:spindle
 scope:
 - confidence: cited
+  path: AGENTS.md
+- confidence: cited
   path: Cargo.toml
 - confidence: cited
   path: Taskfile.yml
@@ -16,6 +18,8 @@ scope:
   path: crates/spindle-kpi-api
 - confidence: inferred
   path: crates/spindle-observe-api
+- confidence: cited
+  path: crates/spindle-spec/tests/spindle-spec/load.rs
 - confidence: cited
   path: docs/design/spindle.md
 - confidence: cited
@@ -42,9 +46,11 @@ scope:
   path: ess/kpi
 - confidence: cited
   path: ess/system.yaml
+- confidence: cited
+  path: scripts/kpi-catalogue.adversary-test.sh
 - confidence: inferred
   path: ui/src/api/generated
-revision: 9
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T18:23:06Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-29T18:23:06Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":8}}}
@@ -262,3 +268,17 @@ Lines read at fca2e6444. Every line is **cited** or **inferred**.
   `story:kpi-build-figures`, `story:kpi-docs-figures` and `story:kpi-ci-job-figures` on their own
   lane's `ess/kpi/<lane>.json`, which their `kpi:seed` rewrites (all ordered after this story) —
   cited; regenerate, never resolve generated files by hand
+
+## Delivered
+
+Wave 47, unit U3, merged into wave/47 at 6fc7661f7 (unit 20c9503cb, adversary merge a72c725d3 of 5ddb97d76, round 2 68f5472fe). The adversary's red cases: `task check` failed because the refusal task reused the fixture task's temporary directory; a catalogue could name an id no enum holds, miss a variant, list one twice or hold another lane's entry; a fixture whose name no pattern matched was never validated.
+
+Changed from the plan, during the wave:
+
+- `check:each_kpi_catalogue_matches_its_lane_enum` (POSIX sh, jq), run by the fixture check, holds each catalogue equal to its lane enum: the match is held in this story, not only once a lane has a baseline.
+- Tolerance 0 is written `{"absolute": 0}`, an empty band `{}`; both documents carry a top-level `lane`; baseline entries are `spindle.kpi.BaselineEntry`.
+- Each invalid fixture has a `.refused` file naming the pointer it must be refused at.
+- Every top-level file of `ess/fixtures/kpi/` maps to a document by its name or fails.
+- `crates/spindle-spec/tests/spindle-spec/load.rs` lists the seven kpi domains among spindle's own specification inputs; `AGENTS.md` names `crates/spindle-kpi-api/`.
+- The generated `spindle-kpi-api` fails clippy and rustfmt as the generated `spindle-observe-api` does; both are outside the workspace and held byte-exact by the drift check.
+- For `story:kpi-ratchet-check`: the generated types read every `Integer` as `serde_json::Number`, so parsing a baseline accepts `1.5` and `-1`; the check validates against the schema.

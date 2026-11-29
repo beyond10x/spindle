@@ -12,7 +12,7 @@ scope:
   path: .github/workflows/pages.yml
 - confidence: cited
   path: scripts/gate-scripts.adversary-test.sh
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T18:23:05Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-29T18:23:06Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":8}}}
@@ -101,3 +101,14 @@ Lines read at fca2e6444. Every line is **cited** or **inferred**.
   - `story:kpi-docs-figures` (the same step of `pages.yml`, and the script) and
     `story:kpi-ci-job-figures` (`pages.yml`, the script); both ordered after this story by
     `depends_on` edges — cited
+
+## Delivered
+
+Wave 47, unit U2, merged into wave/47 at f64fae64a (unit 881f8aab5, adversary merge 31ccfcf87 of 2a9d02cad, round 2 a4419545e). The adversary's red cases: the pages.yml rules passed a cache step before the toolchain step, `continue-on-error` on the page check, and a cache step with `cache-targets: false`.
+
+Changed from the plan, during the wave:
+
+- The bound is 660 s: the slowest cold "Check generated pages" step of the last 20 `main` runs (499 s, run 46285178223) plus 25 %, rounded up to a whole minute. The 20 runs are named in the unit's commit body.
+- "Check generated pages" carries `timeout-minutes: 11`, so a hang ends the step; `within.sh` fails a step only after its command ends.
+- The rules refuse any input on the cache step, `continue-on-error` on any step or the job, a toolchain step after the cache, and a step timeout other than the bound rounded up.
+- A warm run still compiles `spindle-cli` and its workspace dependencies (rust-cache drops workspace crates): about 11.5 s, as the Gate's docs check on the same pin shows. A silent cache loss stays under the 660 s bound; the warm time is `story:kpi-docs-figures`' figure.

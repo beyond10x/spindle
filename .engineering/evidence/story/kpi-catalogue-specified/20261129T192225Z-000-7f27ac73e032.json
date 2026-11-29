@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T19:22:25Z",
+  "actor": "human:operator",
+  "artifact": "story:kpi-catalogue-specified",
+  "kind": "story",
+  "revision": 11,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w47-catalogue at 68f5472fe: the adversary's 6 red cases green after round 2 (kpi-catalogue-adversary 13 passed); fixtures 129 valid, 7 invalid refused; observe and kpi domains validate, no drift; task check exit 0 with 2544 passed. Local gate on wave/47 at 6fc7661f7: task check exit 0 (2544 tests passed, 22.6 s of 120 s), check:postgres 221 passed (55.4 s of 100 s, slowest 11.5 s of 15 s), postgres lane scripts 38 and 21 cases, check:vm 99 passed (21.9 s of 120 s)."
+  }
+}

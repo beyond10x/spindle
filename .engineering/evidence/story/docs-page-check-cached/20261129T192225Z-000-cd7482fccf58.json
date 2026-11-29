@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T19:22:25Z",
+  "actor": "human:operator",
+  "artifact": "story:docs-page-check-cached",
+  "kind": "story",
+  "revision": 6,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w47-docs at a4419545e: the adversary's 3 cases red on the unit, green after round 2; gate-scripts-adversary 73 passed; the 660 s bound from 20 main runs (slowest cold step 499 s). Local gate on wave/47 at 6fc7661f7: task check exit 0 (2544 tests passed, 22.6 s of 120 s), check:postgres 221 passed (55.4 s of 100 s, slowest 11.5 s of 15 s), postgres lane scripts 38 and 21 cases, check:vm 99 passed (21.9 s of 120 s)."
+  }
+}

@@ -16,7 +16,7 @@ scope:
   path: Taskfile.yml
 - confidence: cited
   path: scripts/gate-scripts.adversary-test.sh
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T18:23:05Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-29T18:23:05Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":8}}}
@@ -131,3 +131,15 @@ Lines read at fca2e6444. Every line is **cited** or **inferred**.
     `story:kpi-ci-job-figures` on `ci.yml` (the macOS job) and that script; both ordered after this
     story by `depends_on` edges — cited
   - any change to the nextest pin of `ci.yml` — cited
+
+## Delivered
+
+Wave 47, unit U1, merged into wave/47 at 1db2e78c8 (unit 9e1b518cc, adversary merge 93b7ab6b9 of 6c1c6389d, round 2 c4c6f2144). The adversary's red cases: eight macOS setups the check:macos rules passed (a bound swallowed by `|| true`, `ignore_error`, `continue-on-error` or `if: false` on the test step, a download not checked against its digest, a narrower filter, `--ignore-default-filter`, `cargo t`).
+
+Changed from the plan, during the wave:
+
+- `check:macos` builds and runs `-p` for the 11 packages the four `cargo test` lines built, not the workspace: 28 test binaries instead of 44, the same 1335 tests listed.
+- `[profile.macos]` sets `test-threads = "num-cpus"`: the default profile's 8 threads would oversubscribe the 3-core runner.
+- The check:macos rules hold the exact run line, the task's keys, the test step's keys, each install step's `shasum -a 256 --check --strict`, the filter and the nextest line.
+- The test sets differ from the old lines only by platform `cfg` (5 tests built only off Linux, 13 only on Linux); every doctest section of the old log ran 0 tests, so no doctest step is kept.
+- The 120 s bound on the 3-core runner is shown by the wave's pull request; on Linux the run took 29.7 s, 51.4 s with 3 threads.
