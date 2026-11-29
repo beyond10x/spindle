@@ -17,7 +17,16 @@ use spindle_qemu::{
     Resources, StaticBinaries, reported_exit,
 };
 
-const BOOT: Duration = Duration::from_secs(90);
+/// How long a case waits for its microVM to finish, under the runner's 60 s kill
+/// (`.config/nextest.toml`); a guest boots in about 3 s.
+const BOOT: Duration = Duration::from_secs(45);
+/// How long the orphan case waits for the launching process to report its QEMU pid; with the 2 s
+/// it gives that QEMU to end once the process is killed and the 10 s it waits for a QEMU it killed
+/// itself to go, 52 s in all.
+const PID_WITHIN: Duration = Duration::from_secs(40);
+/// How long the `Duration::MAX` case waits for its wait to return: the stand-in QEMU (`true`)
+/// exits at once.
+const STAND_IN_ENDS_WITHIN: Duration = Duration::from_secs(10);
 const ORPHAN_CHILD: &str = "SPINDLE_QEMU_ADVERSARY_ORPHAN_DIR";
 
 struct Host {
@@ -169,7 +178,21 @@ fn waiting_with_duration_max_waits_until_the_instance_ends() {
             guest_address(2, 7000),
         ))
         .expect("the stand-in QEMU starts");
-    let waited = vm.wait(Duration::MAX).expect("waiting works");
+    // The wait under test has no bound of its own: it runs on a thread, and the test waits for its
+    // answer `STAND_IN_ENDS_WITHIN` at most, so a wait that never returns fails the test then.
+    let (answer, waited) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = answer.send(vm.wait(Duration::MAX).map_err(|error| error.to_string()));
+    });
+    let waited = waited
+        .recv_timeout(STAND_IN_ENDS_WITHIN)
+        .unwrap_or_else(|_| {
+            panic!(
+                "waiting with Duration::MAX did not return within {STAND_IN_ENDS_WITHIN:?} of a \
+                 stand-in QEMU that exits at once"
+            )
+        })
+        .expect("waiting works");
     assert_eq!(
         waited,
         Some(Exit {
@@ -368,7 +391,7 @@ fn qemu_does_not_outlive_the_process_that_launched_it() {
         .expect("the launching process starts");
     let pid_file = dir.path().join("pid");
     let started = Instant::now();
-    while !pid_file.exists() && started.elapsed() < Duration::from_secs(180) {
+    while !pid_file.exists() && started.elapsed() < PID_WITHIN {
         std::thread::sleep(Duration::from_millis(100));
     }
     let qemu_pid: Option<u32> = std::fs::read_to_string(&pid_file)

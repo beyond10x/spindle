@@ -128,19 +128,31 @@ fn workspace_root() -> PathBuf {
         .expect("the workspace root")
 }
 
-/// What `SPINDLE_GUEST_BIN_DIR` the `cargo test` step of `task check:vm` sees, with `cargo` a
-/// stub that builds nothing, and `caller` the caller's own `SPINDLE_GUEST_BIN_DIR`, if any.
-fn check_vm_tests_read(task_dir: &std::path::Path, caller: Option<&std::path::Path>) -> String {
+/// What the test step of `task check:vm` (`cargo nextest run`, not its `--no-run` build) sees,
+/// with `cargo` a stub that builds and runs nothing, and `caller` the caller's own
+/// `SPINDLE_GUEST_BIN_DIR`, if any: its `SPINDLE_GUEST_BIN_DIR` and its arguments.
+fn check_vm_tests_read(
+    task_dir: &std::path::Path,
+    caller: Option<&std::path::Path>,
+) -> (String, Vec<String>) {
     let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
     let bin = scratch.path().join("bin");
     std::fs::create_dir(&bin).expect("the stub directory");
     let seen = scratch.path().join("seen");
+    let argv = scratch.path().join("argv");
     let stub = bin.join("cargo");
     std::fs::write(
         &stub,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = test ]; then printf '%s' \"${{SPINDLE_GUEST_BIN_DIR-unset}}\" > '{}'; fi\nexit 0\n",
-            seen.display()
+            "#!/bin/sh\n\
+             if [ \"$1\" = nextest ] && [ \"$2\" = run ]; then\n\
+             \x20   case \" $* \" in *' --no-run '*) exit 0 ;; esac\n\
+             \x20   printf '%s' \"${{SPINDLE_GUEST_BIN_DIR-unset}}\" > '{}'\n\
+             \x20   printf '%s\\n' \"$@\" > '{}'\n\
+             fi\n\
+             exit 0\n",
+            seen.display(),
+            argv.display()
         ),
     )
     .expect("the cargo stub");
@@ -170,7 +182,48 @@ fn check_vm_tests_read(task_dir: &std::path::Path, caller: Option<&std::path::Pa
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    std::fs::read_to_string(&seen).expect("the cargo test step ran")
+    let seen = std::fs::read_to_string(&seen).unwrap_or_else(|_| {
+        panic!(
+            "task check:vm ran no `cargo nextest run` test step:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    let argv = std::fs::read_to_string(&argv).expect("the test step's arguments");
+    (seen, argv.lines().map(str::to_owned).collect())
+}
+
+/// `story:vm-tests-under-the-runner-budget`: `task check:vm` runs the VM tests of both launchers
+/// through `cargo nextest run` on the default profile, whose `slow-timeout` kills a test at 60 s
+/// (`.config/nextest.toml`); `cargo test` kills none.
+#[test]
+fn check_vm_runs_the_vm_tests_under_nextest_on_the_default_profile() {
+    let Some(task_dir) = on_path("task") else {
+        eprintln!("skipped: no `task` on PATH");
+        return;
+    };
+    let (_, argv) = check_vm_tests_read(&task_dir, None);
+    let shown = argv.join(" ");
+    assert_eq!(
+        argv.get(..2),
+        Some(&["nextest".to_owned(), "run".to_owned()][..]),
+        "{shown}"
+    );
+    for pair in [
+        ["-p", "spindle-qemu"],
+        ["-p", "spindle-firecracker"],
+        ["--run-ignored", "all"],
+    ] {
+        assert!(
+            argv.windows(2).any(|window| window == pair),
+            "the test step lacks `{}`: {shown}",
+            pair.join(" ")
+        );
+    }
+    assert!(
+        argv.iter().all(|arg| !arg.starts_with("--profile")),
+        "the test step names a profile other than the default: {shown}"
+    );
 }
 
 /// Adversary, wave 40 U2: `task check:vm` builds the guest binaries into this workspace's
@@ -190,13 +243,13 @@ fn check_vm_points_the_tests_at_the_binaries_it_built_whatever_the_caller_set() 
         .join(spindle_qemu::GUEST_TARGET)
         .join("release");
     assert_eq!(
-        PathBuf::from(check_vm_tests_read(&task_dir, None)),
+        PathBuf::from(check_vm_tests_read(&task_dir, None).0),
         built,
         "without a caller's SPINDLE_GUEST_BIN_DIR"
     );
     let elsewhere = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
     assert_eq!(
-        PathBuf::from(check_vm_tests_read(&task_dir, Some(elsewhere.path()))),
+        PathBuf::from(check_vm_tests_read(&task_dir, Some(elsewhere.path())).0),
         built,
         "with the caller's SPINDLE_GUEST_BIN_DIR={}: the VM tests read a directory the build did \
          not write",

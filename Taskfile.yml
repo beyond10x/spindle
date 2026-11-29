@@ -244,10 +244,12 @@ tasks:
       - cargo build --locked --release --target x86_64-unknown-linux-musl --config profile.release.strip=true -p spindle-cli --bin b10x-spindle -p spindle-qemu --bin spindle-qemu-init --bin spindle-qemu-probe -p spindle-firecracker --bin spindle-guest-init
 
   check:vm:
-    desc: The VM tests, on a host with KVM, after vm:guest-binaries, with SPINDLE_GUEST_BIN_DIR set to the directory it wrote over any value of the caller
+    desc: The VM tests of both launchers, the ignored ones included, on a host with KVM, after vm:guest-binaries, with SPINDLE_GUEST_BIN_DIR set to the directory it wrote over any value of the caller; under cargo-nextest on the default profile, which kills a test at 60 s (.config/nextest.toml) and runs every test whatever fails; the step after the build ends within 120 s and prints its ten slowest tests
     cmds:
       - task: vm:guest-binaries
-      - SPINDLE_GUEST_BIN_DIR='{{.ROOT_DIR}}/target/x86_64-unknown-linux-musl/release' cargo test --locked -p spindle-qemu -p spindle-firecracker -- --include-ignored
+      - cargo nextest run --locked -p spindle-qemu -p spindle-firecracker --no-run
+      - defer: { task: test:slowest }
+      - SPINDLE_GUEST_BIN_DIR='{{.ROOT_DIR}}/target/x86_64-unknown-linux-musl/release' sh scripts/within.sh 120 cargo nextest run --locked -p spindle-qemu -p spindle-firecracker --run-ignored all
 
   check:ui:
     desc: The observe UI's tests, typecheck and build, the UI and the panel

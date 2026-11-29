@@ -18,7 +18,10 @@ use spindle_qemu::{
 };
 use spindle_target::{EnvironmentAdmission, StartError, Target, TargetState};
 
-const BOOT: Duration = Duration::from_secs(90);
+/// How long a test waits for its microVM, from its launch: every wait of a test that runs several
+/// in sequence shares one deadline this long, under the runner's 60 s kill (`.config/nextest.toml`).
+/// A guest boots in about 3 s.
+const BOOT: Duration = Duration::from_secs(45);
 const NEEDS: &str = "boots QEMU microVMs: needs /dev/kvm, qemu-system-x86_64, the host kernel and \
                      its virtio modules, unshare, nsenter, ip and the x86_64-unknown-linux-musl target";
 
@@ -152,12 +155,22 @@ fn guest_lines(console: &str) -> Vec<String> {
 }
 
 fn finished(vm: &mut spindle_qemu::QemuInstance) -> Exit {
-    match vm.wait(BOOT) {
+    finished_by(vm, Instant::now() + BOOT)
+}
+
+/// The time left until `deadline`, zero once it has passed.
+fn left(deadline: Instant) -> Duration {
+    deadline.saturating_duration_since(Instant::now())
+}
+
+/// The guest's exit, waiting for it until `deadline` at most.
+fn finished_by(vm: &mut spindle_qemu::QemuInstance, deadline: Instant) -> Exit {
+    match vm.wait(left(deadline)) {
         Ok(Some(exit)) => exit,
         Ok(None) => {
             let text = console(vm.console());
             let _ = vm.stop();
-            panic!("the guest did not finish within {BOOT:?}; console:\n{text}");
+            panic!("the guest did not finish by its deadline (at most {BOOT:?}); console:\n{text}");
         }
         Err(error) => panic!(
             "waiting failed: {error}; console:\n{}",
@@ -797,6 +810,7 @@ fn a_qemu_instance_reports_over_vsock() {
     let dir = tempfile::tempdir_in(&host.work).expect("a work directory");
     let initramfs = image_with_probe(host, dir.path());
     let mut launcher = launcher(host, dir.path()).with_telemetry(port);
+    let deadline = Instant::now() + BOOT;
     let mut vm = launcher
         .launch(&plan(
             "reporting",
@@ -817,7 +831,7 @@ fn a_qemu_instance_reports_over_vsock() {
         vm.argv()
     );
 
-    let stream = match listener.accept_within(BOOT) {
+    let stream = match listener.accept_within(left(deadline)) {
         Ok(stream) => stream,
         Err(error) => {
             let text = console(vm.console());
@@ -825,8 +839,8 @@ fn a_qemu_instance_reports_over_vsock() {
             panic!("the guest never connected: {error}; console:\n{text}");
         }
     };
-    stream.set_read_timeout(Some(BOOT)).expect("a read timeout");
-    let mut collector = spindle_telemetry::FrameReader::new(std::io::BufReader::new(stream));
+    let mut collector =
+        spindle_telemetry::FrameReader::new(std::io::BufReader::new(Until { stream, deadline }));
     let mut sequences = Vec::new();
     for _ in 0..3 {
         let frame = match collector.next_frame() {
@@ -845,11 +859,33 @@ fn a_qemu_instance_reports_over_vsock() {
         );
         sequences.push(frame.sequence);
     }
-    let exit = finished(&mut vm);
+    let exit = finished_by(&mut vm, deadline);
     let text = console(vm.console());
     assert_eq!(exit, OK, "console:\n{text}");
     assert!(
         sequences.windows(2).all(|pair| pair[0] < pair[1]),
         "sequence numbers increase: {sequences:?}"
     );
+}
+
+/// A guest's vsock stream read until `deadline`: each read waits the time left, so the reads of
+/// several frames share the one deadline.
+struct Until {
+    stream: spindle_telemetry::vsock::VsockStream,
+    deadline: Instant,
+}
+
+impl std::io::Read for Until {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let left = left(self.deadline);
+        // A zero timeout would wait for ever (SO_RCVTIMEO); under a millisecond is the end.
+        if left < Duration::from_millis(1) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the test's deadline has passed",
+            ));
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buffer)
+    }
 }
