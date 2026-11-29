@@ -16,18 +16,6 @@ are Spindle's releases.
   sample; `spindle_host::Reader::admission_durations` reads the durations
   (`story:admission-durations`).
 
-### Changed
-
-- `spindle_http_request_duration_seconds` is labelled `method`, `route`, `domain`, `kind` and
-  `name`: beside the method and route template, the domain, kind (`command` or `view`) and
-  qualified name of the operation a request routed to, so ingress time splits by command or view.
-  An unrouted request has an empty `route`, `domain`, `kind` and `name`; a request to the console has the `kind`
-  `console` and an empty `domain` and `name`. `--observe-series aggregated` writes `domain` and
-  `name` empty, as for every family. Queries on `{method, route}` still match; summing over the
-  new labels gives the series of before. The `spindle.observe.MetricLabel` description counts
-  the 21 families now specified with the vocabulary
-  (`story:request-histogram-operation-labels`).
-
 ### Fixed
 
 - The QEMU case `a_console_byte_that_is_not_utf8_does_not_lose_the_exit_report` no longer
@@ -48,6 +36,23 @@ are Spindle's releases.
   the QEMU orphan case's pid wait 40 s instead of 180 s and the Firecracker killed-launcher case's
   helper wait 40 s instead of 60 s; a test that waits for several microVMs, frames or matches in
   turn gives them one deadline (`story:vm-tests-under-the-runner-budget`).
+
+## [0.34.0] - 2026-11-29
+
+### Changed
+
+- `spindle_http_request_duration_seconds` is labelled `method`, `route`, `domain`, `kind` and
+  `name`: beside the method and route template, the domain, kind (`command` or `view`) and
+  qualified name of the operation a request routed to, so ingress time splits by command or view.
+  An unrouted request has an empty `route`, `domain`, `kind` and `name`; a request to the console has the `kind`
+  `console` and an empty `domain` and `name`. `--observe-series aggregated` writes `domain` and
+  `name` empty, as for every family. Queries on `{method, route}` still match; summing over the
+  new labels gives the series of before. The `spindle.observe.MetricLabel` description counts
+  the 21 families now specified with the vocabulary
+  (`story:request-histogram-operation-labels`).
+
+### Fixed
+
 - `spindle-qemu-probe serve` exits once the caller has acknowledged its reply and its close
   (`SIOCOUTQ` reads 0, at most 5 s; after that it fails and names the caller) and no longer
   waits for the caller to close the connection: nothing sends a lost close again once the
