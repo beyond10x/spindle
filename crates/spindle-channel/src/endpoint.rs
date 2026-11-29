@@ -16,7 +16,7 @@ use ess_domain::binding::{Delivery, Failure};
 use crate::channel::{Channel, ChannelError};
 use crate::model::{DeliveryId, Envelope, Event, Frame};
 use crate::outbox::Outbox;
-use crate::route::{MappingError, Router};
+use crate::route::{MappingError, Route, Router};
 use spindle_telemetry::{Carried, Sink};
 
 /// How long an `at_least_once` envelope waits for its acknowledgement unless configured.
@@ -61,7 +61,8 @@ pub struct Sender {
     outbox: Outbox,
     channels: BTreeMap<String, Box<dyn Channel>>,
     in_flight: BTreeMap<DeliveryId, InFlight>,
-    retry: Vec<Envelope>,
+    /// Envelopes waiting for another attempt, each with the civil time it was staged at.
+    retry: Vec<(SystemTime, Envelope)>,
     timeout: Duration,
     next: u64,
     sink: Sink,
@@ -112,6 +113,10 @@ impl Sender {
     /// Maps `event`, produced by the state at log `position`, and stages one envelope per binding
     /// it triggers; returns how many.
     ///
+    /// `staged_at` is the publishing host's civil time, from its clock: each envelope keeps it
+    /// until it is sent, and [`Self::oldest_staged`] answers the oldest. The sender reads no
+    /// clock for it.
+    ///
     /// Refused, with nothing staged, when the component does not publish the event, or when a
     /// binding leads to a component no channel is connected to. A binding whose `where` condition
     /// is false for the event stages nothing and reports nothing ([`Route::holds`]). A binding
@@ -119,7 +124,12 @@ impl Sender {
     /// held as [`Unmet`] until [`Self::take_unmet`]; the event's other bindings are staged.
     ///
     /// [`Route::holds`]: crate::Route::holds
-    pub fn publish(&mut self, position: u64, event: Event) -> Result<usize, ChannelError> {
+    pub fn publish(
+        &mut self,
+        position: u64,
+        event: Event,
+        staged_at: SystemTime,
+    ) -> Result<usize, ChannelError> {
         let publishes = self
             .router
             .publishes(&self.component)
@@ -176,7 +186,7 @@ impl Sender {
         }
         let staged = envelopes.len();
         for envelope in envelopes {
-            self.outbox.stage(position, envelope);
+            self.outbox.stage(position, staged_at, envelope);
         }
         Ok(staged)
     }
@@ -226,7 +236,7 @@ impl Sender {
         pending.extend(self.outbox.release());
         let mut sent = 0;
         let mut failures = Vec::new();
-        for mut envelope in pending {
+        for (staged_at, mut envelope) in pending {
             if envelope.sent_at_us.is_none() {
                 envelope.sent_at_us = sent_at_us;
             }
@@ -239,7 +249,7 @@ impl Sender {
                     },
                 );
             }
-            self.attempt(envelope, &mut sent, &mut failures);
+            self.attempt(staged_at, envelope, &mut sent, &mut failures);
         }
         settle(sent, failures)
     }
@@ -290,8 +300,8 @@ impl Sender {
     pub fn redeliver(&mut self, now: Instant) -> Result<usize, ChannelError> {
         let mut resent = 0;
         let mut failures = Vec::new();
-        for envelope in std::mem::take(&mut self.retry) {
-            self.attempt(envelope, &mut resent, &mut failures);
+        for (staged_at, envelope) in std::mem::take(&mut self.retry) {
+            self.attempt(staged_at, envelope, &mut resent, &mut failures);
         }
         let timeout = self.timeout;
         for flight in self.in_flight.values_mut() {
@@ -321,15 +331,47 @@ impl Sender {
         self.outbox.len() + self.retry.len()
     }
 
+    /// The civil time the oldest envelope not yet sent was staged at ([`Self::publish`]): of those
+    /// [`Self::staged`] counts; `None` when none is. Envelopes sent and not yet acknowledged do
+    /// not count.
+    pub fn oldest_staged(&self) -> Option<SystemTime> {
+        self.retry
+            .iter()
+            .map(|(staged_at, _)| *staged_at)
+            .chain(self.outbox.oldest())
+            .min()
+    }
+
     /// `at_least_once` envelopes sent and not yet acknowledged.
     pub fn unacknowledged(&self) -> usize {
         self.in_flight.len()
     }
 
+    /// Every `at_least_once` binding whose event this sender's component publishes, in the
+    /// router's order, with how many of its envelopes were sent and not yet acknowledged, 0
+    /// included. Reads only, and each envelope in flight once: its cost grows with the envelopes
+    /// plus the bindings, not with their product.
+    pub fn unacknowledged_by_binding(&self) -> Vec<(&Route, usize)> {
+        let mut waiting = BTreeMap::<&str, usize>::new();
+        for flight in self.in_flight.values() {
+            *waiting.entry(flight.envelope.binding.as_str()).or_default() += 1;
+        }
+        self.router
+            .routes()
+            .iter()
+            .filter(|route| route.from == self.component && route.delivery == Delivery::AtLeastOnce)
+            .map(|route| {
+                let count = waiting.get(route.binding.as_str()).copied().unwrap_or(0);
+                (route, count)
+            })
+            .collect()
+    }
+
     /// One send; on failure, an `at_most_once` envelope under `on_failure: retry` waits for the
-    /// next attempt.
+    /// next attempt, keeping `staged_at`, the civil time it was staged at.
     fn attempt(
         &mut self,
+        staged_at: SystemTime,
         envelope: Envelope,
         sent: &mut usize,
         failures: &mut Vec<(String, ChannelError)>,
@@ -361,7 +403,7 @@ impl Sender {
                 match again {
                     Some(mut envelope) => {
                         envelope.attempt += 1;
-                        self.retry.push(envelope);
+                        self.retry.push((staged_at, envelope));
                     }
                     None if !tracked => self.sink.carried(&binding, Carried::Dropped),
                     None => {}

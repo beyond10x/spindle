@@ -30,9 +30,10 @@ pub use admission::{Placements, Refusal, admissions, admit};
 pub use decisions::Answers;
 pub use host::{
     Attempted, Cause, Cursor, DELIVERY_LIMIT, ESCALATIONS_KEPT, Escalated, Escalation, Failed,
-    History, HistoryCursor, Host, HostError, Invoked, Listed, Page, Published, RETRY_ATTEMPTS, Ran,
-    Reader, RefusedCommand, Replayed, Report, Retries, Revision, Seed, Stores, Undelivered, World,
-    clock_instant, instant, reads, retried, rfc3339,
+    History, HistoryCursor, Host, HostError, Invoked, Listed, Outboxed, Page, PendingTick,
+    Published, Queues, RETRY_ATTEMPTS, Ran, Reader, RefusedCommand, Replayed, Report, Retries,
+    Revision, Seed, Stores, Unacknowledged, Undelivered, World, clock_instant, instant, queues,
+    reads, retried, rfc3339,
 };
 pub use spindle_kernel::DeadLetter;
 pub use spindle_timer::{Clock, ManualClock, SystemClock};

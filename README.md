@@ -154,7 +154,11 @@ view's reads, answered or refused (`spindle_view_reads_total`), how long each to
 (`spindle_view_read_duration_seconds`) and the rows they returned
 (`spindle_view_rows_returned_total`), the external causes answered, by command, outcome and
 source, how long each answer took, by cause (`<command>/<outcome>`) and source
-(`spindle_external_answer_duration_seconds`), the refused bound commands, by binding, command and refusal, in a run given a seed, its entries sent, applied, already there and refused,
+(`spindle_external_answer_duration_seconds`), the refused bound commands, by binding, command and refusal, what waits (the envelopes each component staged and has not sent and how long the
+oldest has waited, `spindle_outbox_envelopes` and `spindle_outbox_oldest_age_seconds`, the
+envelopes of each `at_least_once` binding not yet acknowledged,
+`spindle_binding_unacknowledged_envelopes`, and whether a periodic binding has a tick pending,
+`spindle_timer_pending_ticks`), in a run given a seed, its entries sent, applied, already there and refused,
 how long the last scrape took (`spindle_metrics_scrape_duration_seconds`), and the series mode.
 `--observe-series aggregated` writes every route, operation, command, outcome, event, binding,
 entity, domain and name label empty, and every

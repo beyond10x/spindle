@@ -63,7 +63,7 @@ admitted on microvm
 | Capability | Implementations the runtime runs today |
 |---|---|
 | `store.durable` | `memory`; `sqlite`; `postgres`, served by `run` ([below](#state-in-postgresql)); `indexeddb`, one IndexedDB database per component, in the Service Worker host; `memory` only, in the Node export ([below](#the-node-export)) |
-| `channel` | `in-process` in the one-process host (`play`, `run`); `tcp` between processes, one component each (`play --component`) |
+| `channel` | `in-process` in the one-process host (`play`, `run`); `tcp` between processes, one component each (`play --component`, `run --component`) |
 | `timer` | `tokio`, the name the shipped environments give `spindle-timer`'s schedule |
 | `clock` | `system` |
 | `identity.mint` | `uuid-v4` |
@@ -149,6 +149,10 @@ These are refused when the document is read. The message gives the table's name,
 A served run whose every external cause is bound to a call needs neither `--decisions` nor
 `--answer-default`. With `--observe`, a cause a call answers is listed and counted with the source
 `call`, and one whose call failed as `unanswered`.
+
+A component run on its own process answers no external cause yet, from a call or otherwise:
+`run --component` and `play --component` stop with exit 1 before listening on a component that
+has one, naming each cause.
 
 ## Published events posted to a webhook
 
@@ -430,8 +434,8 @@ table: the environment's file is then not read, and `--decisions` answers every 
 
 An environment document with a `[decisions]` table is refused when it is read unless an
 `external.` key lists `decisions-file` first, the implementation admission binds. `play`,
-`play --component` and `deploy` stop with exit 1 on a document with a `[decisions]` table, naming
-the table and its file: they answer no external cause from a file.
+`play --component`, `run --component` and `deploy` stop with exit 1 on a document with a
+`[decisions]` table, naming the table and its file: they answer no external cause from a file.
 
 ## The Node export
 

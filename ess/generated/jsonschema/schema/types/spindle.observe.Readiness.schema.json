@@ -5,13 +5,13 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:e9c7969a920db8e7164f9f37cd714e6a04e689c6249463ae7a9f3c7eb739f0ae",
+    "contract_digest": "slice-sha256/2:57a75f2552b7eb582499248d351ce27696a278b5d713124477e96ea5b034f89e",
     "regenerate": "ess generate"
   },
   "$defs": {
     "spindle.observe.Readiness": {
       "title": "Readiness",
-      "description": "The answer of `GET /__spindle/ready`, with or without `--observe` and without the host's thread, beside its status: `200` where the run has no seed or its seed run has ended, a declared refusal among its entries included, and the run is not stopping; `503` while the seed runs, from the moment SIGINT or SIGTERM arrives, and while the run stands by for another process's lease of its PostgreSQL store. A probe reading `200` reads every view holding what the seed's last entry wrote.",
+      "description": "The answer of `GET /__spindle/ready`, with or without `--observe` and without the host's thread, beside its status: `200` where the run has no seed or its seed run has ended, a declared refusal among its entries included, and the run is not stopping; `503` while the seed runs, from the moment SIGINT or SIGTERM arrives, while the run stands by for another process's lease of its PostgreSQL store, and while a `run --component` waits for its links to its peers. A probe reading `200` reads every view holding what the seed's last entry wrote.",
       "x-ess-name": "spindle.observe.Readiness",
       "x-ess-kind": "struct",
       "type": "object",
@@ -30,6 +30,10 @@
         },
         "standby": {
           "description": "`true` while the run stands by: another `run` process of the same specification holds the lease of a component's tables in the PostgreSQL store, so this one opens no store and answers every request but its own routes `503`, until it takes every lease and leads. Absent otherwise.",
+          "type": "boolean"
+        },
+        "linking": {
+          "description": "`true` while a `run --component` waits for its links: it has not yet reached every peer its events lead to or been linked by every peer whose events lead to it, and holds each request until they are up. Absent otherwise.",
           "type": "boolean"
         }
       },

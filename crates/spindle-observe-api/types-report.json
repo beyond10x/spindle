@@ -1,12 +1,12 @@
 {
   "format": "ess-types-report/3",
-  "source_digest": "d2c046c43b0ce9c5c5d6ee8cffebc57f13200d483e39fdc18c709c73db11babb",
+  "source_digest": "fb0e03ac6bb1da73cdfd0cf277978abd969e209572ebd0be5820e4bf19a9f4e4",
   "input": {
     "kind": "model",
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:0a820d868759667d6f7d99898ccc104e593dc847421cd0aae826ea843ff012ac",
-    "projection_digest": "ce7e990a0f8a6d99db4518e1a58c7acebfdd493ca5da820390fb3d4ee201e19a"
+    "contract_digest": "slice-sha256/2:42ef28d4dd231eeb53ef59355866ddea3b874a5b26c494abc1eb54509ef19ec7",
+    "projection_digest": "a7f06fe0811a2dee7285ed3cc91ddd8efda4e6be5ecfbba402361ad6682e8095"
   },
   "generator_version": "0.99.2",
   "target": "rust",
@@ -851,6 +851,11 @@
     },
     {
       "pointer": "/$defs/spindle.observe.Readiness/description",
+      "rule": "description",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.Readiness/properties/linking/description",
       "rule": "description",
       "detail": "retained in source.schema.json; no decoder behavior inferred"
     },

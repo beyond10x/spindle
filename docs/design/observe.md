@@ -320,7 +320,7 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   vocabulary has its cardinality bounded by the model. The series of a request to the console
   (their `kind` is `console` where the family has that label) hold values Spindle defines in two
   labels whose values otherwise come from the specification: `route` holds the console's own path
-  and `operation` holds `<METHOD> <path>`. The 28 families specified with the vocabulary
+  and `operation` holds `<METHOD> <path>`. The 32 families specified with the vocabulary
   (`story:observe-label-vocabulary`) keep their own labels, and
   `spindle_http_request_duration_seconds` carries `domain`, `kind` and `name` beside its own
   `method` and `route` (`story:request-histogram-operation-labels`). Some of their labels hold
@@ -389,6 +389,38 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   and notes it on the recorder beside `spindle_external_causes_total`. It is no catalogue entry
   and no record, so a frame does not carry it and the control process does not write it. Each
   binding and timer adds one histogram to a frame: `FRAME_LIMIT`'s derivation counts 720 histograms and 3,500 counters.
+- **What waits is a snapshot the host publishes** (`story:queue-families`). Four gauges at level
+  `queue`: `spindle_outbox_envelopes` (unit `envelopes`) and `spindle_outbox_oldest_age_seconds`
+  (unit `seconds`), labelled `component`, are the envelopes a component staged and has not sent,
+  in its outbox or waiting for another attempt, and how long the oldest of them has waited;
+  `spindle_binding_unacknowledged_envelopes` (unit `envelopes`) the envelopes of an
+  `at_least_once` binding sent and not acknowledged, labelled `component` (the sender), `domain`
+  (of the invoked command), `kind` (`binding`) and `name`; `spindle_timer_pending_ticks` (unit
+  `ticks`) 1 while a periodic binding has a tick pending, else 0, labelled the same with
+  `component` the accepting one. The scrape reads them beside the host's thread, which holds the
+  senders and the timer: the host builds an immutable snapshot (`spindle_host::queues`, from each
+  component's `Sender` and the `Timer`) after each publish and flush, each settle (in one process,
+  and at the end of `settle_remote`, which `Host::deliver` runs), and after `advance`, `start` and
+  `stop`, and replaces one `Arc` behind a `Mutex` with it; `Reader::queues` clones that `Arc`, so
+  either side holds the lock only to clone or replace it. The host builds one only while a reader
+  holds that `Arc`, and once more as `Host::reader` hands one out: a component run on its own,
+  which hands out none and calls `Host::deliver` every millisecond, and a run without `--observe`,
+  whose listener's reader is made `Reader::without_queues`, build none (`Host::queue_snapshots`
+  counts them). A snapshot counts each binding's unacknowledged envelopes in one pass over the
+  envelopes in flight. `Sender::publish` takes the staging
+  instant, the host's `clock.wall()`, which the outbox and the retry queue keep
+  (`Sender::oldest_staged`); the scrape writes the reader's civil time less the oldest, 0 when none
+  waits. The snapshot holds each periodic binding's `Timer::pending_from` (its pending tick's
+  deadline, else its next grid deadline; none while its tick is open or it is stopping), and the
+  scrape writes 1 where that instant is at or before the reader's clock: a deadline that passed
+  since the last `advance` shows without the host's thread. A series is written from the first
+  scrape that finds it non-zero, then on every scrape, at 0 too, remembered by the recorder as an
+  entity's rows are. In one process the host stages, flushes and acknowledges within one call, so
+  between calls these gauges are mostly 0; what waits builds up across processes. A deployed run
+  writes none of them: the control process writes only what a telemetry frame carries, and the
+  frame does not change (`story:deployed-queue-gauges`). No served run starts a periodic binding
+  yet, so `spindle_timer_pending_ticks` is written once `story:periodic-bindings-in-run` starts
+  them.
 - **The topology is derived, never authored**: from the loaded specifications and the routes the
   ingress serves. A `contains` edge carries no traffic. Node ids are unique within one
   specification's topology: `ingress`; the specification by its system identifier prefixed by

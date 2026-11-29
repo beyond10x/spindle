@@ -295,6 +295,35 @@ pub enum Command {
     /// running its command does not publish exits 1 before listening or reading stdin, naming the
     /// binding, the event and the component.
     ///
+    /// With `--component`, or `SPINDLE_COMPONENT` as the process launcher sets it, runs one
+    /// component of the specification in this process instead, admitted on its own, its event
+    /// bindings carried over TCP: the environment binds `channel` to `tcp`. It is started as
+    /// `play --component` is: it listens on `--listen` (`SPINDLE_LISTEN`) for the links its peers
+    /// open, connects to each component its events lead to at the address in
+    /// `SPINDLE_PEER_<COMPONENT>`, waiting for it to listen, and waits for a link from each
+    /// component whose events lead to it, one bound, `--link-within` (the setting
+    /// `link_within`), covering both; a peer not reached or not linked within it exits 1 naming
+    /// the peer. `SPINDLE_LISTEN_FD` and `SPINDLE_INGRESS_FD` name listeners its launcher handed it
+    /// already bound, served instead of binding the addresses, and with `SPINDLE_TELEMETRY` set
+    /// it sends its counters there as `spindle-telemetry/1` frames. A component reached over the
+    /// network serves its routes at the setting `ingress` (`SPINDLE_SETTING_INGRESS`), a
+    /// loopback address, refusing a request that does not carry the token in the setting
+    /// `ingress_token` or whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`. Before
+    /// anything listens, a peer without its variable exits 1 naming every such peer and variable,
+    /// a component reached over the network without `ingress` exits 1 naming
+    /// `SPINDLE_SETTING_INGRESS`, and a component with an external cause exits 1 naming each
+    /// cause: `run --component` answers no external cause, from an `[http.<name>]` call or
+    /// otherwise, where a served `run` of the whole specification does. It prints
+    /// `{"component", "listening", "peers"}` once listening. A request waits until every link is
+    /// up, and `GET /__spindle/ready` answers `503` with `"linking": true` until then; each
+    /// command then runs with everything its events lead to on every process before it is
+    /// answered, and each command it runs is printed as one JSON line, `{"ran", "cause",
+    /// "outcome"}`. No periodic binding fires. Its state is kept in a temporary directory removed
+    /// when it ends, and an environment document with a `[seed]` or a `[decisions]` table exits 1.
+    /// A link that closes, or a peer that breaks the link protocol, exits 1 naming the peer;
+    /// SIGINT or SIGTERM exits 130 or 143. However it ends, a request still waiting, before or
+    /// after the links are up, is answered `503`.
+    ///
     /// Each durable store (the `--state` file, each component's file in a served `--state`
     /// directory, each component's PostgreSQL tables) records the specification it was last
     /// written under. Under another one, `run` starts only where every stored row stays readable:
@@ -700,6 +729,8 @@ pub enum Command {
         /// The `ess-scenario` document to replay.
         #[arg(long, conflicts_with_all = ["state", "answer_default"])]
         scenario: Option<PathBuf>,
+        #[command(flatten)]
+        split: Box<Split<RunComponent>>,
     },
     /// Play the rally example in this terminal: every component in one process, one tick per
     /// period of its periodic binding, the grid redrawn after each.
@@ -744,7 +775,8 @@ pub enum Command {
     ///
     /// Play submits no seed and answers no external cause from a file: an environment document
     /// with a `[seed]` or a `[decisions]` table exits 1, with or without `--component`, before
-    /// anything runs.
+    /// anything runs. With `--component`, a component with an external cause exits 1 naming each
+    /// cause, before anything listens.
     Play {
         /// The rally specification directory.
         spec: PathBuf,
@@ -760,24 +792,8 @@ pub enum Command {
         /// How many times faster than real time the match clock runs.
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
         speed: u32,
-        /// Play only this component, its bindings carried over TCP.
-        #[arg(long, env = "SPINDLE_COMPONENT")]
-        component: Option<String>,
-        /// The address the component listens on for its peers' links; only with `--component`.
-        #[arg(long, env = "SPINDLE_LISTEN", requires = "component")]
-        listen: Option<std::net::SocketAddr>,
-        /// How many seconds, at least 1, the component waits in all for its peers to listen and
-        /// for their links, one bound for both; a bound too large for the clock sets none. Read
-        /// from the setting `SPINDLE_SETTING_LINK_WITHIN` where the flag is not given. Only with
-        /// `--component`; ignored otherwise.
-        #[arg(
-            long,
-            value_name = "SECONDS",
-            env = "SPINDLE_SETTING_LINK_WITHIN",
-            default_value_t = 30,
-            value_parser = clap::value_parser!(u64).range(1..)
-        )]
-        link_within: u64,
+        #[command(flatten)]
+        split: Split<PlayComponent>,
     },
     /// Deploy a specification: place and launch every instance of a placement, collect what
     /// they send, and serve the read-only observe API and UI on 127.0.0.1 until SIGINT, SIGTERM
@@ -1155,5 +1171,208 @@ fn json_object(text: &str) -> Result<Map<String, Value>, String> {
         Ok(Value::Object(object)) => Ok(object),
         Ok(other) => Err(format!("not a JSON object: {other}")),
         Err(error) => Err(format!("not JSON: {error}")),
+    }
+}
+
+/// The flags of `run --component` (`story:run-one-component`), flattened into `run` and boxed, so
+/// `Command` stays within the size clippy allows a variant.
+#[derive(Debug, clap::Args)]
+pub struct RunComponent {
+    /// Run only this component, its event bindings carried over TCP (see above). Given with
+    /// `--state`, `--scenario`, `--stdin`, `--decisions`, `--answer-default`,
+    /// `--drop-retries`, `--clock`, `--mint-seed` or a flag only a served run reads but
+    /// `--console`, exits 2 before anything is loaded.
+    #[arg(
+        long,
+        env = "SPINDLE_COMPONENT",
+        conflicts_with_all = [
+            "state",
+            "scenario",
+            "stdin",
+            "decisions",
+            "answer_default",
+            "drop_retries",
+            "clock",
+            "mint_seed",
+            "http",
+            "port",
+            "address",
+            "tls_cert",
+            "tls_key",
+            "tls_client_ca",
+            "fixed_actor",
+            "fixed_caller",
+            "trusted_caller_header",
+            "trusted_caller_secret",
+            "caller_token",
+            "observe",
+            "observe_requests",
+            "observe_series",
+            "seed",
+            "drain",
+            "max_connections",
+            "max_head_bytes",
+            "request_timeout",
+            "log_format",
+        ]
+    )]
+    pub component: Option<String>,
+    /// The address the component listens on for its peers' links; only with `--component`.
+    #[arg(long, env = "SPINDLE_LISTEN", requires = "component")]
+    pub listen: Option<std::net::SocketAddr>,
+    /// How many seconds, at least 1, the component waits in all for its peers to listen and
+    /// for their links, one bound for both; a bound too large for the clock sets none. Read
+    /// from the setting `SPINDLE_SETTING_LINK_WITHIN` where the flag is not given. Only with
+    /// `--component`, and checked only there; ignored otherwise, whatever its value.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        env = "SPINDLE_SETTING_LINK_WITHIN",
+        default_value = "30"
+    )]
+    pub link_within: String,
+}
+
+/// The flags of `play --component`, flattened into `play`.
+#[derive(Debug, clap::Args)]
+pub struct PlayComponent {
+    /// Play only this component, its bindings carried over TCP.
+    #[arg(long, env = "SPINDLE_COMPONENT")]
+    pub component: Option<String>,
+    /// The address the component listens on for its peers' links; only with `--component`.
+    #[arg(long, env = "SPINDLE_LISTEN", requires = "component")]
+    pub listen: Option<std::net::SocketAddr>,
+    /// How many seconds, at least 1, the component waits in all for its peers to listen and
+    /// for their links, one bound for both; a bound too large for the clock sets none. Read
+    /// from the setting `SPINDLE_SETTING_LINK_WITHIN` where the flag is not given. Only with
+    /// `--component`, and checked only there; ignored otherwise, whatever its value.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        env = "SPINDLE_SETTING_LINK_WITHIN",
+        default_value = "30"
+    )]
+    pub link_within: String,
+}
+
+/// Flags read only with `--component` ([`RunComponent`], [`PlayComponent`]): what [`Split`]
+/// checks once the command line is read.
+pub trait ComponentFlags {
+    /// `--component`, from the flag or `SPINDLE_COMPONENT`.
+    fn component(&self) -> Option<&str>;
+    /// `--link-within` as given, from the flag, the setting or the default.
+    fn link_within(&self) -> &str;
+}
+
+impl ComponentFlags for RunComponent {
+    fn component(&self) -> Option<&str> {
+        self.component.as_deref()
+    }
+
+    fn link_within(&self) -> &str {
+        &self.link_within
+    }
+}
+
+impl ComponentFlags for PlayComponent {
+    fn component(&self) -> Option<&str> {
+        self.component.as_deref()
+    }
+
+    fn link_within(&self) -> &str {
+        &self.link_within
+    }
+}
+
+/// The flags of a command that runs one component (`T`), with `--link-within` checked as the
+/// command line is read, and only where `--component` is given: a value its launcher left in
+/// `SPINDLE_SETTING_LINK_WITHIN`, or one given as the flag, stops no run without `--component`.
+/// With it, a bound that is not a whole number of seconds, at least 1, exits 2 naming
+/// `--link-within`.
+#[derive(Debug)]
+pub struct Split<T> {
+    pub flags: T,
+    /// The checked bound; [`Split::UNUSED`] where no `--component` is given.
+    pub link_within: std::time::Duration,
+}
+
+impl<T> Split<T> {
+    /// The bound of a command without `--component`, which reads none.
+    pub const UNUSED: std::time::Duration = std::time::Duration::from_secs(30);
+}
+
+/// The bound `raw` names, in whole seconds, at least 1; `setting` where it was read from
+/// `SPINDLE_SETTING_LINK_WITHIN`.
+fn link_within(raw: &str, setting: bool) -> Result<std::time::Duration, clap::Error> {
+    let why = match raw.parse::<u64>() {
+        Ok(0) => "0 is not in 1..18446744073709551615".to_owned(),
+        Ok(seconds) => return Ok(std::time::Duration::from_secs(seconds)),
+        Err(error) => error.to_string(),
+    };
+    let from = if setting {
+        " (from SPINDLE_SETTING_LINK_WITHIN)"
+    } else {
+        ""
+    };
+    Err(clap::Error::raw(
+        clap::error::ErrorKind::ValueValidation,
+        format!("invalid value '{raw}' for '--link-within <SECONDS>'{from}: {why}"),
+    ))
+}
+
+impl<T: ComponentFlags> Split<T> {
+    /// The bound `flags` give, checked only where they name a component; `setting` where it was
+    /// read from `SPINDLE_SETTING_LINK_WITHIN`.
+    fn bound(flags: &T, setting: bool) -> Result<std::time::Duration, clap::Error> {
+        match flags.component() {
+            Some(_) => link_within(flags.link_within(), setting),
+            None => Ok(Self::UNUSED),
+        }
+    }
+}
+
+/// Whether `--link-within` was read from its setting.
+fn from_setting(matches: &clap::ArgMatches) -> bool {
+    matches.value_source("link_within") == Some(clap::parser::ValueSource::EnvVariable)
+}
+
+impl<T: ComponentFlags + clap::FromArgMatches> clap::FromArgMatches for Split<T> {
+    fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
+        Self::from_arg_matches_mut(&mut matches.clone())
+    }
+
+    fn from_arg_matches_mut(matches: &mut clap::ArgMatches) -> Result<Self, clap::Error> {
+        let setting = from_setting(matches);
+        let flags = T::from_arg_matches_mut(matches)?;
+        let link_within = Self::bound(&flags, setting)?;
+        Ok(Self { flags, link_within })
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+        self.update_from_arg_matches_mut(&mut matches.clone())
+    }
+
+    fn update_from_arg_matches_mut(
+        &mut self,
+        matches: &mut clap::ArgMatches,
+    ) -> Result<(), clap::Error> {
+        let setting = from_setting(matches);
+        self.flags.update_from_arg_matches_mut(matches)?;
+        self.link_within = Self::bound(&self.flags, setting)?;
+        Ok(())
+    }
+}
+
+impl<T: ComponentFlags + clap::Args> clap::Args for Split<T> {
+    fn group_id() -> Option<clap::Id> {
+        T::group_id()
+    }
+
+    fn augment_args(command: clap::Command) -> clap::Command {
+        T::augment_args(command)
+    }
+
+    fn augment_args_for_update(command: clap::Command) -> clap::Command {
+        T::augment_args_for_update(command)
     }
 }

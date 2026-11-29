@@ -620,6 +620,9 @@ struct Ring {
     scraped_us: Option<u64>,
     /// Every entity a scrape found holding a row: its row count is written from then on.
     rows_seen: BTreeSet<String>,
+    /// Every queue series a scrape found non-zero, by its family and labels: written from then
+    /// on ([`Recorder::observed_queues`]).
+    queues_seen: BTreeSet<String>,
     /// Resets of the run's stores through `POST /api/reset`.
     resets: u64,
     /// Every external cause answered, by command, outcome and source.
@@ -711,6 +714,7 @@ impl Recorder {
             durations: BTreeMap::new(),
             scraped_us: None,
             rows_seen: BTreeSet::new(),
+            queues_seen: BTreeSet::new(),
             resets: 0,
             externals: BTreeMap::new(),
             answers_timed: BTreeMap::new(),
@@ -1015,6 +1019,27 @@ impl Recorder {
                         ring.rows_seen.insert(entity.clone());
                     }
                     *held > 0
+                })
+                .collect()
+        })
+    }
+
+    /// The queue series of `series` a scrape writes, as [`Recorder::observed_rows`] keeps an
+    /// entity's rows: each `(key, non_zero, sample)` whose series is non-zero now, or was in an
+    /// earlier scrape, whatever it is now; `key` names the series, its family and labels. A
+    /// series never found non-zero is not written (`story:queue-families` D5).
+    pub(crate) fn observed_queues<T>(&self, series: Vec<(String, bool, T)>) -> Vec<T> {
+        self.ring(|ring| {
+            series
+                .into_iter()
+                .filter_map(|(key, non_zero, sample)| {
+                    if ring.queues_seen.contains(&key) {
+                        return Some(sample);
+                    }
+                    non_zero.then(|| {
+                        ring.queues_seen.insert(key);
+                        sample
+                    })
                 })
                 .collect()
         })

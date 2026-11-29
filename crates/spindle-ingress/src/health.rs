@@ -118,6 +118,9 @@ pub(crate) struct Probed<'a> {
     /// Whether the run stands by for another process's lease of its store
     /// (`story:several-writers-one-postgres`).
     pub standby: bool,
+    /// Whether the run waits for its links to the processes of its peers
+    /// (`story:run-one-component`).
+    pub linking: bool,
     pub holding: bool,
     pub idle: Duration,
     pub bound: Duration,
@@ -131,6 +134,7 @@ impl Probed<'_> {
             seed,
             stopping: false,
             standby: false,
+            linking: false,
             holding: true,
             idle: Duration::ZERO,
             bound: LIVENESS,
@@ -157,15 +161,22 @@ pub(crate) fn seed(seed: Option<&SeedState>) -> Value {
 }
 
 /// `GET /__spindle/ready`: `200` where the run has no seed or its seed has ended, and it neither
-/// stops nor stands by for another process's lease of its store; `503` while the seed runs, once
-/// the run stops, and while it stands by. Its body says which: `standby: true` only while it
-/// stands by, absent otherwise.
+/// stops, stands by for another process's lease of its store nor waits for its links; `503` while
+/// the seed runs, once the run stops, while it stands by and while it links. Its body says which:
+/// `standby: true` only while it stands by and `linking: true` only while it links, each absent
+/// otherwise.
 pub(crate) fn ready(probed: &Probed<'_>) -> (u16, Value) {
     let state = probed.seed.map_or("none", |seed| seed.read().phase.name());
-    let ready = state != SeedPhase::Running.name() && !probed.stopping && !probed.standby;
+    let ready = state != SeedPhase::Running.name()
+        && !probed.stopping
+        && !probed.standby
+        && !probed.linking;
     let mut body = json!({"ready": ready, "seed": state, "stopping": probed.stopping});
     if probed.standby {
         body["standby"] = Value::Bool(true);
+    }
+    if probed.linking {
+        body["linking"] = Value::Bool(true);
     }
     (if ready { 200 } else { 503 }, body)
 }

@@ -54,7 +54,9 @@ fn deliver(
     receiver: &mut Receiver,
     event: Event,
 ) -> (usize, Vec<Command>, Vec<Unmet>) {
-    let staged = sender.publish(1, event).expect("the event is published");
+    let staged = sender
+        .publish(1, event, SystemTime::UNIX_EPOCH)
+        .expect("the event is published");
     sender.mark_durable(1);
     sender.flush(SystemTime::now()).expect("the flush succeeds");
     let mut arrived = Vec::new();

@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T15:33:42Z",
+  "actor": "human:operator",
+  "artifact": "story:queue-families",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w45-queue at b747e8e3f: the adversary's cost case red on round 1 (24 of 24 runs on the base, ratio 515 to 1032) and green after round 2 (160 of 160, ratio 11.1 to 16.0, bound 30); a_host_whose_snapshot_nobody_reads_builds_none red then green; spindle-host 327 executed, exit 0. Gate of wave/45 at c6d0a11cb: task check 2501 passed (test step 62.4 s of 120 s, summed test time 480.5 s against wave 44's 485.6 s); PostgreSQL lane 221 passed (slowest 11.4 s of 15 s); lane scripts 38 and 21 cases; check:vm 99 passed (20.0 s of 120 s)."
+  }
+}

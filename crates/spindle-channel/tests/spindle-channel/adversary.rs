@@ -161,7 +161,12 @@ fn an_acknowledgement_is_collected_while_another_destination_is_closed() {
     let mut alpha = Receiver::new("a-sink", alpha_end);
     let mut beta = Receiver::new("b-sink", beta_end);
 
-    assert_eq!(source.publish(1, shouted("hi")).expect("staged"), 2);
+    assert_eq!(
+        source
+            .publish(1, shouted("hi"), SystemTime::UNIX_EPOCH)
+            .expect("staged"),
+        2
+    );
     source.mark_durable(1);
     assert_eq!(source.flush(SystemTime::now()).expect("sent"), 2);
 
@@ -227,7 +232,9 @@ fn redelivery_under_an_unbounded_acknowledgement_timeout_waits_instead_of_panick
     source.connect("b-sink", to_beta);
     let _alpha = Receiver::new("a-sink", alpha_end);
 
-    source.publish(1, shouted("hi")).expect("staged");
+    source
+        .publish(1, shouted("hi"), SystemTime::UNIX_EPOCH)
+        .expect("staged");
     source.mark_durable(1);
     source.flush(SystemTime::now()).expect("sent");
     assert_eq!(
@@ -356,6 +363,7 @@ fn at_most_once_with_on_failure_retry_attempts_again_after_a_failed_send() {
         .publish(
             1,
             event("retrying.core.Arrived", json!({ "note": "again" })),
+            SystemTime::UNIX_EPOCH,
         )
         .expect("staged");
     source.mark_durable(1);
@@ -468,7 +476,9 @@ fn probe_an_acknowledgement_for_another_id_or_a_second_one_settles_nothing_extra
     source.connect("b-sink", to_beta);
     let mut alpha = Receiver::new("a-sink", far);
 
-    source.publish(1, shouted("hi")).expect("staged");
+    source
+        .publish(1, shouted("hi"), SystemTime::UNIX_EPOCH)
+        .expect("staged");
     source.mark_durable(1);
     source.flush(SystemTime::now()).expect("sent");
     let first = alpha.receive(PATIENCE).expect("open").expect("arrives");
@@ -505,8 +515,12 @@ fn probe_out_of_order_and_repeated_durable_marks_release_nothing_early() {
     source.connect("b-sink", to_beta);
     let mut alpha = Receiver::new("a-sink", far);
 
-    source.publish(3, shouted("three")).expect("staged");
-    source.publish(1, shouted("one")).expect("staged");
+    source
+        .publish(3, shouted("three"), SystemTime::UNIX_EPOCH)
+        .expect("staged");
+    source
+        .publish(1, shouted("one"), SystemTime::UNIX_EPOCH)
+        .expect("staged");
     source.mark_durable(1);
     source.mark_durable(1);
     source.mark_durable(0);
@@ -539,6 +553,7 @@ fn adversary_w44_u2_a_retry_after_a_reconnect_keeps_the_first_sending_instant() 
         .publish(
             1,
             event("retrying.core.Arrived", json!({ "note": "again" })),
+            SystemTime::UNIX_EPOCH,
         )
         .expect("staged");
     source.mark_durable(1);

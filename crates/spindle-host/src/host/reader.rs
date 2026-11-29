@@ -14,7 +14,7 @@ use spindle_timer::{Clock, Instant};
 
 use super::rows::Shared;
 use super::{
-    Cursor, History, HistoryCursor, HostError, Listed, Page, Published, listing, owner_of,
+    Cursor, History, HistoryCursor, HostError, Listed, Page, Published, Queues, listing, owner_of,
     readable, viewed_by,
 };
 use crate::admission::Placements;
@@ -47,6 +47,9 @@ pub struct Reader {
     pub(super) sequence: Arc<AtomicU64>,
     /// The flag that gives up its reads of the events ([`Reader::stopped_by`]).
     pub(super) stop: Option<Arc<AtomicBool>>,
+    /// The queue snapshot the host last published ([`Reader::queues`]); `None` for a reader that
+    /// reads none ([`Reader::without_queues`]). While a reader holds it the host publishes one.
+    pub(super) queues: Option<Arc<Mutex<Arc<Queues>>>>,
 }
 
 /// What a [`Reader`] reads of one component.
@@ -111,6 +114,31 @@ impl Reader {
     /// The compiled specification the host runs.
     pub fn ir(&self) -> &EssIr {
         &self.ir
+    }
+
+    /// The clock this reader reads: the host's when the reader was taken.
+    pub fn clock(&self) -> &dyn Clock {
+        self.clock.as_ref()
+    }
+
+    /// What waited in the host when it last published its queue snapshot ([`Queues`]): after
+    /// its last publish and flush, settle, advance, start or stop, or when it handed out this
+    /// reader ([`super::Host::reader`]). The lock is held only to clone the `Arc`; the snapshot is
+    /// read after it is released, and never changes. An empty snapshot from a reader made
+    /// [`Reader::without_queues`].
+    pub fn queues(&self) -> Arc<Queues> {
+        self.queues.as_ref().map_or_else(Arc::default, |queues| {
+            Arc::clone(&queues.lock().unwrap_or_else(PoisonError::into_inner))
+        })
+    }
+
+    /// This reader, without the host's queue snapshot: [`Reader::queues`] answers an empty one,
+    /// and while every reader of a host is made so, or none is handed out, the host builds no
+    /// snapshot after its calls. A run that writes no metrics hands its listener such a reader.
+    #[must_use]
+    pub fn without_queues(mut self) -> Self {
+        self.queues = None;
+        self
     }
 
     /// What admission bound for each component.

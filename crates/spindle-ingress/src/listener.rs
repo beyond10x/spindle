@@ -218,6 +218,10 @@ struct Health {
     /// Set while the run stands by for another process's lease, until it leads
     /// ([`Listener::bind_standing_by_on`], [`Listener::lead`]).
     standby: AtomicBool,
+    /// Set while the run waits for its links to the processes of its peers, from before the
+    /// first request is read until they are up ([`Listener::serve_guarded_linking`],
+    /// [`Listener::linked`]).
+    linking: AtomicBool,
 }
 
 impl Health {
@@ -229,6 +233,7 @@ impl Health {
             bound: AtomicU64::new(millis(LIVENESS)),
             stopping: Arc::new(AtomicBool::new(false)),
             standby: AtomicBool::new(false),
+            linking: AtomicBool::new(false),
         }
     }
 
@@ -253,6 +258,7 @@ impl Health {
             seed,
             stopping: self.stopping(),
             standby: self.standby(),
+            linking: self.linking.load(Ordering::SeqCst),
             holding: self.holding.load(Ordering::SeqCst),
             idle: self.since.elapsed().saturating_sub(asked),
             bound: Duration::from_millis(self.bound.load(Ordering::SeqCst)),
@@ -361,7 +367,8 @@ fn same(given: &str, secret: &str) -> bool {
 /// (`story:health-and-graceful-drain`): `GET /__spindle/live` `200` while the caller holds a
 /// request it took or asked for one ([`Listener::next`]) within [`LIVENESS`], or the bound given
 /// ([`Listener::live_within`]), and `503` once it has done neither; `GET /__spindle/ready` `503` once the
-/// run stops taking work ([`Listener::stopping`]).
+/// run stops taking work ([`Listener::stopping`]), and while it waits for its links
+/// ([`Listener::serve_guarded_linking`]).
 #[derive(Debug)]
 pub struct Listener {
     address: SocketAddr,
@@ -433,6 +440,40 @@ impl Listener {
         surface: Surface,
         token: &str,
     ) -> io::Result<Self> {
+        Self::guarded(socket, surface, token, Health::new())
+    }
+
+    /// As [`Listener::serve_guarded`], for a run that waits for its links to the processes of its
+    /// peers before it takes a request (`story:run-one-component`): from its first request until
+    /// [`Listener::linked`], `GET /__spindle/ready` answers `503` with `linking: true`, while every
+    /// other request is checked and handed over as on any listener, held until the caller takes
+    /// it.
+    ///
+    /// # Errors
+    /// As [`Listener::serve_guarded`].
+    pub fn serve_guarded_linking(
+        socket: std::net::TcpListener,
+        surface: Surface,
+        token: &str,
+    ) -> io::Result<Self> {
+        let health = Health::new();
+        health.linking.store(true, Ordering::SeqCst);
+        Self::guarded(socket, surface, token, health)
+    }
+
+    /// The run's links are up ([`Listener::serve_guarded_linking`]): from now on it reads ready
+    /// as any listener does.
+    pub fn linked(&self) {
+        self.health.linking.store(false, Ordering::SeqCst);
+    }
+
+    /// [`Listener::serve_guarded`], reading `health`.
+    fn guarded(
+        socket: std::net::TcpListener,
+        surface: Surface,
+        token: &str,
+        health: Health,
+    ) -> io::Result<Self> {
         let address = socket.local_addr()?;
         if !address.ip().is_loopback() {
             return Err(io::Error::new(
@@ -443,7 +484,7 @@ impl Listener {
             ));
         }
         Self::refuse_without_secret(address, &surface)?;
-        Self::serve_socket(socket, surface, Some(token.to_owned()), None, None)
+        Self::serve_socket_with(socket, surface, Some(token.to_owned()), None, None, health)
     }
 
     /// As [`Listener::bind`], every read answered beside the host's thread through the host's
@@ -614,6 +655,18 @@ impl Listener {
         reader: Option<Reader>,
         tls: Option<tokio_rustls::TlsAcceptor>,
     ) -> io::Result<Self> {
+        Self::serve_socket_with(socket, surface, token, reader, tls, Health::new())
+    }
+
+    /// [`Listener::serve_socket`], its health routes reading `health` from the first request.
+    fn serve_socket_with(
+        socket: std::net::TcpListener,
+        surface: Surface,
+        token: Option<String>,
+        reader: Option<Reader>,
+        tls: Option<tokio_rustls::TlsAcceptor>,
+        health: Health,
+    ) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
         let address = socket.local_addr()?;
         let guard = token.map(|token| Guard {
@@ -626,7 +679,7 @@ impl Listener {
             .build()?;
         let (sender, exchanges) = mpsc::channel();
         let (shutdown, mut stopped) = oneshot::channel::<Stop>();
-        let health = Arc::new(Health::new());
+        let health = Arc::new(health);
         // One place per connection held: at the cap the loop accepts no connection until one
         // closes, and the kernel's backlog holds the rest (`story:listener-limits`, D2 A).
         let places = Arc::new(Semaphore::new(

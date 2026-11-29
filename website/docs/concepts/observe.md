@@ -64,6 +64,7 @@ component:
 | `spindle_external_answer_duration_seconds` | the first answer to that cause by that source |
 | `spindle_store_rows_written_total`, `spindle_store_bytes_written_total` | the component's first write |
 | `spindle_entity_rows` | the first scrape that finds the entity holding a row; it stays, at 0, after a reset |
+| `spindle_outbox_envelopes`, `spindle_outbox_oldest_age_seconds`, `spindle_binding_unacknowledged_envelopes`, `spindle_timer_pending_ticks` | the first scrape that finds the series above 0; it stays, at 0, once nothing waits |
 | `spindle_http_requests_total`, `spindle_http_request_duration_seconds`, `spindle_external_causes_total` | the first request or cause counted with those labels |
 | `spindle_bound_refusals_total` | the first refused bound command a request record listed with that binding, command and refusal |
 | `spindle_metrics_scrape_duration_seconds` | the second scrape; it reports how long the scrape before it took |
@@ -111,6 +112,22 @@ are not counted either.
 | `spindle_view_reads_total` | `view` | counter, `none` | reads, by `result`: `answered` or `refused` |
 | `spindle_view_read_duration_seconds` | `view` | histogram, `seconds` | how long each read took, answered or refused |
 | `spindle_view_rows_returned_total` | `view` | counter, `rows` | the rows each answered read returned as the run read them: a page's rows, not its total; a one-row read adds 1 when found and 0 when absent; a route answering in the `single` form adds every row it read, though it answers the first |
+
+Four gauges at level `queue` show what waits. The scrape reads them from what the run last left
+after a command, a delivery or a tick, so it never waits for the run; the ages and the pending
+ticks are read against the run's clock at the scrape.
+
+| Family | Labels | Unit | Value |
+|---|---|---|---|
+| `spindle_outbox_envelopes` | `component` | `envelopes` | envelopes of event bindings the component staged and has not sent: held until the state that produced them is stored, or waiting for another attempt |
+| `spindle_outbox_oldest_age_seconds` | `component` | `seconds` | how long the oldest of them has waited, 0 when none waits; envelopes sent and not acknowledged do not count |
+| `spindle_binding_unacknowledged_envelopes` | `component` (the sender), `domain`, `kind` (`binding`), `name` | `envelopes` | envelopes of an `at_least_once` binding sent and not yet acknowledged |
+| `spindle_timer_pending_ticks` | `component` (the one that accepts its command), `domain`, `kind` (`binding`), `name` | `ticks` | 1 while a periodic binding's deadline has passed and its tick has not run, else 0 |
+
+A run in one process stages, sends and acknowledges an envelope within the call that published
+it, so between calls these gauges are mostly 0: what waits builds up between processes. A
+deployed run does not write them yet, and no served run starts a periodic binding yet, so
+`spindle_timer_pending_ticks` is not written by one.
 
 [`--observe-series`](../reference/cli.md#run--observe-series) sets how a scrape writes the labels
 whose values come from the specification: `route`, `operation`, `command`, `outcome`, `event`,
@@ -160,7 +177,7 @@ healthcheck or an orchestrator's probes need no view row:
 | Route | Answers |
 |---|---|
 | `GET /__spindle/seed` | the state of the run's [seed](environment-and-admission.md#a-seed-submitted-at-start), `{"state": "none"}` on a run without one; otherwise `{"state", "entries", "left", "sent", "applied", "already_there", "refused", "rejected"}`, `state` being `running` or `ended` |
-| `GET /__spindle/ready` | `200` where the run has no seed or its seed has ended, no signal has arrived and the run is not standing by; `503` otherwise. The body is `{"ready", "seed", "stopping"}`, `seed` being the `state` above, with `"standby": true` added while the run stands by for another process's lease of a PostgreSQL store ([several processes on one store](environment-and-admission.md#several-processes-on-one-store)) |
+| `GET /__spindle/ready` | `200` where the run has no seed or its seed has ended, no signal has arrived, the run is not standing by and, under `run --component`, every link to its peers is up; `503` otherwise. The body is `{"ready", "seed", "stopping"}`, `seed` being the `state` above, with `"standby": true` added while the run stands by for another process's lease of a PostgreSQL store ([several processes on one store](environment-and-admission.md#several-processes-on-one-store)), and `"linking": true` while a `run --component` waits for its links |
 | `GET /__spindle/live` | `200` while the run's thread answers a request it took, however long that takes (a reset seeding again, a delivery retried), or has asked for one within the last 60 s; `503` once it holds none and has asked for none for 60 s. The body is `{"live", "idle_ms", "bound_ms"}`, `idle_ms` counting from its last ask |
 
 ```console

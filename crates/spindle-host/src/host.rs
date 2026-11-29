@@ -28,10 +28,12 @@ use spindle_timer::{
 use crate::admission::{Placements, Refusal, admit, admit_timed};
 
 mod component;
+mod queues;
 mod range;
 mod reader;
 mod rows;
 
+pub use queues::{Outboxed, PendingTick, Queues, Unacknowledged, queues};
 pub use range::{Cursor, History, HistoryCursor, Page, Revision};
 pub use reader::Reader;
 use rows::Counted;
@@ -996,6 +998,11 @@ pub struct Host {
     unkept: Vec<RefusedCommand>,
     /// Whether the last reset changed a store's rows ([`Host::reset_changed_rows`]).
     reset_rows: bool,
+    /// The last queue snapshot published ([`Queues`]), shared with its readers: the lock is held
+    /// only to clone or replace the `Arc`, never while a snapshot is built or read.
+    queues: Arc<Mutex<Arc<Queues>>>,
+    /// How many queue snapshots this host has built ([`Host::queue_snapshots`]).
+    snapshots: AtomicU64,
 }
 
 impl std::fmt::Debug for Host {
@@ -1427,7 +1434,10 @@ impl Host {
             unrecorded: files.map(|files| files.unrecorded).unwrap_or_default(),
             unkept: Vec::new(),
             reset_rows: false,
+            queues: Arc::default(),
+            snapshots: AtomicU64::new(0),
         };
+        host.publish_queues();
         if seeded { host.seeded(0) } else { Ok(host) }
     }
 
@@ -1834,7 +1844,7 @@ impl Host {
     /// rows, counters and events appended. Every reader of a host reads the same state, through
     /// every reset.
     pub fn reader(&self) -> Reader {
-        Reader {
+        let reader = Reader {
             ir: Arc::clone(&self.ir),
             clock: Arc::clone(&self.clock),
             placements: Arc::clone(&self.placements),
@@ -1858,7 +1868,43 @@ impl Host {
             run: self.run,
             sequence: Arc::clone(&self.sequence),
             stop: None,
+            queues: Some(Arc::clone(&self.queues)),
+        };
+        // The snapshot it hands out is current, whether or not one was built since the host's
+        // last call.
+        self.publish_queues();
+        reader
+    }
+
+    /// How many queue snapshots this host has built ([`queues`]): one after each call that
+    /// publishes one while a reader holds it, and one each time it hands out a reader
+    /// ([`Host::reader`]).
+    pub fn queue_snapshots(&self) -> u64 {
+        self.snapshots.load(Ordering::Relaxed)
+    }
+
+    /// Builds the queue snapshot of every component of this host and its timer ([`queues`]),
+    /// then publishes it to its readers in place of the last one ([`Reader::queues`]).
+    ///
+    /// Builds nothing while no reader holds the snapshot: none was handed out, each one handed
+    /// out was dropped or made [`Reader::without_queues`]. Only [`Host::reader`] hands out a new
+    /// holder, and it publishes as it does, so no reader sees a snapshot older than its own.
+    fn publish_queues(&self) {
+        if Arc::strong_count(&self.queues) == 1 {
+            return;
         }
+        let next = Arc::new(queues(
+            &self.ir,
+            self.components
+                .iter()
+                .map(|(name, component)| (name.as_str(), &component.sender)),
+            &self.timer,
+        ));
+        self.snapshots.fetch_add(1, Ordering::Relaxed);
+        let mut held = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        let last = std::mem::replace(&mut *held, next);
+        drop(held);
+        drop(last);
     }
 
     /// Empties every component's store and forgets every published event; returns the
@@ -2315,12 +2361,14 @@ impl Host {
         self.timer
             .activate_binding(&periodic.name, self.clock.now())?;
         periodic.context = Some(context);
+        self.publish_queues();
         Ok(())
     }
 
     /// Stops every running periodic binding.
     pub fn stop(&mut self) {
         self.timer.stop();
+        self.publish_queues();
     }
 
     /// The earliest instant at which [`Self::advance`] can run a tick; `None` when no periodic
@@ -2340,6 +2388,13 @@ impl Host {
     /// consequences do not settle within [`DELIVERY_LIMIT`] deliveries; the open tick is
     /// completed all the same. A command that does not execute or is refused is in the report.
     pub fn advance(&mut self) -> Result<Report, HostError> {
+        let advanced = self.run_due();
+        self.publish_queues();
+        advanced
+    }
+
+    /// The ticks of [`Self::advance`], each run with what it leads to.
+    fn run_due(&mut self) -> Result<Report, HostError> {
         let mut report = Report::default();
         let mut deliveries = Deliveries::default();
         for tick in self.timer.due(self.clock.now()) {
@@ -2732,6 +2787,7 @@ impl Host {
                         name: event.name.clone(),
                         fields: event.payload.clone(),
                     },
+                    clock.wall(),
                 )?;
             }
             if self.remote.is_none() {
@@ -2744,7 +2800,9 @@ impl Host {
                 }
             }
             held.sender.mark_durable(held.position);
-            held.sender.flush(clock.wall())?;
+            let flushed = held.sender.flush(clock.wall());
+            self.publish_queues();
+            flushed?;
         }
         Ok(Ok(executed))
     }
@@ -3050,7 +3108,8 @@ impl Host {
             .ok_or_else(|| HostError::NotAccepted(command.to_owned()))?;
         held.position += 1;
         let first = held.sender.next_delivery();
-        held.sender.publish(held.position, event)?;
+        held.sender
+            .publish(held.position, event, self.clock.wall())?;
         if self.remote.is_none() {
             let DeliveryId(after) = held.sender.next_delivery();
             for id in first.0..after {
@@ -3061,7 +3120,9 @@ impl Host {
             }
         }
         held.sender.mark_durable(held.position);
-        held.sender.flush(self.clock.wall())?;
+        let flushed = held.sender.flush(self.clock.wall());
+        self.publish_queues();
+        flushed?;
         Ok(())
     }
 
@@ -3101,6 +3162,17 @@ impl Host {
         if self.remote.is_some() {
             return self.settle_remote(report, deliveries, true);
         }
+        let settled = self.settle_here(report, deliveries);
+        self.publish_queues();
+        settled
+    }
+
+    /// [`Self::settle`] where every component runs in this process.
+    fn settle_here(
+        &mut self,
+        report: &mut Report,
+        deliveries: &mut Deliveries,
+    ) -> Result<(), HostError> {
         loop {
             let mut delivered = false;
             for index in 0..self.receivers.len() {
