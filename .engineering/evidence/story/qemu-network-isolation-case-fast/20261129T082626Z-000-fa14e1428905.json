@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T08:26:26Z",
+  "actor": "human:operator",
+  "artifact": "story:qemu-network-isolation-case-fast",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46241533575 (PR 125 Gate, PostgreSQL, macOS green on da49d24f9; merged 2035e93446bbdaa9d621fce91c9b33a79b031c82)"
+  }
+}
