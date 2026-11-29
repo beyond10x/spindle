@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:qemu-network-isolation-case-fast
 kind: story
-status: draft
+status: active
 title: The QEMU network-isolation test ends without waiting out the guest's retries
 relations:
 - serves: vision:spindle
@@ -10,7 +10,10 @@ relations:
 scope:
 - confidence: cited
   path: crates/spindle-qemu/tests/spindle-qemu/adversary.rs
-revision: 4
+revision: 6
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T07:00:15Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":5}}}
+- {from: "proposed", to: "active", at: "2026-11-29T07:00:15Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":5}}}
 ---
 ## Outcome
 

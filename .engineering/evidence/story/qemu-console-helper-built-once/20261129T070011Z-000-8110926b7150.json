@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-29T07:00:11Z",
+  "actor": "human:operator",
+  "artifact": "story:qemu-console-helper-built-once",
+  "kind": "story",
+  "revision": 4,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:wave41-des-r1",
+    "review": "review-result:wave41-des-r1",
+    "outcome": "no-op"
+  }
+}

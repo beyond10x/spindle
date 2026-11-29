@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:vm-tests-under-the-runner-budget
 kind: story
-status: draft
+status: active
 title: The VM tests run under the runner's 60 s kill
 relations:
 - serves: vision:spindle
@@ -30,7 +30,10 @@ scope:
   path: crates/spindle-qemu/tests/spindle-qemu/rally.rs
 - confidence: cited
   path: crates/spindle-qemu/tests/support/rally.rs
-revision: 8
+revision: 10
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T07:00:15Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":5}}}
+- {from: "proposed", to: "active", at: "2026-11-29T07:00:15Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":5}}}
 ---
 ## Outcome
 

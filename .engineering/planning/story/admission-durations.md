@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:admission-durations
 kind: story
-status: draft
+status: active
 title: An observed run shows how long each component's admission took
 relations:
 - serves: vision:spindle
@@ -41,7 +41,10 @@ scope:
   path: ui/src/api/generated
 - confidence: cited
   path: website/docs/concepts/observe.md
-revision: 9
+revision: 11
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T07:00:16Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":5}}}
+- {from: "proposed", to: "active", at: "2026-11-29T07:00:16Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":5}}}
 ---
 # An observed run shows how long each component's admission took
 
