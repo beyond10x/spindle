@@ -9,10 +9,14 @@ relations:
 - decomposes: epic:observability-console
 - depends_on: story:observe-label-vocabulary
 scope:
+- confidence: cited
+  path: AGENTS.md
 - confidence: inferred
   path: CHANGELOG.md
 - confidence: cited
   path: Taskfile.yml
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w46_u2.rs
 - confidence: inferred
   path: crates/spindle-cli/tests/spindle-cli/console_pages.rs
 - confidence: inferred
@@ -29,7 +33,7 @@ scope:
   path: ess/generated/jsonschema
 - confidence: cited
   path: ui/src/api/generated
-revision: 12
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T15:49:26Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-29T15:49:26Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":9}}}
@@ -189,3 +193,13 @@ Derived 2026-11-29 by one scoping pass at aeab6df53 (`wave/45`). Every line is *
   `families.json` and the generated files, so wave 46 branches after wave 45 lands; regenerate,
   never resolve generated files by hand — cited
 
+## Delivered
+
+Wave 46, unit U2, merged into wave/46 at 687e40109 (unit ae39eab8f, adversary merge f4e400da1 of 1620971b4, round 2 f75883079). The adversary's red case: the `ConsolePages` schema accepted error values no enum of the label holds (`refused` on a request page, `5xx` on a view page).
+
+Changed from the plan, during the wave:
+
+- D4: `ConsoleErrorRule` holds `status_classes: Optional<List<StatusClass>>` or `results: Optional<List<ViewReadResult>>`, with an invariant that exactly the list matching `label` is present; `values` is gone. `ViewReadResult` is reached through `ConsolePages`, so D1's one new root holds.
+- D8: `console_pages::the_node_pages_are_the_topology_nodes` compares the node pages with the nodes `GET /__spindle/topology` serves, for both fixtures.
+- Component pages hold one section per level with a histogram (6 for rally).
+- Not taken: `ConsoleSelection.value` is a `String`; where `label` is `kind` its values come from `MetricLabelKind`, so the schema accepts a kind no enum holds.

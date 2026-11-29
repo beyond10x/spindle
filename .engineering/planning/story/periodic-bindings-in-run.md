@@ -9,8 +9,12 @@ relations:
 - decomposes: epic:split-run
 - depends_on: story:run-one-component
 scope:
+- confidence: cited
+  path: AGENTS.md
 - confidence: inferred
   path: CHANGELOG.md
+- confidence: cited
+  path: README.md
 - confidence: cited
   path: crates/spindle-cli/src/cli.rs
 - confidence: cited
@@ -21,15 +25,25 @@ scope:
   path: crates/spindle-cli/src/serve.rs
 - confidence: inferred
   path: crates/spindle-cli/src/ticks.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/fixtures/adversary-w46-u1/domains/clock.yaml
+- confidence: cited
+  path: crates/spindle-cli/tests/fixtures/adversary-w46-u1/system.yaml
 - confidence: inferred
   path: crates/spindle-cli/tests/spindle-cli
 - confidence: inferred
   path: crates/spindle-control/tests
+- confidence: cited
+  path: crates/spindle-docs/src/status.rs
+- confidence: cited
+  path: website/data/status.json
 - confidence: inferred
   path: website/docs/examples/rally.md
 - confidence: inferred
   path: website/docs/reference/cli.md
-revision: 13
+- confidence: cited
+  path: website/docs/status.md
+revision: 15
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T15:49:26Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-29T15:49:26Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"review_outcome":9}}}
@@ -195,3 +209,16 @@ the story or the tree) or **inferred**.
   `story:deploy-launches-any-model` (`component.rs`, depends on this story); wave 44 U3 shares only
   `CHANGELOG.md` and `AGENTS.md` — cited
 
+## Delivered
+
+Wave 46, unit U1, merged into wave/46 at 84312db85 (unit 140e7b7ae, adversary merge 3a8296f20 of d38d5d3db, round 2 6a4484d8e and 8962ff125). The adversary's red cases: a binding missing two context fields named only the first; `field_value` took any JSON for a non-String field (`true` for an Integer); a refused tick filled the dead-letter store once a second.
+
+Changed from the plan, during the wave:
+
+- D2: one stderr line per binding names each field without a value, each with its variable (`ticks::Missing` holds `fields`).
+- D1: a value is checked against its field's type through `spindle_kernel::admits`, as a command's input is; a value of another type counts as unset, its line naming the type.
+- D3: `ticks::wait` takes the next deadline (`Option<Instant>`), not the host, so its case stays pure; extra helpers `start_hosted`, `NotStarted`, `environment`, `Mode::of`.
+- D6: a tick turn prints its escalated and unkept commands as a request turn does (`serve::not_taken`).
+- A refused tick is still kept as a dead letter, as `website/docs/concepts/components-and-bindings.md` says and spindle-host's `adv_w31_u8` case asserts; the adversary's case asserts that contract. Whether refused ticks should fill the store is a later story.
+- `README.md` and the status page (`crates/spindle-docs/src/status.rs`, regenerated) lost the sentence that no `run` fires a periodic binding; `website/docs/examples/rally.md` says a split run with the setting ticks on its own clock.
+- Not taken: `Host::run_due` stops at the first failing tick (pre-existing), and the served loop's seed step prints its escalations on the next request (pre-existing).

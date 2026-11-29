@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T17:08:03Z",
+  "actor": "human:operator",
+  "artifact": "story:periodic-bindings-in-run",
+  "kind": "story",
+  "revision": 15,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w46-ticks at 8962ff125: the adversary's 9 cases (adversary_w46_u1), 3 red on the unit; 2 green after round 2, the third rewritten to the documented dead-letter contract; spindle-cli, spindle-host, spindle-control 1233 run, 1229 passed, 3 failing only for an unbuilt UI. Local gate on wave/46 at 1813bc749: task check exit 0 (2544 tests passed, 26.7 s of 120 s), check:postgres 221 passed (59.4 s of 100 s, slowest 13.3 s of 15 s), postgres lane scripts 38 and 21 cases, check:vm 99 passed (22.6 s of 120 s)."
+  }
+}

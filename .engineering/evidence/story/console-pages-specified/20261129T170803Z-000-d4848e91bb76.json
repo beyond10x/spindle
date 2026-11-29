@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T17:08:03Z",
+  "actor": "human:operator",
+  "artifact": "story:console-pages-specified",
+  "kind": "story",
+  "revision": 14,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w46-console at f75883079: the adversary's red case (the schema accepting error values outside the label's enum) red then green; console_pages and adversary_w46_u2 20 passed; observe domain validates, no drift, both console fixtures valid. Local gate on wave/46 at 1813bc749: task check exit 0 (2544 tests passed, 26.7 s of 120 s), check:postgres 221 passed (59.4 s of 100 s, slowest 13.3 s of 15 s), postgres lane scripts 38 and 21 cases, check:vm 99 passed (22.6 s of 120 s)."
+  }
+}
