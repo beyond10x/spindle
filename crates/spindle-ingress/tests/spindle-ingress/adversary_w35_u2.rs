@@ -73,9 +73,11 @@ fn the_families_fixture_validates_against_the_generated_schema() {
         fixture["families"].as_array().map(Vec::len),
         // story:store-and-kernel-durations adds the decision, store read and store append
         // families to the 18 the vocabulary story specified; story:admission-durations the
-        // admission gauge.
-        Some(22),
-        "the 18 existing families, the 3 duration families and the admission gauge"
+        // admission gauge; story:view-read-families the view reads, their durations and the
+        // rows they returned.
+        Some(25),
+        "the 18 existing families, the 3 duration families, the admission gauge and the 3 view \
+         families"
     );
 }
 

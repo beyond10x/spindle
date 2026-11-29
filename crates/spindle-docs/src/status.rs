@@ -219,14 +219,14 @@ pub const CAPABILITIES: &[Capability] = &[
     shipped(
         "Targets",
         "QEMU microvm launcher",
-        "A library launcher: one qemu-system-x86_64 -M microvm per instance with KVM, without root. Its tests run on a host with /dev/kvm (task check:vm), not in CI.",
+        "A library launcher: one qemu-system-x86_64 -M microvm per instance with KVM, without root. Its tests run with task check:vm on a host with /dev/kvm, and in the Firecracker VM CI job, which is not a required check.",
         "/docs/concepts/deployment-targets",
         "crates/spindle-qemu/tests/spindle-qemu/microvm.rs::a_qemu_microvm_instance_boots_and_runs_b10x_spindle",
     ),
     shipped(
         "Targets",
         "Firecracker launcher",
-        "A library launcher: Firecracker VMs on a bridge inside a user and network namespace, without root. Its tests need /dev/kvm, the Firecracker binary and a guest kernel (task check:vm), not in CI.",
+        "A library launcher: Firecracker VMs on a bridge inside a user and network namespace, without root. Its tests need /dev/kvm, the Firecracker binary and a guest kernel: task check:vm fetches the pinned release and vmlinux (task vm:firecracker) and runs them, on a host with /dev/kvm and in the Firecracker VM CI job, which is not a required check.",
         "/docs/concepts/deployment-targets",
         "crates/spindle-firecracker/tests/spindle-firecracker/firecracker.rs::a_firecracker_instance_boots_and_runs_b10x_spindle",
     ),
@@ -373,7 +373,7 @@ pub const CAPABILITIES: &[Capability] = &[
     shipped(
         "Rally",
         "Three microVMs",
-        "Each rally component in its own microVM, one b10x-spindle play per VM in its per-component mode, joined by TCP channels across the VM network, plays a match to a winner; one placement (examples/rally/placement.toml) runs on QEMU and on Firecracker. Its tests run on a host with /dev/kvm (task check:vm), not in CI.",
+        "Each rally component in its own microVM, one b10x-spindle play per VM in its per-component mode, joined by TCP channels across the VM network, plays a match to a winner; one placement (examples/rally/placement.toml) runs on QEMU and on Firecracker. Its tests run with task check:vm on a host with /dev/kvm, and in the Firecracker VM CI job, which is not a required check.",
         "/docs/examples/rally",
         "crates/spindle-qemu/tests/spindle-qemu/rally.rs::a_match_between_three_qemu_microvms_ends_with_a_winner",
     ),

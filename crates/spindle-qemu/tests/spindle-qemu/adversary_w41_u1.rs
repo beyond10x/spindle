@@ -6,8 +6,9 @@
 //! the step loses its 120 s bound (`scripts/within.sh 120`) or gains `--fail-fast`, which stops the
 //! run at the first failure: on a host without Firecracker that is a Firecracker case, and the
 //! QEMU results are lost, the defect the story was written for. The case here runs `task check:vm`
-//! with a `cargo` stub, as that case does, and checks the step's whole command line, as the story
-//! decided it, and the bound it runs under. It boots no VM and needs no KVM.
+//! with a `cargo` stub and an `sh` stub that fetches no Firecracker, as that case does, and checks
+//! the step's whole command line, as the story decided it, and the bound it runs under. It boots no
+//! VM, needs no KVM and makes no network call.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -71,6 +72,17 @@ fn test_step(task: &Path, root: &Path) -> TestStep {
     .expect("the cargo stub");
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
         .expect("the cargo stub is executable");
+    // `vm:firecracker` fetches over the network; `sh` skips its script and runs every other one.
+    let sh = bin.join("sh");
+    std::fs::write(
+        &sh,
+        "#!/bin/sh\n\
+         [ \"$1\" = scripts/firecracker-fetch.sh ] && exit 0\n\
+         exec /bin/sh \"$@\"\n",
+    )
+    .expect("the sh stub");
+    std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755))
+        .expect("the sh stub is executable");
     let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     )))

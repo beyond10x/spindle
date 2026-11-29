@@ -4,8 +4,8 @@
 //! The cases here run this crate's test binary on VM cases with the ignored ones included
 //! (`--include-ignored`, output captured by the test harness, as `cargo nextest run --run-ignored
 //! all` in `task check:vm` runs each case), with no guest binaries and a `cargo` stub that leaves a
-//! marker when it runs; others run `task check:vm` with a `cargo` stub and read its test step. They
-//! boot no VM and need no KVM.
+//! marker when it runs; others run `task check:vm` with a `cargo` stub and an `sh` stub that fetches
+//! no Firecracker, and read its test step. They boot no VM, need no KVM and make no network call.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -130,18 +130,29 @@ fn workspace_root() -> PathBuf {
         .expect("the workspace root")
 }
 
-/// What the test step of `task check:vm` (`cargo nextest run`, not its `--no-run` build) sees,
-/// with `cargo` a stub that builds and runs nothing, and `caller` the caller's own
-/// `SPINDLE_GUEST_BIN_DIR`, if any: its `SPINDLE_GUEST_BIN_DIR` and its arguments.
-fn check_vm_tests_read(
-    task_dir: &std::path::Path,
-    caller: Option<&std::path::Path>,
-) -> (String, Vec<String>) {
+/// What the test step of `task check:vm` (`cargo nextest run`, not its `--no-run` build) sees:
+/// the three variables that point it at its binaries and its arguments, and the arguments
+/// each call of the fetch script gave it, one line per call.
+struct TestStep {
+    guest_bin_dir: String,
+    firecracker: String,
+    kernel: String,
+    argv: Vec<String>,
+    fetched: Vec<String>,
+}
+
+/// Runs `task check:vm` with `cargo` a stub that builds and runs nothing and `sh` a stub that
+/// fetches nothing (`scripts/firecracker-fetch.sh` is recorded and not run, so this case makes no
+/// network call; every other `sh` runs), and `caller` the caller's own directory, if any, named in
+/// `SPINDLE_GUEST_BIN_DIR` and, as `<caller>/firecracker` and `<caller>/vmlinux`, in
+/// `SPINDLE_FIRECRACKER` and `SPINDLE_FIRECRACKER_KERNEL`.
+fn check_vm_tests_read(task_dir: &std::path::Path, caller: Option<&std::path::Path>) -> TestStep {
     let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
     let bin = scratch.path().join("bin");
     std::fs::create_dir(&bin).expect("the stub directory");
     let seen = scratch.path().join("seen");
     let argv = scratch.path().join("argv");
+    let fetched = scratch.path().join("fetched");
     let stub = bin.join("cargo");
     std::fs::write(
         &stub,
@@ -149,7 +160,8 @@ fn check_vm_tests_read(
             "#!/bin/sh\n\
              if [ \"$1\" = nextest ] && [ \"$2\" = run ]; then\n\
              \x20   case \" $* \" in *' --no-run '*) exit 0 ;; esac\n\
-             \x20   printf '%s' \"${{SPINDLE_GUEST_BIN_DIR-unset}}\" > '{}'\n\
+             \x20   printf '%s\\n%s\\n%s\\n' \"${{SPINDLE_GUEST_BIN_DIR-unset}}\" \
+             \"${{SPINDLE_FIRECRACKER-unset}}\" \"${{SPINDLE_FIRECRACKER_KERNEL-unset}}\" > '{}'\n\
              \x20   printf '%s\\n' \"$@\" > '{}'\n\
              fi\n\
              exit 0\n",
@@ -160,6 +172,22 @@ fn check_vm_tests_read(
     .expect("the cargo stub");
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
         .expect("the cargo stub is executable");
+    let sh = bin.join("sh");
+    std::fs::write(
+        &sh,
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = scripts/firecracker-fetch.sh ]; then\n\
+             \x20   printf '%s\\n' \"$*\" >> '{}'\n\
+             \x20   exit 0\n\
+             fi\n\
+             exec /bin/sh \"$@\"\n",
+            fetched.display()
+        ),
+    )
+    .expect("the sh stub");
+    std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755))
+        .expect("the sh stub is executable");
     let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
@@ -172,9 +200,14 @@ fn check_vm_tests_read(
         .arg(root.join("Taskfile.yml"))
         .arg("check:vm")
         .env("PATH", path)
-        .env_remove("SPINDLE_GUEST_BIN_DIR");
+        .env_remove("SPINDLE_GUEST_BIN_DIR")
+        .env_remove("SPINDLE_FIRECRACKER")
+        .env_remove("SPINDLE_FIRECRACKER_KERNEL");
     if let Some(caller) = caller {
-        command.env("SPINDLE_GUEST_BIN_DIR", caller);
+        command
+            .env("SPINDLE_GUEST_BIN_DIR", caller)
+            .env("SPINDLE_FIRECRACKER", caller.join("firecracker"))
+            .env("SPINDLE_FIRECRACKER_KERNEL", caller.join("vmlinux"));
     }
     let output = command.output().expect("task runs");
     assert!(
@@ -191,8 +224,22 @@ fn check_vm_tests_read(
             String::from_utf8_lossy(&output.stderr)
         )
     });
-    let argv = std::fs::read_to_string(&argv).expect("the test step's arguments");
-    (seen, argv.lines().map(str::to_owned).collect())
+    let mut seen = seen.lines().map(str::to_owned);
+    let mut next = || seen.next().expect("the stub wrote three variables");
+    let lines = |path: &std::path::Path| -> Vec<String> {
+        std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    };
+    TestStep {
+        guest_bin_dir: next(),
+        firecracker: next(),
+        kernel: next(),
+        argv: lines(&argv),
+        fetched: lines(&fetched),
+    }
 }
 
 /// `story:vm-tests-under-the-runner-budget`: `task check:vm` runs the VM tests of both launchers
@@ -204,7 +251,7 @@ fn check_vm_runs_the_vm_tests_under_nextest_on_the_default_profile() {
         eprintln!("skipped: no `task` on PATH");
         return;
     };
-    let (_, argv) = check_vm_tests_read(&task_dir, None);
+    let argv = check_vm_tests_read(&task_dir, None).argv;
     let shown = argv.join(" ");
     assert_eq!(
         argv.get(..2),
@@ -234,27 +281,57 @@ fn check_vm_runs_the_vm_tests_under_nextest_on_the_default_profile() {
 /// caller with `SPINDLE_GUEST_BIN_DIR` set (what the Firecracker test docs told users to do
 /// before this change) gets a fresh build in one place and VM tests that boot whatever is in
 /// another, or skip (the four QEMU adversary cases) when nothing is there.
+///
+/// `story:firecracker-vm-cases-measured`: the same holds for the Firecracker binary and kernel
+/// `task vm:firecracker` fetches from `scripts/firecracker-pins` into `target/firecracker`:
+/// `SPINDLE_FIRECRACKER` and `SPINDLE_FIRECRACKER_KERNEL` name them whatever the caller set.
 #[test]
 fn check_vm_points_the_tests_at_the_binaries_it_built_whatever_the_caller_set() {
     let Some(task_dir) = on_path("task") else {
         eprintln!("skipped: no `task` on PATH");
         return;
     };
-    let built = workspace_root()
+    let root = workspace_root();
+    let built = root
         .join("target")
         .join(spindle_qemu::GUEST_TARGET)
         .join("release");
-    assert_eq!(
-        PathBuf::from(check_vm_tests_read(&task_dir, None).0),
-        built,
-        "without a caller's SPINDLE_GUEST_BIN_DIR"
-    );
+    let fetched = root.join("target/firecracker");
     let elsewhere = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
-    assert_eq!(
-        PathBuf::from(check_vm_tests_read(&task_dir, Some(elsewhere.path())).0),
-        built,
-        "with the caller's SPINDLE_GUEST_BIN_DIR={}: the VM tests read a directory the build did \
-         not write",
-        elsewhere.path().display()
-    );
+    for (caller, which) in [
+        (None, "without a caller's value".to_owned()),
+        (
+            Some(elsewhere.path()),
+            format!(
+                "with the caller's values under {}: the VM tests read files the task did not write",
+                elsewhere.path().display()
+            ),
+        ),
+    ] {
+        let step = check_vm_tests_read(&task_dir, caller);
+        assert_eq!(
+            PathBuf::from(&step.guest_bin_dir),
+            built,
+            "SPINDLE_GUEST_BIN_DIR, {which}"
+        );
+        assert_eq!(
+            PathBuf::from(&step.firecracker),
+            fetched.join("firecracker"),
+            "SPINDLE_FIRECRACKER, {which}"
+        );
+        assert_eq!(
+            PathBuf::from(&step.kernel),
+            fetched.join("vmlinux"),
+            "SPINDLE_FIRECRACKER_KERNEL, {which}"
+        );
+        assert_eq!(
+            step.fetched,
+            [
+                "scripts/firecracker-fetch.sh scripts/firecracker-pins target/firecracker",
+                "scripts/firecracker-fetch.sh --check scripts/firecracker-pins target/firecracker",
+            ],
+            "task check:vm does not fetch the pinned Firecracker and kernel into target/firecracker \
+             and check them after its test step, {which}"
+        );
+    }
 }

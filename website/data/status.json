@@ -151,14 +151,14 @@
     },
     {
       "area": "Targets",
-      "detail": "A library launcher: one qemu-system-x86_64 -M microvm per instance with KVM, without root. Its tests run on a host with /dev/kvm (task check:vm), not in CI.",
+      "detail": "A library launcher: one qemu-system-x86_64 -M microvm per instance with KVM, without root. Its tests run with task check:vm on a host with /dev/kvm, and in the Firecracker VM CI job, which is not a required check.",
       "href": "/docs/concepts/deployment-targets",
       "label": "QEMU microvm launcher",
       "status": "shipped"
     },
     {
       "area": "Targets",
-      "detail": "A library launcher: Firecracker VMs on a bridge inside a user and network namespace, without root. Its tests need /dev/kvm, the Firecracker binary and a guest kernel (task check:vm), not in CI.",
+      "detail": "A library launcher: Firecracker VMs on a bridge inside a user and network namespace, without root. Its tests need /dev/kvm, the Firecracker binary and a guest kernel: task check:vm fetches the pinned release and vmlinux (task vm:firecracker) and runs them, on a host with /dev/kvm and in the Firecracker VM CI job, which is not a required check.",
       "href": "/docs/concepts/deployment-targets",
       "label": "Firecracker launcher",
       "status": "shipped"
@@ -305,7 +305,7 @@
     },
     {
       "area": "Rally",
-      "detail": "Each rally component in its own microVM, one b10x-spindle play per VM in its per-component mode, joined by TCP channels across the VM network, plays a match to a winner; one placement (examples/rally/placement.toml) runs on QEMU and on Firecracker. Its tests run on a host with /dev/kvm (task check:vm), not in CI.",
+      "detail": "Each rally component in its own microVM, one b10x-spindle play per VM in its per-component mode, joined by TCP channels across the VM network, plays a match to a winner; one placement (examples/rally/placement.toml) runs on QEMU and on Firecracker. Its tests run with task check:vm on a host with /dev/kvm, and in the Firecracker VM CI job, which is not a required check.",
       "href": "/docs/examples/rally",
       "label": "Three microVMs",
       "status": "shipped"

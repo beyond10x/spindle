@@ -65,7 +65,9 @@ command; `command.<CommandName>.decision.duration_us`, its decision with the sto
 (`Record::Decided`); `store.<EntityName>.read.duration_us` and
 `store.<EntityName>.append.duration_us`, each load or scan and each write landed of an entity the
 component owns, and `event.<EventName>.append.duration_us`, each event appended by a write
-without a row (`Record::Stored`, timed in `CountingStore`).
+without a row (`Record::Stored`, timed in `CountingStore`). Each view whose source entity the
+component owns has `view.<ViewName>.<answered|refused>`, `view.<ViewName>.rows_returned` and the
+histogram `view.<ViewName>.duration_us`, measured by the source `view` (`Record::Viewed`).
 
 ## 3. Telemetry: from instance to control
 
@@ -304,12 +306,12 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   vocabulary has its cardinality bounded by the model. The series of a request to the console
   (their `kind` is `console` where the family has that label) hold values Spindle defines in two
   labels whose values otherwise come from the specification: `route` holds the console's own path
-  and `operation` holds `<METHOD> <path>`. The 22 families specified with the vocabulary
+  and `operation` holds `<METHOD> <path>`. The 25 families specified with the vocabulary
   (`story:observe-label-vocabulary`) keep their own labels, and
   `spindle_http_request_duration_seconds` carries `domain`, `kind` and `name` beside its own
   `method` and `route` (`story:request-histogram-operation-labels`). Some of their labels hold
   values Spindle defines, not the model: `carried`, `class`, `counted`, `failure`, `method`,
-  `mode`, `refusal`, `retried`, `source`, `status_class` and `timed`.
+  `mode`, `refusal`, `result`, `retried`, `source`, `status_class` and `timed`.
 - **The decision and the store are timed apart from the command**
   (`story:store-and-kernel-durations`). `spindle_command_decision_duration_seconds` exposes the
   catalogue's `command.<CommandName>.decision.duration_us`; `spindle_store_read_duration_seconds`
@@ -333,6 +335,24 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   (`admit_timed`, kept by `Reader::admission_durations`); a host opened through `Host::new`,
   `Host::supplied` or `Host::admitted` keeps no duration and writes no sample. A gauge rather than
   a histogram: each series would hold one observation and never move.
+- **Each view read is counted and timed, with the rows it returned** (`story:view-read-families`).
+  Three families at level `view`, labelled `component`, `domain`, `kind` (`view`) and `name`:
+  `spindle_view_reads_total` (and `result`, `answered` or `refused`) exposes the catalogue's
+  `view.<ViewName>.answered` and `view.<ViewName>.refused`; `spindle_view_read_duration_seconds`
+  its `view.<ViewName>.duration_us`, every read answered or refused; and
+  `spindle_view_rows_returned_total`, unit `rows`, its `view.<ViewName>.rows_returned`: the rows
+  of each answered page, not its total, a one-row read 1 when found and 0 when absent. A read
+  counts on the component that owns the view's source, where `Host::view`, `Host::listed_with` or
+  `Reader::listed_with` records it once per call (`Record::Viewed`, `Sink::viewed`); `list` and
+  `list_with` read through `listed_with`, and the reader's position retries stay one read. A read
+  is refused when the view is found and the read then fails; a read of a view the run does not
+  have (`NoView`) is not counted, nor a request whose query value does not parse, which the
+  ingress refuses 400 before the host reads. `rows_returned` counts the rows the host's read
+  returned, which a `single`-form route then answers as one. The runtime's own reads are not
+  client reads: `play` and a deployed component read `MatchState` on each tick through
+  `Host::view_uncounted`, which counts nothing. The rows are a counter, not a histogram: every histogram holds
+  microseconds, and a rows histogram would change what `HistogramValue.sum_us` means on the wire.
+  Each view adds one histogram and three counters to a frame, within `FRAME_LIMIT`'s derivation.
 - **The topology is derived, never authored**: from the loaded specifications and the routes the
   ingress serves. A `contains` edge carries no traffic. Node ids are unique within one
   specification's topology: `ingress`; the specification by its system identifier prefixed by
