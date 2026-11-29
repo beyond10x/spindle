@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:firecracker-vm-cases-measured
 kind: story
-status: active
+status: implemented
 title: A CI job runs the Firecracker VM cases and measures them
 relations:
 - serves: vision:spindle
@@ -19,18 +19,29 @@ scope:
   path: crates/spindle-docs/src/status.rs
 - confidence: inferred
   path: crates/spindle-firecracker/tests
+- confidence: cited
+  path: crates/spindle-firecracker/tests/spindle-firecracker/adversary.rs
+- confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/adversary_w41_u1.rs
+- confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/guest_binaries.rs
 - confidence: inferred
   path: scripts
+- confidence: cited
+  path: scripts/firecracker-fetch.test.sh
+- confidence: cited
+  path: scripts/gate-scripts.adversary-test.sh
 - confidence: cited
   path: website/data/status.json
 - confidence: cited
   path: website/docs/examples/rally.md
 - confidence: cited
   path: website/docs/status.md
-revision: 11
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T08:20:30Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":6}}}
 - {from: "proposed", to: "active", at: "2026-11-29T08:20:30Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":6}}}
+- {from: "active", to: "implemented", at: "2026-11-29T10:23:26Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":2,"review_outcome":7}}}
 ---
 # A CI job runs the Firecracker VM cases and measures them
 
@@ -140,3 +151,16 @@ the tree) or **inferred** (a reading that could be wrong).
   workflow line outside the postgres job — step 2, unproven
 - **Unknown until one run:** nested KVM for Firecracker on the runner, `Kernel::discover` on the
   runner's kernel, `musl-tools` for `ring` and `libsqlite3-sys` in the musl build
+
+## Delivered
+
+Wave 42, unit U2, merged into wave/42 at c5a59bfe6 (unit 4bc2e0c29, adversary merge 80feb53d2 of 99428866b, round 2 4208b1f71). The adversary's red case: a failed Firecracker fetch stopped `check:vm` before its test step, so no QEMU case ran.
+
+Changed from the plan, during the wave:
+
+- `vm:firecracker` runs with `ignore_error`. `firecracker-fetch.sh --check` after the test step fails `check:vm` when the pinned files are missing or wrong, and writes nothing.
+- The pins are Firecracker v1.18.0 and the kernel `vmlinux-6.18.62` from Firecracker's CI files; the older `v1.x/` CI folders stop at v1.15.
+- The rally ceiling case's guest memory is 384 MiB: the guest initramfs grew to 44.8 MiB, past the old 192 MiB.
+- The deep-state-path drop case keeps the namespace open while it looks for leftover processes; it failed in 1 of 6 full runs before.
+- Outside the planned scope: the spindle-qemu cases that run `task check:vm` stub the fetch, so the normal test step makes no network call and does not rewrite `target/firecracker` under running VM cases.
+- On this host all 24 Firecracker cases pass; the CI job's first run is on the wave's pull request.
