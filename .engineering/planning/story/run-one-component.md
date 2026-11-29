@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:run-one-component
 kind: story
-status: active
+status: implemented
 title: run --component runs one component of any specification in its own process
 relations:
 - serves: vision:spindle
@@ -61,10 +61,11 @@ scope:
   path: website/docs/examples/rally.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T11:56:23Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-29T11:56:23Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "active", to: "implemented", at: "2026-11-29T16:26:09Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":2,"review_outcome":8}}}
 ---
 # run --component runs one component of any specification in its own process
 
