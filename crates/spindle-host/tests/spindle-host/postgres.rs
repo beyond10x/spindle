@@ -12,7 +12,7 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use spindle_host::{Host, ManualClock, Stores};
@@ -114,15 +114,22 @@ fn a_reader_counts_a_set_removal_whole() {
     purge_counted_whole(host(4), 3, 30);
 }
 
-/// 500 loans held, where the memory store's case holds 20,000: a reset writes each loan in a
-/// commit of its own, so 2,000 took most of the case's 33 to 58 s on a 4-CPU runner
-/// (`story:postgres-lane-margin`). A read of the members that read or copied every loan would
-/// still cost a write several times its own time.
+/// 200 loans held, where the memory store's case holds 20,000: a reset writes each loan in a
+/// commit of its own, about 3.3 ms a loan, so 2,000 took most of the case's 33 to 58 s on a
+/// 4-CPU runner (`story:postgres-lane-margin`), and 200 take under 1 s. Each command is a round
+/// trip whose time follows the runner's load, so the reset and the blocks of commands share one
+/// deadline of [`SMALL_VIEW_WITHIN`], inside the lane's 15 s a test (0.33.0's pull request: 15.7
+/// s with 500 loans and no deadline; `story:small-view-writer-test-within-lane-bound`). A write
+/// that copied every loan while a read ran cost 4 to 5 times its own time here at 200 loans, at
+/// the comparison's bound, and 5 to 6 times at 500 (2026-11-29).
 #[test]
 #[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
 fn reading_a_small_view_does_not_make_the_writer_pay() {
-    small_view_not_paid_for(host(4), 500);
+    small_view_not_paid_for(host(4), 200, SMALL_VIEW_WITHIN);
 }
+
+/// The deadline of [`reading_a_small_view_does_not_make_the_writer_pay`], from its start.
+const SMALL_VIEW_WITHIN: Duration = Duration::from_secs(8);
 
 #[test]
 #[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
