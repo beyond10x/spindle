@@ -93,11 +93,12 @@ fn relative_to_the_crate(dir: &Path) -> PathBuf {
 
 /// Every case of this file that hands a child a port, in order: on Linux the `n`-th listens on
 /// `127.53.2.<n>`.
-const CASES: [&str; 4] = [
+const CASES: [&str; 5] = [
     "a_child_binds_its_case_host_while_the_port_is_held",
     "a_match_between_three_processes_ends_with_a_winner",
     "a_component_process_without_its_peers_is_refused",
     "a_component_process_reports_telemetry_when_given_an_endpoint",
+    "play_component_serves_on_the_inherited_listeners",
 ];
 
 /// The loopback host the processes of `case` listen on: its own on Linux, `127.0.0.1` elsewhere.
@@ -598,4 +599,191 @@ fn a_component_process_reports_telemetry_when_given_an_endpoint() {
     );
     drop(ball);
     west.stop().expect("the player stops");
+}
+
+/// The path of the first view `component`'s ingress serves with `GET`, each path variable
+/// `key`.
+fn view_path(component: &str, key: &str) -> String {
+    let loaded = spindle_spec::load(&spec()).expect("rally compiles");
+    let surface = spindle_ingress::Surface::new(&loaded.ir, &[component.to_owned()], None)
+        .expect("the component's surface");
+    let route = surface
+        .routes()
+        .iter()
+        .find(|route| {
+            route.operation.kind() == "view"
+                && route.method.as_str().eq_ignore_ascii_case("get")
+                && route.unserved().is_none()
+        })
+        .unwrap_or_else(|| panic!("{component} serves no view"));
+    route
+        .path
+        .split('/')
+        .map(|segment| {
+            if segment.starts_with('{') {
+                key
+            } else {
+                segment
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Sends `GET path` with `token` on `stream`, a connection to an ingress.
+fn ask(stream: &mut TcpStream, path: &str, token: &str) {
+    let port = stream.peer_addr().expect("connected").port();
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\n\
+         Connection: close\r\n\r\n"
+    )
+    .expect("the request is written");
+}
+
+/// Everything `stream` answers until it closes, waiting at most `within` for each read.
+fn answer_on(mut stream: TcpStream, within: Duration) -> String {
+    stream
+        .set_read_timeout(Some(within))
+        .expect("a read timeout");
+    let mut answer = String::new();
+    let _ = std::io::Read::read_to_string(&mut stream, &mut answer);
+    answer
+}
+
+/// story:control-binds-instance-listeners D5: `play --component` started with a link listener and
+/// an ingress handed over (`SPINDLE_LISTEN_FD`, `SPINDLE_INGRESS_FD`) serves on those very
+/// sockets. The test binds both and lets its own copies go with the handover, so nothing but the
+/// child can serve their addresses, and a child that bound them itself would fail on the copies it
+/// inherited. A view is asked on the ingress before the launch and waits in the socket's backlog
+/// until the child answers it; the two players, `play --component` processes of their own, link
+/// with the table at the handed link listener, which the table waits for before it opens the
+/// match, and the view then answers the open match. A socket listening elsewhere than the
+/// planned address is refused, naming the descriptor and both addresses.
+#[test]
+fn play_component_serves_on_the_inherited_listeners() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let host = host_of("play_component_serves_on_the_inherited_listeners");
+    let ports = ports("play_component_serves_on_the_inherited_listeners", 2);
+    let token = "inherited-ingress-token";
+    let ingress = TcpListener::bind((host, 0)).expect("the ingress binds");
+    let link = TcpListener::bind((host, 0)).expect("the link listener binds");
+    let ingress_address = ingress.local_addr().expect("bound");
+    let link_address = link.local_addr().expect("bound");
+    let players = ["rally-player-west", "rally-player-east"]
+        .into_iter()
+        .zip(ports.addresses.iter().copied())
+        .collect::<Vec<_>>();
+    let path = view_path("rally-table", "rally");
+    let mut early = TcpStream::connect(ingress_address).expect("the ingress takes a connection");
+    ask(&mut early, &path, token);
+
+    let mut launcher = ProcessLauncher::new(dir.path().join("consoles"));
+    let mut playing = plan(
+        "rally-table",
+        link_address,
+        players
+            .iter()
+            .map(|(player, address)| Peer {
+                component: (*player).to_owned(),
+                address: *address,
+            })
+            .collect(),
+    );
+    playing.settings = vec![
+        ("ingress".to_owned(), ingress_address.to_string()),
+        ("ingress_token".to_owned(), token.to_owned()),
+    ];
+    // A match that lasts while the test reads its view.
+    let mut args = play_arguments("laptop-processes.toml");
+    for (flag, value) in [("--target-score", "1000"), ("--speed", "1")] {
+        let at = args
+            .iter()
+            .position(|argument| argument == flag)
+            .unwrap_or_else(|| panic!("{flag} is among the play arguments"));
+        args[at + 1] = value.to_owned();
+    }
+    let artifact = Artifact::HostBinary {
+        path: PathBuf::from(env!("CARGO_BIN_EXE_b10x-spindle")),
+        args,
+    };
+    playing.artifact = artifact.clone();
+    launcher.hand(&playing.instance_id, link, Some(ingress));
+    let mut table = launcher.launch(&playing).expect("the instance starts");
+    let _players = players
+        .iter()
+        .map(|(player, address)| {
+            let mut playing = plan(
+                player,
+                *address,
+                vec![Peer {
+                    component: "rally-table".to_owned(),
+                    address: link_address,
+                }],
+            );
+            playing.artifact = artifact.clone();
+            launcher.launch(&playing).expect("the player starts")
+        })
+        .collect::<Vec<_>>();
+
+    let deadline = Instant::now() + START_WITHIN;
+    let answer = answer_on(early, START_WITHIN);
+    assert!(
+        answer.starts_with("HTTP/1.1 200") || answer.starts_with("HTTP/1.1 404"),
+        "the view at {path}, asked before the launch on the handed ingress, answered {answer:?}:\n{}",
+        console(table.as_ref())
+    );
+    let opened = |console: &str| {
+        lines(console).iter().any(|line| {
+            line.get("ran") == Some(&json!("rally.table.OpenMatch"))
+                && line.get("cause") == Some(&json!("submitted"))
+        })
+    };
+    while !opened(&console(table.as_ref())) {
+        assert!(
+            Instant::now() < deadline
+                && table
+                    .wait(Duration::from_millis(20))
+                    .expect("observable")
+                    .is_none(),
+            "the table did not open the match, which it does once both players linked at the \
+             handed link listener:\n{}",
+            console(table.as_ref())
+        );
+    }
+    let mut late = TcpStream::connect(ingress_address).expect("the ingress takes a connection");
+    ask(&mut late, &path, token);
+    let answer = answer_on(late, deadline.saturating_duration_since(Instant::now()));
+    assert!(
+        answer.starts_with("HTTP/1.1 200") && answer.contains("\"rally\""),
+        "the view at {path} answered {answer:?} once the match was open:\n{}",
+        console(table.as_ref())
+    );
+    table.stop().expect("the table stops");
+
+    let elsewhere = TcpListener::bind((host, 0)).expect("another listener binds");
+    let elsewhere_address = elsewhere.local_addr().expect("bound");
+    let refused = plan(
+        "rally-player-west",
+        link_address,
+        vec![Peer {
+            component: "rally-table".to_owned(),
+            address: ingress_address,
+        }],
+    );
+    launcher.hand(&refused.instance_id, elsewhere, None);
+    let mut west = launcher.launch(&refused).expect("the instance starts");
+    let exit = ended(
+        west.as_mut(),
+        deadline.saturating_duration_since(Instant::now()),
+    );
+    let text = console(west.as_ref());
+    assert!(exit.code.is_some_and(|code| code != 0), "{exit:?}:\n{text}");
+    for named in [
+        "SPINDLE_LISTEN_FD".to_owned(),
+        link_address.to_string(),
+        elsewhere_address.to_string(),
+    ] {
+        assert!(text.contains(&named), "the refusal names {named}:\n{text}");
+    }
 }

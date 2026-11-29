@@ -680,39 +680,106 @@ fn a_late_ingress_fails_naming_the_step_and_the_instance_states() {
     }
 }
 
-/// The port race of `free_address`, forced: the control process picks pad-0's ingress address by
-/// binding port 0 and letting it go, and another listener takes it before pad-0 binds it. Today
-/// that leaves the deployment without pad-0's ingress (pad-0 exits on the bind); the wait fails at
-/// its own deadline, naming pad-0's exit and the bind its console reports, not a nextest TIMEOUT.
-/// When the race is closed, this case becomes one where the deployment answers.
+/// Binds `address` from the test, as another process on the host could while an instance has not
+/// started serving it; the listener when the bind succeeded. A bind that fails fails with
+/// `AddrInUse`: anything else is not the collision the case forces.
+fn take(address: SocketAddr) -> Option<std::net::TcpListener> {
+    match std::net::TcpListener::bind(address) {
+        Ok(taken) => Some(taken),
+        Err(error) => {
+            assert_eq!(
+                error.kind(),
+                std::io::ErrorKind::AddrInUse,
+                "binding {address}: {error}"
+            );
+            None
+        }
+    }
+}
+
+/// The state of `instance` in `/api/deployment` now.
+fn state_of(control: &Control, instance: &str, deadline: &Deadline) -> String {
+    let answered = get(control, &with_token(control, "/api/deployment"), deadline);
+    assert_eq!(answered.status, 200, "{}", answered.body);
+    let deployment: Value = serde_json::from_str(&answered.body).expect("JSON");
+    states(&deployment)
+        .into_iter()
+        .find(|(id, _)| id == instance)
+        .map(|(_, state)| state)
+        .unwrap_or_else(|| panic!("{instance} is not listed: {deployment}"))
+}
+
+/// story:control-binds-instance-listeners: the port race of the former `free_address`, forced.
+/// The test binds pad-0's planned ingress address during pad-0's 1 s start delay; the control
+/// process holds that address bound until pad-0 takes the socket, so the bind fails (or, were
+/// the address free, succeeds), and in both cases the deployment answers through pad-0's own
+/// ingress and pad-0 is `Running`. Replaces
+/// `a_taken_ingress_address_fails_naming_the_exit_and_the_bind`, which asserted the race.
 #[test]
-fn a_taken_ingress_address_fails_naming_the_exit_and_the_bind() {
-    let deadline = Deadline::after(Duration::from_secs(3));
+fn a_taken_ingress_address_still_answers() {
+    let deadline = Deadline::start();
     let deployed = deploy(&placement(", start_after_ms = \"1000\"", ""));
-    let ingress = deployed
-        .control
-        .ingress("pad-0")
-        .expect("pad has an ingress");
-    let _taken = std::net::TcpListener::bind(ingress)
-        .expect("pad-0's ingress address is free until pad-0 binds it, a second after its start");
-    let waited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        until_ingress_answers(&deployed, "pad-0", &deadline)
-    }));
-    let took = deadline.elapsed();
-    let message = match waited {
-        Ok(body) => panic!("pad-0's ingress answered {body} on an address another listener holds"),
-        Err(payload) => panic_text(payload.as_ref()),
-    };
-    assert!(
-        took < Duration::from_secs(5),
-        "the wait failed after {took:?}: {message}"
-    );
-    for named in [
-        "waiting for pad-0's ingress",
-        "pad-0 is Exited",
-        "Address already in use",
-    ] {
-        assert!(message.contains(named), "{named:?} is not in: {message}");
+    let control = &deployed.control;
+    let ingress = control.ingress("pad-0").expect("pad has an ingress");
+    let _taken = take(ingress);
+    let own = until_ingress_answers(&deployed, "pad-0", &deadline);
+    let own: Value = serde_json::from_str(&own).expect("the instance answers JSON");
+    assert_eq!(own["rows"][0]["note_id"], "n-1", "{own:#}");
+    let state = state_of(control, "pad-0", &deadline);
+    assert_eq!(state, "Running", "{}", diagnosis(&deployed, "pad-0"));
+}
+
+/// Waits until shelf-0 has counted a `notes.shelf.ShelveNote`, which reaches it only over pad-0's
+/// link, in the control process's `/__spindle/metrics`, at most [`STARTUP`] and never past
+/// `deadline`.
+fn until_shelf_has_shelved(deployed: &Deployed, deadline: &Deadline) {
+    let control = &deployed.control;
+    let within = deadline.step(STARTUP);
+    loop {
+        let answered = get(
+            control,
+            &with_token(control, "/__spindle/metrics"),
+            &deadline.step(ANSWER),
+        );
+        assert_eq!(answered.status, 200, "{}", answered.body);
+        if sample_lines(&answered.body).iter().any(|line| {
+            of_family(line, "spindle_commands_total")
+                && label_value(line, "placement") == Some("shelf-0")
+                && command_count(line).is_some_and(|(command, _, value)| {
+                    command == "notes.shelf.ShelveNote" && value > 0
+                })
+        }) {
+            return;
+        }
+        if within.passed() {
+            panic!(
+                "waiting for shelf-0 to count notes.shelf.ShelveNote: none after {:?} in\n{}\n{}",
+                deadline.elapsed(),
+                answered.body,
+                diagnosis(deployed, "shelf-0")
+            );
+        }
+        within.pause();
+    }
+}
+
+/// story:control-binds-instance-listeners: the same race on a link address. The test binds
+/// shelf-0's planned link address during shelf-0's 1 s start delay; pad-0 still links with
+/// shelf-0, its seed note is shelved there, and the deployment answers.
+#[test]
+fn a_taken_link_address_still_links() {
+    let deadline = Deadline::start();
+    let deployed = deploy(&placement("", ", start_after_ms = \"1000\""));
+    let control = &deployed.control;
+    let link = control
+        .link_address("shelf-0")
+        .expect("shelf-0 has a link address");
+    let _taken = take(link);
+    until_shelf_has_shelved(&deployed, &deadline);
+    until_ingress_answers(&deployed, "pad-0", &deadline);
+    for instance in ["pad-0", "shelf-0"] {
+        let state = state_of(control, instance, &deadline);
+        assert_eq!(state, "Running", "{}", diagnosis(&deployed, instance));
     }
 }
 

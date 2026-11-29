@@ -61,6 +61,16 @@ are Spindle's releases.
 - The cases that run `task check:vm` with a `cargo` stub stub `sh` for
   `scripts/firecracker-fetch.sh` too, so they fetch nothing over the network
   (`story:firecracker-vm-cases-measured`).
+- `deploy` no longer loses an instance to a port another process takes between the control
+  process's choice of the address and the instance's bind. The control process binds each
+  instance's link listener and ingress itself and holds them until it launches the instance,
+  which gets them on descriptors 3 and 4 (`SPINDLE_LISTEN_FD`, `SPINDLE_INGRESS_FD`;
+  `ProcessLauncher::hand`, `spindle_target::inherited_listener`); an instance not run has its
+  listeners closed. `play --component` and the control tests' fixture serve on the handed
+  listeners (`Listener::serve_guarded`) and refuse one listening elsewhere than the planned
+  address, naming the descriptor and both addresses; started by hand, without the variables, they
+  bind as before. `control::a_taken_ingress_address_fails_naming_the_exit_and_the_bind` becomes
+  `control::a_taken_ingress_address_still_answers` (`story:control-binds-instance-listeners`).
 
 ## [0.35.0] - 2026-11-29
 

@@ -14,7 +14,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 use spindle_capability::Environment;
 use spindle_host::{Cause, Clock, Host, HostError, Report, rally};
-use spindle_target::{ENV_LISTEN, ENV_PEER_PREFIX, ENV_SETTING_PREFIX, env_name};
+use spindle_target::{
+    ENV_INGRESS_FD, ENV_LISTEN, ENV_LISTEN_FD, ENV_PEER_PREFIX, ENV_SETTING_PREFIX, env_name,
+};
 
 use crate::scaled::Scaled;
 use crate::{MATCH_STATE, OPEN_MATCH, REFUSED, SIGNALLED, signals};
@@ -126,7 +128,10 @@ fn linked(
         }
         None => None,
     };
-    let listener = TcpListener::bind(listen).with_context(|| format!("listening on {listen}"))?;
+    let listener = match inherited_listener(ENV_LISTEN_FD, listen)? {
+        Some(listener) => listener,
+        None => TcpListener::bind(listen).with_context(|| format!("listening on {listen}"))?,
+    };
     let ingress = ingress(host, component)?;
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
@@ -262,9 +267,19 @@ fn ingress(host: &Host, component: &str) -> Result<Option<spindle_ingress::Liste
         .with_context(|| format!("{variable} is set but {token_variable} is not"))?;
     let surface = spindle_ingress::Surface::new(host.ir(), &[component.to_owned()], None)
         .map_err(|error| anyhow!("the ingress of {component}: {error}"))?;
-    let listener = spindle_ingress::Listener::bind_guarded(address.port(), surface, &token)
-        .with_context(|| format!("serving the ingress of {component} on {address}"))?;
+    let listener = match inherited_listener(ENV_INGRESS_FD, address)? {
+        Some(socket) => spindle_ingress::Listener::serve_guarded(socket, surface, &token),
+        None => spindle_ingress::Listener::bind_guarded(address.port(), surface, &token),
+    }
+    .with_context(|| format!("serving the ingress of {component} on {address}"))?;
     Ok(Some(listener))
+}
+
+/// The listener the launcher handed this process on the descriptor named by `variable`, checked
+/// to listen at `planned`; `None` where it handed none, and the caller binds `planned` itself.
+fn inherited_listener(variable: &str, planned: SocketAddr) -> Result<Option<TcpListener>> {
+    spindle_target::inherited_listener(variable, planned)
+        .with_context(|| format!("taking the listener for {planned}"))
 }
 
 /// Answers every request waiting at `ingress` on `host`; a command a binding invoked on the way
