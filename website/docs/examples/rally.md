@@ -121,6 +121,16 @@ The processes print one JSON line per command they run. SIGINT or SIGTERM exits 
 `SPINDLE_TELEMETRY` set, each process sends its own counters as `spindle-telemetry/1` frames.
 `--speed` runs the match clock that many times faster than real time.
 
+`run --component <name>` (or `SPINDLE_COMPONENT`) starts a component the same way, with the same
+variables, for any specification, not only rally. It opens no match and fires no periodic binding:
+the match is driven through the table's ingress, which a component reached over the network serves
+at the setting `ingress` (`SPINDLE_SETTING_INGRESS`) with the token in `ingress_token`, and
+without which it exits 1. Send `OpenMatch` and then `Tick` commands there, and the `MatchState`
+view answers what a served `run` of the whole specification answers after the same commands. A
+request waits until every link is up, and each command is answered once everything it led to has
+run on every process. `--state`, `--scenario`, `--stdin` and the flags only a served run reads are
+refused with `--component` (exit 2).
+
 ## Three microVMs
 
 Each component also runs in its own microVM, one `b10x-spindle play` per VM in its per-component

@@ -80,6 +80,24 @@ are Spindle's releases.
   `Sender::unacknowledged_by_binding`, `Outbox::oldest`); `spindle_timer::Timer::pending_from`
   reads a binding's pending instant. `GET /__spindle/metrics/families` lists 32 families. A
   deployed run does not write them (`story:queue-families`).
+- `run --component <name>` (`SPINDLE_COMPONENT`) runs one component of any specification in its
+  own process, admitted on its own, its event bindings carried over `channel = tcp`, with the
+  launcher contract of `play --component`: `--listen` (`SPINDLE_LISTEN`), the peers at
+  `SPINDLE_PEER_<COMPONENT>`, `--link-within` (`SPINDLE_SETTING_LINK_WITHIN`), the listeners
+  handed at `SPINDLE_LISTEN_FD` and `SPINDLE_INGRESS_FD`, telemetry to `SPINDLE_TELEMETRY`, and a
+  component reached over the network serving its ingress at the setting `ingress` with
+  `ingress_token`; without that setting it exits 1 naming `SPINDLE_SETTING_INGRESS`. A request
+  waits until every link is up, and `GET /__spindle/ready` answers `503` with `"linking": true`
+  (`spindle.observe.Readiness` gains the optional `linking`) until then; however the run ends, a
+  request still waiting is answered `503`. No periodic binding fires; the store is a temporary
+  directory. A component with an external cause exits 1 naming each cause, before it listens:
+  `run --component` and `play --component` answer none yet. `--state`, `--scenario`, `--stdin`,
+  `--decisions`, `--answer-default`, `--drop-retries`, `--clock`, `--mint-seed` and every flag
+  only a served run reads but `--console` exit 2 with `--component`. `--link-within` and
+  `SPINDLE_SETTING_LINK_WITHIN` are checked only with `--component`, for `run` and `play`, and
+  ignored without it. A link that closes exits 1 naming the peer; SIGINT or SIGTERM exits 130 or
+  143. The set-up `play --component` and `run --component` share is one set of functions in
+  `component.rs` (`story:run-one-component`).
 
 ### Fixed
 
