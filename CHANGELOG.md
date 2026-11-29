@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-11-29
+
 ### Added
 
 - A served `run` and `run --component` fire the periodic bindings they host on the wall clock: the
