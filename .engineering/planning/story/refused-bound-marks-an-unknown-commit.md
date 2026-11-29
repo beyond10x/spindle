@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:refused-bound-marks-an-unknown-commit
 kind: story
-status: active
+status: implemented
 title: A request record marks a bound command whose commit is unknown
 relations:
 - serves: vision:spindle
@@ -39,10 +39,11 @@ scope:
   path: ui/src/api/types.ts
 - confidence: cited
   path: website/docs/concepts/observe.md
-revision: 10
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T00:52:56Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":4}}}
 - {from: "proposed", to: "active", at: "2026-11-29T00:52:56Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":4}}}
+- {from: "active", to: "implemented", at: "2026-11-29T02:00:59Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"test_result":2,"review_outcome":5}}}
 ---
 ## Outcome
 

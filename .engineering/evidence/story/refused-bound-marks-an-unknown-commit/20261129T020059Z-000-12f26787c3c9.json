@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T02:00:59Z",
+  "actor": "human:operator",
+  "artifact": "story:refused-bound-marks-an-unknown-commit",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46211645736 (PR 119 Gate, PostgreSQL, macOS green on 9e4fdd80f; merged 3222ee37776b503c74dbbf600837727710264390)"
+  }
+}
