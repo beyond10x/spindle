@@ -1,11 +1,20 @@
 //! Values the kernel holds, written as ESS publishes them on the wire: each declared field under
-//! its wire name ([`ess_gen::schema::wire_field_name`]) and each enum variant in its wire spelling
-//! ([`ess_domain::types::EnumVariant::wire`]), at every depth. The kernel keys and spells values by
-//! their declared names; only what this ingress writes is mapped.
+//! its wire name ([`ess_gen::schema::wire_field_name`]), each enum variant in its wire spelling
+//! ([`ess_domain::types::EnumVariant::wire`]) and each `Decimal` as a decimal string
+//! ([`decimal`]), at every depth. The kernel keys and spells values by their declared names and
+//! holds a `Decimal` as a JSON number; only what this ingress writes is mapped.
 
 use ess_compiler::EssIr;
 use ess_compiler::ir::{ResolvedBody, ResolvedField, ResolvedTypeRef};
 use serde_json::{Map, Value};
+
+/// Whether a message is written with ESS's wire names, or under its declared names with only its
+/// `Decimal`s written as decimal strings.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Names {
+    Wire,
+    Declared,
+}
 
 /// `values`, members of a message whose fields are `fields`, keyed by each field's wire name and
 /// each value written by its type ([`value`]). A member no field declares is kept as it is.
@@ -14,13 +23,52 @@ pub(crate) fn fields(
     fields: &[ResolvedField],
     values: &Map<String, Value>,
 ) -> Map<String, Value> {
+    members(ir, fields, values, Names::Wire)
+}
+
+/// `values`, members of a message whose fields are `fields` (an event's payload), under the names
+/// they are held by, with every `Decimal` at any depth written as the decimal string ESS publishes
+/// (as a view row or a response writes one) and nothing renamed: what the console's event list and history, a command's
+/// published payloads and the egress webhook's `fields` carry. A member no field declares is kept
+/// as it is.
+#[must_use]
+pub fn decimals(
+    ir: &EssIr,
+    fields: &[ResolvedField],
+    values: &Map<String, Value>,
+) -> Map<String, Value> {
+    members(ir, fields, values, Names::Declared)
+}
+
+/// `payload`, the payload of the event named `event`, by [`decimals`] over the fields the model
+/// declares for it; kept as it is for an event the model does not declare.
+pub(crate) fn payload(ir: &EssIr, event: &str, payload: &Map<String, Value>) -> Map<String, Value> {
+    let declared = ir
+        .events()
+        .iter()
+        .find_map(|(name, declared)| (name.to_string() == event).then_some(declared));
+    match declared {
+        Some(declared) => decimals(ir, &declared.fields, payload),
+        None => payload.clone(),
+    }
+}
+
+fn members(
+    ir: &EssIr,
+    fields: &[ResolvedField],
+    values: &Map<String, Value>,
+    names: Names,
+) -> Map<String, Value> {
     values
         .iter()
         .map(
             |(name, held)| match fields.iter().find(|field| field.name == *name) {
                 Some(field) => (
-                    ess_gen::schema::wire_field_name(field).to_owned(),
-                    value(ir, &field.type_ref, held),
+                    match names {
+                        Names::Wire => ess_gen::schema::wire_field_name(field).to_owned(),
+                        Names::Declared => name.clone(),
+                    },
+                    written(ir, &field.type_ref, held, names),
                 ),
                 None => (name.clone(), held.clone()),
             },
@@ -29,37 +77,77 @@ pub(crate) fn fields(
 }
 
 /// `held`, a value of `type_ref`, as written on the wire: a struct's members by wire name, an enum
-/// variant in its wire spelling, through `Optional`, `List`, `Map` values, newtypes and a union's
-/// payload. A value not of the shape its type has is kept as it is.
+/// variant in its wire spelling, a `Decimal` as a decimal string ([`decimal`]), through
+/// `Optional`, `List`, `Map` values, newtypes and a union's payload. A value not of the shape its
+/// type has is kept as it is.
 pub(crate) fn value(ir: &EssIr, type_ref: &ResolvedTypeRef, held: &Value) -> Value {
+    written(ir, type_ref, held, Names::Wire)
+}
+
+fn written(ir: &EssIr, type_ref: &ResolvedTypeRef, held: &Value, names: Names) -> Value {
     match (type_ref, held) {
+        // `Primitive::Decimal`, by the name a specification writes it: this crate does not depend
+        // on `ess-domain`, which declares the type.
+        (ResolvedTypeRef::Primitive { name }, Value::Number(number))
+            if name.as_str() == "Decimal" =>
+        {
+            Value::String(decimal(number))
+        }
         (ResolvedTypeRef::Primitive { .. }, _)
         | (ResolvedTypeRef::Optional { .. }, Value::Null) => held.clone(),
-        (ResolvedTypeRef::Optional { of }, _) => value(ir, of, held),
-        (ResolvedTypeRef::List { of }, Value::Array(items)) => {
-            Value::Array(items.iter().map(|item| value(ir, of, item)).collect())
-        }
+        (ResolvedTypeRef::Optional { of }, _) => written(ir, of, held, names),
+        (ResolvedTypeRef::List { of }, Value::Array(items)) => Value::Array(
+            items
+                .iter()
+                .map(|item| written(ir, of, item, names))
+                .collect(),
+        ),
         (ResolvedTypeRef::Map { value: of, .. }, Value::Object(entries)) => Value::Object(
             entries
                 .iter()
-                .map(|(key, entry)| (key.clone(), value(ir, of, entry)))
+                .map(|(key, entry)| (key.clone(), written(ir, of, entry, names)))
                 .collect(),
         ),
-        (ResolvedTypeRef::Declared { name }, _) => body(ir, &ir.named_type(name).body, held),
+        (ResolvedTypeRef::Declared { name }, _) => body(ir, &ir.named_type(name).body, held, names),
         (ResolvedTypeRef::List { .. } | ResolvedTypeRef::Map { .. }, _) => held.clone(),
     }
 }
 
-fn body(ir: &EssIr, declared: &ResolvedBody, held: &Value) -> Value {
+/// `number`, a `Decimal` the kernel holds, as the decimal string ESS publishes for one
+/// (`ess-gen`'s `DECIMAL_PATTERN`, `^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`): its own spelling where that
+/// is one, so `12.50` stays `"12.50"`, else ESS's exact spelling of its value
+/// ([`ess_primitives::facts::Number::exact_text`]: `1e2` as `"100"`, an aggregate's binary64 in
+/// Rust's shortest round-trip spelling, never an exponent).
+fn decimal(number: &serde_json::Number) -> String {
+    let spelled = number.to_string();
+    if decimal_text(&spelled) {
+        return spelled;
+    }
+    serde_json::from_value::<ess_primitives::facts::Number>(Value::Number(number.clone()))
+        .map_or(spelled, ess_primitives::facts::Number::exact_text)
+}
+
+/// Whether `text` matches ESS's `DECIMAL_PATTERN`, `^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`.
+fn decimal_text(text: &str) -> bool {
+    let unsigned = text.strip_prefix('-').unwrap_or(text);
+    let (whole, fraction) = match unsigned.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (unsigned, None),
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    digits(whole) && (whole == "0" || !whole.starts_with('0')) && fraction.is_none_or(digits)
+}
+
+fn body(ir: &EssIr, declared: &ResolvedBody, held: &Value, names: Names) -> Value {
     match (declared, held) {
-        (ResolvedBody::Newtype { of, .. }, _) => value(ir, of, held),
+        (ResolvedBody::Newtype { of, .. }, _) => written(ir, of, held, names),
         (
             ResolvedBody::Struct {
                 fields: declared, ..
             },
             Value::Object(members),
-        ) => Value::Object(fields(ir, declared, members)),
-        (ResolvedBody::Enum { variants }, Value::String(text)) => variants
+        ) => Value::Object(self::members(ir, declared, members, names)),
+        (ResolvedBody::Enum { variants }, Value::String(text)) if names == Names::Wire => variants
             .iter()
             .find(|variant| variant.name() == text)
             .map_or_else(
@@ -78,7 +166,7 @@ fn body(ir: &EssIr, declared: &ResolvedBody, held: &Value) -> Value {
                     .iter()
                     .map(|(key, member)| match payload {
                         Some(payload) if key == content => {
-                            (key.clone(), value(ir, payload, member))
+                            (key.clone(), written(ir, payload, member, names))
                         }
                         _ => (key.clone(), member.clone()),
                     })
@@ -184,5 +272,35 @@ types:
             json!({"spare": null}),
             "an absent optional stays null"
         );
+    }
+
+    /// A response's `Decimal` field, written by [`fields`] as `Written::response` writes it: its
+    /// spelling where that is ESS's decimal grammar, else ESS's exact spelling. The values are
+    /// parsed from text so each number keeps its spelling (`json!` would spell `12.50` `12.5`).
+    #[test]
+    fn a_decimal_response_field_is_a_decimal_string() {
+        let ir = spindle_spec::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/locker"),
+        )
+        .expect("the locker fixture compiles")
+        .ir;
+        let locker = ir
+            .entities()
+            .values()
+            .find(|entity| entity.name.to_string() == "locker.cabinet.Locker")
+            .expect("the fixture declares the locker");
+        for (held, answered) in [
+            (r#"{"rent": 12.50}"#, json!({"rent": "12.50"})),
+            (r#"{"rent": 1e2}"#, json!({"rent": "100"})),
+            (r#"{"rent": -0.5}"#, json!({"rent": "-0.5"})),
+        ] {
+            let held: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(held).expect("an object");
+            assert_eq!(
+                serde_json::Value::Object(fields(&ir, &locker.fields, &held)),
+                answered,
+                "{held:?}"
+            );
+        }
     }
 }

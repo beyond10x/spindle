@@ -296,6 +296,19 @@ fn reaching(
         return Err(first);
     }
     let attributes = crate::caller::bind(ir, actor, caller)?;
+    // Every `Decimal` of the input given as the decimal string ESS publishes (`"1.50"`) as the
+    // number of that spelling, before the check, so the check, the invariants and everything
+    // after read the number ESS's interpreter reads (`crate::typed::decimals`).
+    let input = &input
+        .iter()
+        .map(|(name, value)| {
+            let held = match spec.input_field(name) {
+                Some(field) => crate::typed::decimals(ir, &field.type_ref, value),
+                None => value.clone(),
+            };
+            (name.clone(), held)
+        })
+        .collect::<Map<String, Value>>();
     check_input(ir, spec, input)?;
     // Every `Integer` of the input as the integer, so `1.0` and `1` address, hold and publish one
     // value, as ESS reads both as one (`crate::typed::integers`).

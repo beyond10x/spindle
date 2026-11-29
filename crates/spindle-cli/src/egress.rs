@@ -2,13 +2,14 @@
 //! `[http.<name>]` call to that call, at least once, in commit order per component store, and
 //! resumes after a restart (`story:event-egress-webhook`).
 //!
-//! Each POST carries one event as a `spindle-egress/1` JSON object ([`FORMAT`]): `format`,
+//! Each POST carries one event as a `spindle-egress/2` JSON object ([`FORMAT`]): `format`,
 //! `event` (the qualified name), `component`, `log` (the id of the component's log of events,
 //! [`spindle_kernel::Reading::events_id`]: another one once a reset created the store's file
 //! again, whose positions start over), `position` (the event's store position, its own place in
 //! that log, rising strictly from one event to the next, the events of one write included:
 //! [`spindle_kernel::Reading::events_placed_after`]) and `fields` (the event's fields as
-//! published). `component`, `log` and `position` together name one event. The call is made as
+//! published, each `Decimal` the decimal string ESS publishes, [`spindle_ingress::decimals`]).
+//! `component`, `log` and `position` together name one event. The call is made as
 //! an external cause's is ([`Call`]): its URL, timeout, secret and `ca_file`, over verified TLS
 //! or `http://` on loopback only, a post decided on the status alone ([`Call::post`]).
 //!
@@ -39,6 +40,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
+use ess_compiler::ir::ResolvedField;
 use spindle_capability::{Capability, Environment};
 use spindle_kernel::{Committed, Database, PostgresStore, Reading, SqliteStore, Store};
 use spindle_spec::EssIr;
@@ -47,7 +49,7 @@ use crate::calls::Call;
 use crate::log;
 
 /// The format of the body each event is posted in.
-pub(crate) const FORMAT: &str = "spindle-egress/1";
+pub(crate) const FORMAT: &str = "spindle-egress/2";
 
 /// The pause before a failed post is sent again the first time.
 const FIRST_PAUSE: Duration = Duration::from_millis(100);
@@ -73,16 +75,19 @@ enum Kept {
     Postgres(Database, usize),
 }
 
-/// The events of one component posted to one call.
+/// The events of one component posted to one call, each with the fields the model declares for
+/// it.
 struct Lane {
     component: String,
     call: String,
-    events: BTreeSet<String>,
+    events: BTreeMap<String, Vec<ResolvedField>>,
     sent: Arc<Call>,
 }
 
 /// What a run's `[egress]` posts, each call resolved: read before the run opens anything.
 pub(crate) struct Plan {
+    /// The model the events are declared in.
+    ir: Arc<EssIr>,
     lanes: Vec<Lane>,
     kept: BTreeMap<String, Kept>,
 }
@@ -166,6 +171,19 @@ pub(crate) fn plan(
                 sent
             }
         };
+        let events = events
+            .into_iter()
+            .map(|event| {
+                let fields = ir
+                    .events()
+                    .iter()
+                    .find_map(|(name, declared)| {
+                        (name.to_string() == event).then(|| declared.fields.clone())
+                    })
+                    .unwrap_or_default();
+                (event, fields)
+            })
+            .collect();
         planned.push(Lane {
             component,
             call,
@@ -174,6 +192,7 @@ pub(crate) fn plan(
         });
     }
     Ok(Some(Ok(Plan {
+        ir: Arc::new(ir.clone()),
         lanes: planned,
         kept,
     })))
@@ -222,7 +241,7 @@ impl Egress {
         };
         egress.launch()?;
         for lane in &egress.plan.lanes {
-            let events: Vec<&str> = lane.events.iter().map(String::as_str).collect();
+            let events: Vec<&str> = lane.events.keys().map(String::as_str).collect();
             log::info(format!(
                 "{} of {} are posted to the HTTP call `{}` ([egress])",
                 events.join(", "),
@@ -279,6 +298,7 @@ impl Egress {
                 component: lane.component.clone(),
                 call: lane.call.clone(),
                 events: lane.events.clone(),
+                ir: Arc::clone(&self.plan.ir),
                 sent: Arc::clone(&lane.sent),
                 reading,
                 stop: Arc::clone(&stop),
@@ -374,7 +394,9 @@ impl Drop for Egress {
 struct Delivery {
     component: String,
     call: String,
-    events: BTreeSet<String>,
+    events: BTreeMap<String, Vec<ResolvedField>>,
+    /// The model, which declares the types of each event's fields.
+    ir: Arc<EssIr>,
     sent: Arc<Call>,
     reading: Arc<dyn Reading>,
     stop: Arc<AtomicBool>,
@@ -448,11 +470,11 @@ impl Delivery {
             }
             let mut posted = false;
             for (index, (placed, committed)) in page.iter().enumerate() {
-                if self.events.contains(&committed.event.name) {
+                if let Some(fields) = self.events.get(&committed.event.name) {
                     // A stopped lane leaves its page after the post under way: the rest is
                     // posted after the next start, from the cursor saved.
                     if self.stop.load(Ordering::SeqCst)
-                        || !self.post(&runtime, log, *placed, committed)
+                        || !self.post(&runtime, log, *placed, committed, fields)
                     {
                         return;
                     }
@@ -484,6 +506,7 @@ impl Delivery {
         log: u64,
         placed: u64,
         committed: &Committed,
+        fields: &[ResolvedField],
     ) -> bool {
         let body = serde_json::json!({
             "format": FORMAT,
@@ -491,7 +514,7 @@ impl Delivery {
             "component": self.component,
             "log": log,
             "position": placed,
-            "fields": committed.event.payload,
+            "fields": spindle_ingress::decimals(&self.ir, fields, &committed.event.payload),
         })
         .to_string();
         let mut pause = FIRST_PAUSE;

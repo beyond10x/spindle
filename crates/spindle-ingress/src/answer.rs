@@ -807,7 +807,12 @@ fn envelope(
         Value::Array(
             emitted
                 .iter()
-                .map(|event| json!({"event": event.name, "payload": event.payload}))
+                .map(|event| {
+                    json!({
+                        "event": event.name,
+                        "payload": crate::wire::payload(ir, &event.name, &event.payload),
+                    })
+                })
                 .collect(),
         ),
     );

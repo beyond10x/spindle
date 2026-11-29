@@ -34,6 +34,7 @@ mod binding_shapes;
 mod busy_store;
 mod close;
 mod concurrent_reads;
+mod decimal_wire;
 mod ess_http_shapes;
 mod events_from_store;
 mod events_range;

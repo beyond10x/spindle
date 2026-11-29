@@ -252,7 +252,7 @@ pub enum Command {
     ///
     /// A served run posts each published event the environment's `[egress]` table binds to an
     /// `[http.<name>]` call (`"<qualified event>" = "<name>"`, the call's method `POST`) to that
-    /// call, beside the run's thread: one `spindle-egress/1` JSON body per event (`format`,
+    /// call, beside the run's thread: one `spindle-egress/2` JSON body per event (`format`,
     /// `event`, `component`, `log`, the id of the component's event log, another once a reset
     /// created the store's file again, `position`, the event's store position, rising from one
     /// event to the next, and `fields`, as published; `component`, `log` and `position` name one

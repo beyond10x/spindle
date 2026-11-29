@@ -1,0 +1,72 @@
+domain: probe.till
+summary: Payments holding a Decimal amount, a tip of a newtype of Decimal that is never negative, Decimal parts in a list, a share in a struct and rates in a map.
+types:
+  - name: probe.till.Tip
+    kind: newtype
+    of: Decimal
+    invariants:
+      - 'value >= 0'
+  - name: probe.till.Split
+    kind: struct
+    fields:
+      - name: share
+        type: Decimal
+errors: []
+entities:
+  - name: probe.till.Payment
+    identity:
+      name: payment_id
+      type: String
+    fields:
+      - name: amount
+        type: Decimal
+      - name: tip
+        type: probe.till.Tip
+      - name: parts
+        type: List<Decimal>
+      - name: split
+        type: probe.till.Split
+      - name: rates
+        type: Map<String, Decimal>
+    lifecycle:
+      initial: Paid
+      states: [Paid]
+      terminal: [Paid]
+events:
+  - name: probe.till.Paid
+    fields:
+      - name: payment_id
+        type: String
+      - name: amount
+        type: Decimal
+commands:
+  - name: probe.till.Pay
+    input:
+      - name: payment_id
+        type: String
+      - name: amount
+        type: Decimal
+      - name: tip
+        type: probe.till.Tip
+      - name: parts
+        type: List<Decimal>
+      - name: split
+        type: probe.till.Split
+      - name: rates
+        type: Map<String, Decimal>
+    outcomes:
+      - name: paid
+        creates: probe.till.Payment
+        instance: payment_id
+        sets:
+          amount: input.amount
+          tip: input.tip
+          parts: input.parts
+          split: input.split
+          rates: input.rates
+        emits: [probe.till.Paid]
+        payload:
+          probe.till.Paid:
+            payment_id: input.payment_id
+            amount: input.amount
+        summary: The payment is taken, holding every value given.

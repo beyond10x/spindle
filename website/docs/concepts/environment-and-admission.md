@@ -171,17 +171,18 @@ timeout_ms = 2000
 secret_env = "ORDERS_HOOK_TOKEN"
 ```
 
-Each request carries one event as `spindle-egress/1` JSON:
+Each request carries one event as `spindle-egress/2` JSON:
 
 ```json
-{"format": "spindle-egress/1", "event": "shop.order.OrderPlaced", "component": "shop",
+{"format": "spindle-egress/2", "event": "shop.order.OrderPlaced", "component": "shop",
  "log": 7311250318264215037, "position": 42, "fields": {"order_id": "o-1"}}
 ```
 
 `position` is the event's store position, its own place in the component's log; it rises with
 each event, the events of one write included. `log` is the id of that log: a reset that creates
 the store's SQLite file again starts a new log, whose positions start over, so `component`,
-`log` and `position` together name one event. `fields` are the event's fields as published.
+`log` and `position` together name one event. `fields` are the event's fields as published, a
+`Decimal` among them as the decimal string ESS's published schema types it (`"12.50"`).
 
 | Case | What happens |
 |---|---|

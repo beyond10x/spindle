@@ -90,6 +90,7 @@ mod before_row;
 mod caller;
 mod creation_takes_unknown_row;
 mod decimal_identity;
+mod decimal_text;
 #[cfg(feature = "sqlite")]
 mod deletes;
 #[cfg(feature = "sqlite")]

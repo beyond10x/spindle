@@ -1,0 +1,19 @@
+format: ess/35
+system: probe
+version: v1
+summary: A till that takes payments, each carrying a Decimal at every depth a command input holds one.
+domains:
+  - probe.till
+components:
+  - component: till
+    summary: Takes payments.
+    owns:
+      domains:
+        - probe.till
+    accepts:
+      commands:
+        - probe.till.Pay
+    publishes:
+      events:
+        - probe.till.Paid
+    reached_by: network
