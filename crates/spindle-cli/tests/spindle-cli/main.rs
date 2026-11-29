@@ -60,6 +60,7 @@ mod adversary_w35_u1;
 mod adversary_w36_u2;
 mod adversary_w39_u1;
 mod adversary_w42_u1;
+mod adversary_w44_u1;
 mod adversary_world;
 mod adversary_world_spec;
 mod binding_shapes;
