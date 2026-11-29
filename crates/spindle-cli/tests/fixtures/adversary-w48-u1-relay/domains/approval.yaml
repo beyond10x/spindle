@@ -1,0 +1,38 @@
+domain: relay.approval
+summary: Requests an approval desk outside the model approves or not.
+entities:
+  - name: relay.approval.Request
+    identity:
+      name: request_id
+      type: String
+    fields: []
+    lifecycle:
+      initial: Approved
+      states: [Approved]
+      terminal: [Approved]
+errors:
+  - name: relay.approval.NotApproved
+    summary: The approval desk did not approve the request.
+    fields: []
+commands:
+  - name: relay.approval.Ask
+    input:
+      - name: request_id
+        type: String
+    outcomes:
+      - name: approved
+        external: the approval desk approves the request
+        creates: relay.approval.Request
+        instance: request_id
+        emits: [relay.approval.Approved]
+        payload:
+          relay.approval.Approved: {request_id: input.request_id}
+        summary: An approved request is recorded.
+      - name: not-approved
+        error: relay.approval.NotApproved
+        summary: A request the desk does not approve is refused.
+events:
+  - name: relay.approval.Approved
+    fields:
+      - name: request_id
+        type: String
