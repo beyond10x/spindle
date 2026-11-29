@@ -58,7 +58,7 @@ fn held(url: String, statement: String) -> (mpsc::Sender<()>, std::thread::JoinH
             client
                 .batch_execute(&statement)
                 .await
-                .unwrap_or_else(|error| panic!("{statement}: {error}"));
+                .unwrap_or_else(|error| panic!("{statement}: {}", crate::server_error(&error)));
             opened.send(()).expect("the case waits for the holder");
             let _ = committed.recv_timeout(Duration::from_secs(60));
             client
@@ -97,7 +97,7 @@ fn sql(url: &str, statement: &str) {
         client
             .batch_execute(statement)
             .await
-            .unwrap_or_else(|error| panic!("{statement}: {error}"));
+            .unwrap_or_else(|error| panic!("{statement}: {}", crate::server_error(&error)));
         drop(client);
         let _ = driver.await;
     });

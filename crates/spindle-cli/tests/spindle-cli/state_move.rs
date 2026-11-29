@@ -286,7 +286,7 @@ fn sql(statements: &[String]) -> Vec<String> {
             answered = client
                 .simple_query(statement)
                 .await
-                .unwrap_or_else(|error| panic!("{statement}: {error}"))
+                .unwrap_or_else(|error| panic!("{statement}: {}", crate::server_error(&error)))
                 .into_iter()
                 .filter_map(|message| match message {
                     tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0).map(str::to_owned),
@@ -851,7 +851,7 @@ fn a_move_holds_two_connections_of_the_serving_role_and_refuses_fewer() {
             .iter()
             .map(|component| events(&schema, component))
             .collect();
-        sql(&[format!("DROP OWNED BY {role}"), format!("DROP ROLE {role}")]);
+        sql(&[crate::role_dropped(&role)]);
         let case = format!("limit {limit}, {others} other sessions");
         assert_eq!(moved.status.code(), Some(code), "{case}: {}", text(&moved));
         assert_eq!(landed, expected, "{case}: {}", text(&moved));
