@@ -82,7 +82,7 @@ tasks:
     cmds:
       - cargo nextest run --workspace --locked --no-run
       - defer: { task: test:slowest }
-      - sh scripts/within.sh 120 cargo nextest run --workspace --locked
+      - sh scripts/within.sh 120 env -u CLOUDSPEC_ESS_SYSTEM_DIR -u CLOUDSPEC_ESS_PORT -u CLOUDSPEC_ESS_CALLER_HEADER -u CLOUDSPEC_ESS_SECRET_HEADER -u CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN -u CLOUDSPEC_ESS_SYSTEM -u CLOUDSPEC_ESS_DOMAIN -u CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER cargo nextest run --workspace --locked
 
   test:slowest:
     desc: The ten slowest tests of the last nextest run of the profile NEXTEST_PROFILE, default unless given, read from its JUnit report

@@ -49,6 +49,7 @@ mod private_record;
 mod query_beside_body;
 mod refusal_payload;
 mod router;
+mod secret_header;
 mod served;
 mod stopped_reads;
 mod tls;

@@ -464,7 +464,7 @@ pub const CAPABILITIES: &[Capability] = &[
     shipped(
         "Execution",
         "Caller proven by a trusted proxy header",
-        "run --trusted-caller-header reads each request's actor and caller attributes from one JSON header a proxy in front of the ingress sets once it has authenticated the request, so a command that reads its caller runs for that caller and a read-granted view is read as it. The proxy is trusted by a shared secret: --trusted-caller-secret names the file holding it, and the proxy presents it on every request in the Spindle-Proxy-Secret header. A request without a valid caller header or the right secret is refused 403 not granted naming no actor and writes nothing, and so is a console or /__spindle/ request without the secret; the secret is never printed. The ingress must be reachable only through the proxy, which must remove both headers from client requests.",
+        "run --trusted-caller-header reads each request's actor and caller attributes from one JSON header a proxy in front of the ingress sets once it has authenticated the request, so a command that reads its caller runs for that caller and a read-granted view is read as it. The proxy is trusted by a shared secret: --trusted-caller-secret names the file holding it, and the proxy presents it on every request in the Spindle-Proxy-Secret header, or the one --trusted-caller-secret-header names. A request without a valid caller header or the right secret is refused 403 not granted naming no actor and writes nothing, and so is a console or /__spindle/ request without the secret; the secret is never printed. The ingress must be reachable only through the proxy, which must remove both headers from client requests.",
         "/docs/concepts/capabilities",
         "crates/spindle-cli/tests/spindle-cli/trusted_caller.rs::a_command_reading_the_caller_runs_for_the_caller_the_request_proves",
     ),
@@ -481,6 +481,13 @@ pub const CAPABILITIES: &[Capability] = &[
         "run --tls-cert with --tls-key serves HTTPS on the listener, TLS 1.2 and 1.3, and a plain HTTP request gets no HTTP answer; --tls-client-ca requires every client, the proxy in front, to present a certificate that CA signed (mTLS), on every route, /__spindle/live and /__spindle/ready included. A file that cannot be read, holds no certificate or key, or a key that does not match the certificate exits 2 before listening, naming the flag and the file. Off loopback the trusted caller header and secret, or a verified caller token, are still required; a renewed certificate is read by a restart.",
         "/docs/concepts/capabilities",
         "crates/spindle-cli/tests/spindle-cli/listener_tls.rs::a_served_run_given_a_certificate_answers_https",
+    ),
+    shipped(
+        "Execution",
+        "Run configured by a generated Kubernetes deployment",
+        "run reads the CLOUDSPEC_ESS_* variables a cloudspec-generated Kubernetes Deployment sets as defaults of its flags, a flag given winning: the specification directory, the port, the caller header and the header carrying the proxy's secret, and the secret itself in place of the secret file. A pod started with run --environment <file> --address 0.0.0.0 serves the mounted system on the manifest's port behind the trusted proxy's two headers. A variable run does not act on is named in one stderr line, never with its value; the earlier single-header variable is not read, and set without a caller header stops the run.",
+        "/docs/concepts/deployment-targets#running-in-a-kubernetes-pod",
+        "crates/spindle-cli/tests/spindle-cli/cloudspec_environment.rs::a_generated_deployment_environment_serves_the_run",
     ),
     shipped(
         "Execution",

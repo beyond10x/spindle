@@ -71,6 +71,7 @@ mod binding_where;
 mod caller;
 mod caller_token;
 mod clock_and_mint;
+mod cloudspec_environment;
 mod concurrent_reads;
 mod conform;
 mod console;

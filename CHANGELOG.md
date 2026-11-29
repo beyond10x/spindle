@@ -45,6 +45,19 @@ are Spindle's releases.
   `continue-on-error`, or runs the check outside `within.sh` or without that step timeout
   (`story:docs-page-check-cached`).
 
+- `run` reads the `CLOUDSPEC_ESS_*` variables a cloudspec-generated Kubernetes deployment sets:
+  `CLOUDSPEC_ESS_SYSTEM_DIR` as `<SPEC>`, `CLOUDSPEC_ESS_PORT` as `--port`,
+  `CLOUDSPEC_ESS_CALLER_HEADER` as `--trusted-caller-header` and `CLOUDSPEC_ESS_SECRET_HEADER` as
+  the new `--trusted-caller-secret-header` (the header the proxy's secret arrives in,
+  `Spindle-Proxy-Secret` by default; `Surface::secret_header` in `spindle-ingress`), each a flag's
+  default that the flag given wins over. A set variable counts as its flag, conflicts included:
+  with `CLOUDSPEC_ESS_PORT` set, `run --stdin`, `--scenario` and `--component` exit 2 naming
+  `--port`. `CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN` is the proxy's secret in place of
+  `--trusted-caller-secret <FILE>`, checked as the file is; `CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER`
+  is not read and, set without a caller header, exits 1; every other `CLOUDSPEC_ESS_*` variable
+  is named in one stderr line and ignored. `run --help` lists them; the gate's test command unsets
+  them (`story:run-reads-cloudspec-environment`).
+
 ## [0.40.0] - 2026-11-29
 
 ### Added

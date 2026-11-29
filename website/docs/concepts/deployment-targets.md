@@ -3,7 +3,7 @@ title: Deployment targets
 sidebar_position: 5
 description: Where an instance of a component runs - a host process, a QEMU microvm or a Firecracker microVM - and the launcher contract they share.
 lede: Every target kind implements one launcher contract, so the rest of Spindle never knows whether an instance is a process or a virtual machine.
-source: ess/domains/placement.yaml, crates/spindle-target/src/lib.rs, crates/spindle-target/src/placement.rs, crates/spindle-target/tests/spindle-target/target.rs, crates/spindle-qemu/src/lib.rs, crates/spindle-firecracker/src/lib.rs, AGENTS.md (Gate), docs/design/spindle.md §12, docs/design/observe.md
+source: ess/domains/placement.yaml, crates/spindle-target/src/lib.rs, crates/spindle-target/src/placement.rs, crates/spindle-target/tests/spindle-target/target.rs, crates/spindle-qemu/src/lib.rs, crates/spindle-firecracker/src/lib.rs, AGENTS.md (Gate), docs/design/spindle.md §12, docs/design/observe.md, crates/spindle-cli/src/cloudspec.rs
 ---
 
 Spindle's own specification has a domain for this decision, `spindle.placement`
@@ -42,6 +42,45 @@ Firecracker also needs the Firecracker binary and a guest kernel.
 
 Each launcher also samples, from `/proc`, the CPU seconds and resident memory an instance costs
 the host and its share of the request ([observe](/docs/concepts/observe)).
+
+## Running in a Kubernetes pod
+
+cloudspec (at 812f2e81) generates one Kubernetes Deployment of the runtime image per ESS system
+and passes its settings in `CLOUDSPEC_ESS_*` environment variables. `b10x-spindle run` reads them
+as defaults of its flags; a flag given on the command line wins. A set variable counts as its
+flag, conflicts included: with `CLOUDSPEC_ESS_PORT` set, `run --stdin`, `--scenario` and
+`--component` exit 2 naming `--port`.
+
+| Variable | What `run` does with it |
+|---|---|
+| `CLOUDSPEC_ESS_SYSTEM_DIR` | the specification directory, `<SPEC>` |
+| `CLOUDSPEC_ESS_PORT` | `--port` |
+| `CLOUDSPEC_ESS_CALLER_HEADER` | `--trusted-caller-header`: the header carrying the caller's JSON |
+| `CLOUDSPEC_ESS_SECRET_HEADER` | `--trusted-caller-secret-header`: the header carrying the proxy's secret, `Spindle-Proxy-Secret` when unset |
+| `CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN` | the proxy's secret itself, in place of `--trusted-caller-secret <FILE>`, checked as the file is; the file given wins |
+| `CLOUDSPEC_ESS_SYSTEM` | not acted on; named on stderr |
+| `CLOUDSPEC_ESS_DOMAIN` | not acted on; named on stderr |
+| `CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER` | not read; set without a caller header, `run` exits 1 |
+| any other `CLOUDSPEC_ESS_*` | named on stderr, then ignored |
+
+Every variable named on stderr is named in one line before listening, never with its value.
+
+The trusted proxy sends two headers on every request: the caller's JSON (`{"actor": …,
+"caller": {…}}`) in the caller header, and the shared secret in the secret header. A request
+without both is refused `403`. The secret header is refused when it is no HTTP field name or names
+the caller header, and a caller header spelled `Spindle-Proxy-Secret` stays refused whatever the
+secret header is.
+
+No variable names an address, and no variable moves the listener off loopback. The image's
+entrypoint is `b10x-spindle`, so the container's arguments carry the subcommand, the environment
+document and the address:
+
+```yaml
+args: ["run", "--environment", "/etc/cloudspec/environment.toml", "--address", "0.0.0.0"]
+```
+
+The pod's `httpGet` probes read `/livez` and `/readyz`, which every served run answers without a
+caller or secret.
 
 :::caution[Planned]
 A bundle that is uploaded to deploy, and cells with ownership leases, are planned. The design is in
