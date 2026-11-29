@@ -262,14 +262,38 @@ jobs:
         if: steps.paths.outputs.class == 'code'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Install go-task
+        if: steps.paths.outputs.class == 'code'
+        env:
+          TASK_VERSION: '3.53.1'
+          TASK_SHA256: 85d2d96c2380b33d7855b07b3f7a20dc7ca0eda999a26efa0fb5f6f32b366cd7
+        run: |
+          set -o pipefail
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/task.tar.gz" \
+            "https://github.com/go-task/task/releases/download/v$TASK_VERSION/task_darwin_arm64.tar.gz"
+          echo "$TASK_SHA256  $RUNNER_TEMP/task.tar.gz" | shasum -a 256 --check --strict
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/task.tar.gz" -C "$RUNNER_TEMP/bin" task
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Install cargo-nextest
+        if: steps.paths.outputs.class == 'code'
+        env:
+          NEXTEST_VERSION: '0.9.143'
+          NEXTEST_SHA256: 4830d430411148d17602a75cc880bfb4dc8dac153dea59a48a2ef4cc93577f07
+        run: |
+          set -o pipefail
+          archive="cargo-nextest-$NEXTEST_VERSION-universal-apple-darwin.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/$archive" \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST_VERSION/$archive"
+          echo "$NEXTEST_SHA256  $RUNNER_TEMP/$archive" | shasum -a 256 --check --strict
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/bin" cargo-nextest
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
       - name: The in-process test lanes
         if: steps.paths.outputs.class == 'code'
-        run: |
-          set -euo pipefail
-          cargo test --locked --no-fail-fast -p spindle-spec -p spindle-capability -p spindle-kernel -p spindle-timer -p spindle-channel -p spindle-telemetry -p spindle-host -p spindle-conformance
-          cargo test --locked --no-fail-fast -p spindle-cli --test spindle-cli -- admit:: conform:: run:: replay::
-          cargo test --locked --no-fail-fast -p spindle-qemu --test spindle-qemu -- off_linux::
-          cargo test --locked --no-fail-fast -p spindle-firecracker --test spindle-firecracker -- off_linux::
+        run: task check:macos
 
   firecracker:
     name: Firecracker VM

@@ -164,15 +164,42 @@ ci=${CI_YML:-$root/.github/workflows/ci.yml}
 taskfile=${TASKFILE:-$root/Taskfile.yml}
 nextest_toml=${NEXTEST_TOML:-$root/.config/nextest.toml}
 
-# Every job pins one cargo-nextest: one version and one digest, in the Gate and the PostgreSQL job.
+# Every job pins one cargo-nextest: one version in every job that installs it.
 cases=$((cases + 1))
 versions=$(sed -n "s/^ *NEXTEST_VERSION: *'\{0,1\}\([^']*\)'\{0,1\} *$/\1/p" "$ci" | sort -u)
 pins=$(grep -c '^ *NEXTEST_VERSION:' "$ci" || true)
 [ "$pins" -ge 2 ] && [ "$(printf '%s\n' "$versions" | wc -l)" -eq 1 ] ||
-    fail "ci.yml pins cargo-nextest $pins time(s) with the version(s) [$(echo $versions)], want one version in the Gate and the PostgreSQL job"
+    fail "ci.yml pins cargo-nextest $pins time(s) with the version(s) [$(echo $versions)], want one version in every job that installs it"
+
+# Prints "<archive> <digest>" for each step of a workflow that pins NEXTEST_SHA256, the archive
+# being the target its cargo-nextest-$NEXTEST_VERSION-<target> download names, "?" when it names none.
+nextest_pins() {
+    awk '
+        function flush() { if (sha != "") print (archive == "" ? "?" : archive), sha; sha = ""; archive = "" }
+        /^  [^ #]/ || /^      - / { flush() }
+        /^ *NEXTEST_SHA256:/ { sha = $2 }
+        match($0, /cargo-nextest-\$NEXTEST_VERSION-[A-Za-z0-9_]+(-[A-Za-z0-9_]+)*/) {
+            archive = substr($0, RSTART + length("cargo-nextest-$NEXTEST_VERSION-"), RLENGTH - length("cargo-nextest-$NEXTEST_VERSION-"))
+        }
+        END { flush() }' "$1"
+}
+
+# One digest per archive (story:macos-lanes-within-budget, D2): the Linux archive and the macOS
+# archive each have one, and a pin whose step names no archive is a fault. Prints the faults.
+nextest_digest_faults() {
+    nextest_pins "$1" | sort -u | awk '
+        { n[$1]++; seen = 1 }
+        END {
+            if (!seen) { print "ci.yml pins no cargo-nextest digest"; exit 1 }
+            for (a in n) {
+                if (a == "?") { print "a NEXTEST_SHA256 pin names no cargo-nextest archive"; bad = 1 }
+                else if (n[a] > 1) { print "the cargo-nextest archive " a " is pinned with " n[a] " digests"; bad = 1 }
+            }
+            exit bad
+        }'
+}
 cases=$((cases + 1))
-[ "$(sed -n 's/^ *NEXTEST_SHA256: *//p' "$ci" | sort -u | wc -l)" -eq 1 ] ||
-    fail "ci.yml pins cargo-nextest with more than one digest"
+digest_faults=$(nextest_digest_faults "$ci") || fail "ci.yml pins cargo-nextest with more than one digest for one archive: $digest_faults"
 
 # The PostgreSQL job installs cargo-nextest before it runs the lane.
 postgres_job=$(awk '/^  postgres:/{on=1; next} on && /^  [a-z]/{on=0} on' "$ci")
@@ -217,6 +244,240 @@ cases=$((cases + 1))
 awk '/^\[/{section=$0} /slow-timeout/{print section " " $0}' "$nextest_toml" >"$work/timeouts"
 [ "$(cat "$work/timeouts")" = '[profile.default] slow-timeout = { period = "30s", terminate-after = 2 }' ] ||
     fail "nextest.toml's slow-timeout is not the default profile's 30 s x 2 alone: $(cat "$work/timeouts")"
+
+# --- check:macos and CI's macOS job (story:macos-lanes-within-budget) ---------------------------
+
+# The macOS job's lanes are the four cargo test lines it ran before: the packages they built and
+# the tests they selected, as the NEXTEST line of check:macos and the macos profile's default-filter.
+macos_nextest='cargo nextest run --locked --profile macos -p spindle-spec -p spindle-capability -p spindle-kernel -p spindle-timer -p spindle-channel -p spindle-telemetry -p spindle-host -p spindle-conformance -p spindle-cli -p spindle-qemu -p spindle-firecracker'
+macos_filter='package(=spindle-spec) | package(=spindle-capability) | package(=spindle-kernel) | package(=spindle-timer) | package(=spindle-channel) | package(=spindle-telemetry) | package(=spindle-host) | package(=spindle-conformance) | (binary_id(=spindle-cli::spindle-cli) & (test(~admit::) | test(~conform::) | test(~run::) | test(~replay::))) | (binary_id(=spindle-qemu::spindle-qemu) & test(~off_linux::)) | (binary_id(=spindle-firecracker::spindle-firecracker) & test(~off_linux::))'
+
+# macos_install_checked <job> <VAR>: a step of the job pins <VAR>_SHA256 and checks its download
+# with shasum -a 256 --check --strict on that variable, before the step that runs task check:macos.
+macos_install_checked() {
+    printf '%s\n' "$1" | awk -v var="$2" '
+        function flush() { if (pinned && checked) good = 1; pinned = 0; checked = 0 }
+        /^      - / { flush() }
+        $0 ~ ("^ +" var "_SHA256: *[0-9a-f]+$") { pinned = 1 }
+        index($0, "echo \"$" var "_SHA256  $RUNNER_TEMP/") && / \| shasum -a 256 --check --strict$/ { checked = 1 }
+        /^ +run: task check:macos$/ { if (good) ok = 1 }
+        END { exit !ok }'
+}
+
+# Prints one line per rule a copy of ci.yml, Taskfile.yml and .config/nextest.toml breaks, each
+# opening with the rule's tag, and exits 1 on any.
+macos_faults() {
+    m_job=$(awk '/^  macos:$/{on=1; next} on && /^  [^ #]/{on=0} on' "$1")
+    m_task=$(awk '/^  check:macos:$/{on=1; next} on && /^  [^ #]/{on=0} on' "$2")
+    m_profile=$(awk '/^\[/{on = ($0 ~ /^\[\[?profile\.macos[].]/)} on' "$3")
+    m_bad=0
+    if [ -z "$m_job" ]; then
+        echo "job: ci.yml has no macos job"
+        m_bad=1
+    fi
+    # cargo test, its built-in alias t, and either after cargo's own options or a +toolchain.
+    if printf '%s\n' "$m_job" | grep -q -E '(^|[^A-Za-z0-9_-])cargo( +[-+][^ ]*)* +(test|t)( |$)'; then
+        echo "cargo-test: ci.yml's macOS job runs cargo test, outside the 60 s kill and the 120 s bound"
+        m_bad=1
+    fi
+    # The test step: a name, the paths class as its only condition and task check:macos, nothing else.
+    m_step=$(printf '%s\n' "$m_job" | awk '
+        /^      - / { if (hit) printf "%s", step; step = ""; hit = 0 }
+        { step = step $0 "\n" }
+        /^ +run: task check:macos$/ { hit = 1 }
+        END { if (hit) printf "%s", step }')
+    m_extra=$(printf '%s\n' "$m_step" | grep -v -E -x "|      - name: [^ ].*|        if: steps\.paths\.outputs\.class == 'code'|        run: task check:macos" || true)
+    if [ -z "$m_step" ] || [ "$(printf '%s\n' "$m_step" | grep -c -x '        run: task check:macos')" -ne 1 ] || [ -n "$m_extra" ]; then
+        echo "task: ci.yml's macOS job has no one step that runs task check:macos alone under the paths class: [$(printf '%s' "$m_extra" | tr '\n' ';')]"
+        m_bad=1
+    fi
+    # The job goes on after no failure, runs on no condition of its own and sets no nextest variable.
+    m_vars=$(printf '%s\n' "$m_job" | grep -o 'NEXTEST_[A-Z0-9_]*' | sort -u | grep -v -x -e NEXTEST_VERSION -e NEXTEST_SHA256 || true)
+    if printf '%s\n' "$m_job" | grep -q -E '^ *continue-on-error:|^    if:' || [ -n "$m_vars" ]; then
+        echo "task: ci.yml's macOS job has continue-on-error, a job-level if: or the nextest variable(s) [$(echo $m_vars)]"
+        m_bad=1
+    fi
+    if ! macos_install_checked "$m_job" NEXTEST; then
+        echo "install-nextest: ci.yml's macOS job does not install cargo-nextest checked by shasum against NEXTEST_SHA256 before task check:macos"
+        m_bad=1
+    fi
+    if ! macos_install_checked "$m_job" TASK; then
+        echo "install-task: ci.yml's macOS job does not install go-task checked by shasum against TASK_SHA256 before task check:macos"
+        m_bad=1
+    fi
+    if [ "$(printf '%s\n' "$m_task" | grep -c -x -F "      NEXTEST: $macos_nextest")" -ne 1 ]; then
+        echo "nextest: check:macos's NEXTEST is not '$macos_nextest'"
+        m_bad=1
+    fi
+    if ! printf '%s\n' "$m_task" | awk '$0 == "      - '\''{{.NEXTEST}} --no-run'\''" {built=1} $0 == "      - sh scripts/within.sh 120 {{.NEXTEST}}" {if (built) ok=1} END{exit !ok}'; then
+        echo "no-run: check:macos does not build with {{.NEXTEST}} --no-run before its run under within.sh 120"
+        m_bad=1
+    fi
+    # Every run is 'sh scripts/within.sh 120 {{.NEXTEST}}' to the end of its line, and the task has no
+    # key but desc, vars (NEXTEST alone) and cmds: no ignore_error, platforms, status or sources.
+    m_runs=$(printf '%s\n' "$m_task" | grep -E '^ +- ' | grep -E '\{\{\.NEXTEST\}\}|cargo nextest|cargo test' | grep -v -x -F "      - '{{.NEXTEST}} --no-run'" || true)
+    m_keys=$(printf '%s\n' "$m_task" | grep -E '^    [^ #-]|^      [^ #-]|ignore_error' | grep -v -x -E '    (desc: .*|vars:|cmds:)|      NEXTEST: .*' || true)
+    if [ -z "$m_runs" ] || printf '%s\n' "$m_runs" | grep -v -q -x -F '      - sh scripts/within.sh 120 {{.NEXTEST}}' || [ -n "$m_keys" ]; then
+        echo "within: check:macos runs its tests outside sh scripts/within.sh 120 {{.NEXTEST}} or carries a key that lifts it: [$(printf '%s\n%s' "$m_runs" "$m_keys" | tr '\n' ';')]"
+        m_bad=1
+    fi
+    if ! printf '%s\n' "$m_task" | grep -q -F 'defer: { task: test:slowest, vars: { NEXTEST_PROFILE: macos } }'; then
+        echo "slowest: check:macos does not print the ten slowest tests of the macos profile"
+        m_bad=1
+    fi
+    m_filter=$(printf '%s\n' "$m_profile" | awk '
+        !on && /^default-filter *= *"""/ { on = 1; sub(/^default-filter *= *"""/, "") }
+        on { if (index($0, "\"\"\"")) { sub(/""".*/, ""); print; exit } print; next }
+        /^default-filter *= *"/ { sub(/^default-filter *= *"/, ""); sub(/"[^"]*$/, ""); print; exit }' |
+        tr -s ' \n\t' '   ' | sed 's/^ //; s/ $//')
+    if [ "$m_filter" != "$macos_filter" ]; then
+        echo "filter: [profile.macos]'s default-filter is not the four cargo test lines' selection: [$m_filter]"
+        m_bad=1
+    fi
+    if printf '%s\n' "$m_profile" | grep -q -E '^ *slow-timeout'; then
+        echo "slow-timeout: [profile.macos] sets a slow-timeout of its own over the default profile's 60 s kill"
+        m_bad=1
+    fi
+    if [ "$(printf '%s\n' "$m_profile" | grep -c -E '^ *test-threads')" -ne 1 ] ||
+        ! printf '%s\n' "$m_profile" | grep -q -x -E 'test-threads *= *"num-cpus"'; then
+        echo "threads: [profile.macos] does not run test-threads = \"num-cpus\", the runner's cores"
+        m_bad=1
+    fi
+    if ! m_digests=$(nextest_digest_faults "$1"); then
+        echo "digest: $m_digests"
+        m_bad=1
+    fi
+    return "$m_bad"
+}
+
+# expect_macos_fault <tag> <what> <ci> <taskfile> <nextest.toml>: the copy fails with that rule.
+expect_macos_fault() {
+    cases=$((cases + 1))
+    m_got=$(macos_faults "$3" "$4" "$5") && fail "check:macos rules pass a copy where $2"
+    printf '%s\n' "$m_got" | grep -q "^$1: " || fail "check:macos rules give no '$1' fault where $2: [$m_got]"
+}
+
+mac=$work/macos
+mkdir -p "$mac"
+cp "$ci" "$mac/ci.yml"
+cp "$taskfile" "$mac/Taskfile.yml"
+cp "$nextest_toml" "$mac/nextest.toml"
+
+# The tree, and unchanged copies of its three files, pass.
+cases=$((cases + 1))
+m_got=$(macos_faults "$ci" "$taskfile" "$nextest_toml") || fail "the tree breaks a check:macos rule: $m_got"
+cases=$((cases + 1))
+m_got=$(macos_faults "$mac/ci.yml" "$mac/Taskfile.yml" "$mac/nextest.toml") || fail "unchanged copies break a check:macos rule: $m_got"
+
+# The macOS job runs cargo test in place of task check:macos.
+sed 's/^\( *\)run: task check:macos$/\1run: cargo test --locked --no-fail-fast -p spindle-spec/' "$mac/ci.yml" >"$mac/ci-cargo-test.yml"
+expect_macos_fault cargo-test "the macOS job runs cargo test" "$mac/ci-cargo-test.yml" "$mac/Taskfile.yml" "$mac/nextest.toml"
+
+# The macOS job runs cargo test beside task check:macos.
+awk '{print} /^ +run: task check:macos$/{print ""; print "      - name: The doctests"; print "        run: cargo test --locked --doc -p spindle-capability"}' \
+    "$mac/ci.yml" >"$mac/ci-cargo-test-beside.yml"
+expect_macos_fault cargo-test "the macOS job runs cargo test after task check:macos" "$mac/ci-cargo-test-beside.yml" "$mac/Taskfile.yml" "$mac/nextest.toml"
+
+# check:macos runs nextest outside within.sh 120: bare, and under a larger bound.
+sed '/^  check:macos:$/,/^  [^ #]/s/sh scripts\/within.sh 120 {{\.NEXTEST}}/{{.NEXTEST}}/' "$mac/Taskfile.yml" >"$mac/Taskfile-bare.yml"
+expect_macos_fault within "check:macos runs {{.NEXTEST}} outside within.sh" "$mac/ci.yml" "$mac/Taskfile-bare.yml" "$mac/nextest.toml"
+sed '/^  check:macos:$/,/^  [^ #]/s/sh scripts\/within.sh 120 {{\.NEXTEST}}/sh scripts\/within.sh 300 {{.NEXTEST}}/' "$mac/Taskfile.yml" >"$mac/Taskfile-300.yml"
+expect_macos_fault within "check:macos runs {{.NEXTEST}} under within.sh 300" "$mac/ci.yml" "$mac/Taskfile-300.yml" "$mac/nextest.toml"
+
+# check:macos runs without a --no-run build first.
+sed '/^  check:macos:$/,/^  [^ #]/{/--no-run/d;}' "$mac/Taskfile.yml" >"$mac/Taskfile-no-build.yml"
+expect_macos_fault no-run "check:macos runs without a --no-run build" "$mac/ci.yml" "$mac/Taskfile-no-build.yml" "$mac/nextest.toml"
+
+# [profile.macos] sets a slow-timeout, in the profile and in an override of it.
+sed 's/^\[profile\.macos\]$/&\nslow-timeout = { period = "300s" }/' "$mac/nextest.toml" >"$mac/nextest-slow.toml"
+expect_macos_fault slow-timeout "[profile.macos] sets a slow-timeout" "$mac/ci.yml" "$mac/Taskfile.yml" "$mac/nextest-slow.toml"
+{
+    cat "$mac/nextest.toml"
+    printf '%s\n' '' '[[profile.macos.overrides]]' 'filter = "all()"' 'slow-timeout = { period = "300s" }'
+} >"$mac/nextest-slow-override.toml"
+expect_macos_fault slow-timeout "an override of [profile.macos] sets a slow-timeout" "$mac/ci.yml" "$mac/Taskfile.yml" "$mac/nextest-slow-override.toml"
+
+# The macOS job does not install cargo-nextest before task check:macos.
+awk '/^  [^ #]/{job = ($0 == "  macos:"); drop = 0}
+    job && /^      - /{drop = ($0 ~ /Install cargo-nextest/)} !drop' "$mac/ci.yml" >"$mac/ci-no-nextest.yml"
+expect_macos_fault install-nextest "the macOS job does not install cargo-nextest" "$mac/ci-no-nextest.yml" "$mac/Taskfile.yml" "$mac/nextest.toml"
+
+# The macOS archive's digest differs between two pins of that archive; the same digest twice passes.
+mac_pin=$(awk '/^  macos:$/{job=1; next} job && /^  [^ #]/{job=0}
+    job && /^      - /{keep = ($0 ~ /Install cargo-nextest/)} job && keep' "$mac/ci.yml")
+{
+    cat "$mac/ci.yml"
+    printf '%s\n' '' '  macos-again:' '    runs-on: macos-15' '    steps:'
+    printf '%s\n' "$mac_pin" | sed 's/^\( *NEXTEST_SHA256: *\).*/\10000000000000000000000000000000000000000000000000000000000000000/'
+} >"$mac/ci-two-digests.yml"
+expect_macos_fault digest "the macOS archive is pinned with two digests" "$mac/ci-two-digests.yml" "$mac/Taskfile.yml" "$mac/nextest.toml"
+{
+    cat "$mac/ci.yml"
+    printf '%s\n' '' '  macos-again:' '    runs-on: macos-15' '    steps:'
+    printf '%s\n' "$mac_pin"
+} >"$mac/ci-same-digest.yml"
+cases=$((cases + 1))
+m_got=$(nextest_digest_faults "$mac/ci-same-digest.yml") || fail "one digest pinned twice for the macOS archive is a fault: $m_got"
+
+# [profile.macos] runs the default profile's 8 threads on the 3-core runner.
+sed '/^test-threads = "num-cpus"$/d' "$mac/nextest.toml" >"$mac/nextest-eight-threads.toml"
+expect_macos_fault threads "[profile.macos] sets no test-threads" "$mac/ci.yml" "$mac/Taskfile.yml" "$mac/nextest-eight-threads.toml"
+
+# The macOS job sets a nextest variable that changes the profile or the threads of the run.
+sed 's/^  macos:$/&\n    env:\n      NEXTEST_PROFILE: default/' "$mac/ci.yml" >"$mac/ci-nextest-env.yml"
+expect_macos_fault task "the macOS job sets NEXTEST_PROFILE" "$mac/ci-nextest-env.yml" "$mac/Taskfile.yml" "$mac/nextest.toml"
+
+# Adversary, wave 47 U1: copies that lift a bound or change the test set while every line the
+# rules above read stays in place. Each must fail the check:macos rules.
+
+# A1: the run under within.sh 120 swallows its own status, so neither a failed test nor the
+# bound fails the step.
+sed '/^  check:macos:$/,/^  [^ #]/s/^\( *- sh scripts\/within.sh 120 {{\.NEXTEST}}\)$/\1 || true/' \
+    "$mac/Taskfile.yml" >"$mac/Taskfile-or-true.yml"
+expect_macos_fault within "check:macos runs 'sh scripts/within.sh 120 {{.NEXTEST}} || true'" \
+    "$mac/ci.yml" "$mac/Taskfile-or-true.yml" "$mac/nextest.toml"
+
+# A2: the task ignores the error of every command it runs.
+sed 's/^  check:macos:$/&\n    ignore_error: true/' "$mac/Taskfile.yml" >"$mac/Taskfile-ignore-error.yml"
+expect_macos_fault within "check:macos sets ignore_error: true" \
+    "$mac/ci.yml" "$mac/Taskfile-ignore-error.yml" "$mac/nextest.toml"
+
+# A3: the macOS job's test step goes on when task check:macos fails.
+sed 's/^\( *\)run: task check:macos$/&\n\1continue-on-error: true/' "$mac/ci.yml" >"$mac/ci-continue.yml"
+expect_macos_fault task "the macOS job's test step has continue-on-error: true" \
+    "$mac/ci-continue.yml" "$mac/Taskfile.yml" "$mac/nextest.toml"
+
+# A4: the macOS job's test step never runs.
+awk '/^  [^ #]/{job = ($0 == "  macos:")}
+    job && /^      - name: The in-process test lanes$/{step = 1}
+    job && step && /^        if: /{print "        if: false"; step = 0; next} {print}' \
+    "$mac/ci.yml" >"$mac/ci-if-false.yml"
+expect_macos_fault task "the macOS job's test step has if: false" \
+    "$mac/ci-if-false.yml" "$mac/Taskfile.yml" "$mac/nextest.toml"
+
+# A5: the macOS job downloads cargo-nextest and runs it without checking the pinned digest.
+awk '/^  [^ #]/{job = ($0 == "  macos:")}
+    job && /^      - /{step = ($0 ~ /Install cargo-nextest/)}
+    job && step && /shasum/{next} {print}' "$mac/ci.yml" >"$mac/ci-unchecked.yml"
+expect_macos_fault install-nextest "the macOS job never checks cargo-nextest against NEXTEST_SHA256" \
+    "$mac/ci-unchecked.yml" "$mac/Taskfile.yml" "$mac/nextest.toml"
+
+# A6: the macos profile's default-filter drops one of the eight packages the old lines ran.
+sed 's/ | package(=spindle-host)//' "$mac/nextest.toml" >"$mac/nextest-no-host.toml"
+expect_macos_fault filter "the default-filter drops package(=spindle-host)" \
+    "$mac/ci.yml" "$mac/Taskfile.yml" "$mac/nextest-no-host.toml"
+
+# A7: check:macos runs past the default-filter, so the macOS job runs every test of the workspace.
+sed '/^  check:macos:$/,/^  [^ #]/s/^\( *NEXTEST: cargo nextest run --locked --profile macos.*\)$/\1 --ignore-default-filter/' \
+    "$mac/Taskfile.yml" >"$mac/Taskfile-no-filter.yml"
+expect_macos_fault nextest "check:macos runs nextest with --ignore-default-filter" \
+    "$mac/ci.yml" "$mac/Taskfile-no-filter.yml" "$mac/nextest.toml"
+
+# A8: the macOS job runs cargo's built-in alias of cargo test beside task check:macos.
+awk '{print} /^ +run: task check:macos$/{print ""; print "      - name: The doctests"; print "        run: cargo t --locked --doc -p spindle-capability"}' \
+    "$mac/ci.yml" >"$mac/ci-cargo-t.yml"
+expect_macos_fault cargo-test "the macOS job runs cargo t, the alias of cargo test" \
+    "$mac/ci-cargo-t.yml" "$mac/Taskfile.yml" "$mac/nextest.toml"
 
 # --- check:vm, vm:firecracker and CI's Firecracker VM job (story:firecracker-vm-cases-measured) ---
 
@@ -321,6 +582,250 @@ printf '%s\n' "$vm" | awk '
     /^      - sh scripts\/firecracker-fetch.sh --check scripts\/firecracker-pins target\/firecracker$/ { if (tested) ok = 1 }
     END { exit !ok }' ||
     fail "check:vm does not run vm:firecracker with ignore_error, then its test step, then 'sh scripts/firecracker-fetch.sh --check scripts/firecracker-pins target/firecracker'"
+
+# --- pages.yml: Build documentation (story:docs-page-check-cached) -----------------------------
+
+pages_yml=${PAGES_YML:-$root/.github/workflows/pages.yml}
+pages_ci=${CI_YML:-$root/.github/workflows/ci.yml}
+
+# The least bound of "Check generated pages": the cold step time measured on main (499 s, the
+# slowest of the last 20 runs) plus 25 %. A bound set from the warm time fails the required job on
+# every cache miss (a Cargo.lock or toolchain change).
+pages_bound_floor=624
+
+# Prints one line per way the job named Build documentation in the workflow $1 departs from the
+# story, against the Swatinem/rust-cache pin of the workflow $2; prints nothing when it holds. Each
+# line starts with its tag: job, runs-on, cache, pin, order, toolchain, with, continue-on-error,
+# within, bound, timeout or planning.
+pages_departures() {
+    key=$(awk '/^  [a-z_-]+:$/{name=$0; next} /^    name: Build documentation$/{print name}' "$1")
+    if [ "$(printf '%s\n' "$key" | grep -c .)" -ne 1 ]; then
+        echo "job: $(printf '%s\n' "$key" | grep -c .) job(s) named Build documentation, want one"
+        return
+    fi
+    ci_pins=$(sed -n 's/^ *- uses: Swatinem\/rust-cache@\([^ ]*\).*$/\1/p' "$2" | sort -u)
+    if [ "$(printf '%s\n' "$ci_pins" | grep -c .)" -ne 1 ]; then
+        echo "pin: ci.yml pins Swatinem/rust-cache at [$(echo $ci_pins)], want one commit"
+        return
+    fi
+    awk -v key="$key" '$0 == key {on=1; next} on && /^  [^ #]/{on=0} on' "$1" |
+        awk -v ci_pin="$ci_pins" -v floor="$pages_bound_floor" \
+            -v want_if="steps.paths.outputs.class != 'planning'" '
+        function value(line) { sub(/^ *(- )?[a-z-]+: */, "", line); return line }
+        /^    runs-on:/ { runs_on = runs_on "[" value($0) "]"; nruns++ }
+        /^    timeout-minutes:/ { timeout = value($0); next }
+        /^    continue-on-error:/ { job_coe = value($0); next }
+        /^      - / { step++ }
+        step == 0 { next }
+        /^ *(- )?uses: */ {
+            uses = value($0)
+            if (uses ~ /^Swatinem\/rust-cache@/) {
+                caches++
+                cache_step = step
+                pin = uses
+                sub(/^Swatinem\/rust-cache@/, "", pin)
+                sub(/ .*$/, "", pin)
+                rust[step] = 1
+            }
+            if (uses ~ /^dtolnay\/rust-toolchain@/) {
+                toolchains++
+                toolchain_step = step
+                rust[step] = 1
+            }
+        }
+        /^ *(- )?if: */ { cond[step] = value($0) }
+        /^ *(- )?with:/ { with_[step] = 1 }
+        /^ *(- )?continue-on-error:/ { coe[step] = value($0) }
+        /^ *(- )?timeout-minutes:/ { step_timeout[step] = value($0) }
+        /^ *(- )?name: */ { name[step] = value($0); next }
+        /^ *(- )?run: */ { run[step] = value($0) }
+        /(^|[ |;&(])cargo / {
+            rust[step] = 1
+            if (!first_cargo) first_cargo = step
+        }
+        END {
+            if (nruns != 1 || runs_on != "[ubuntu-24.04]")
+                print "runs-on: the job runs on " runs_on ", want ubuntu-24.04 alone"
+            if (caches != 1)
+                print "cache: " caches + 0 " Swatinem/rust-cache step(s), want one"
+            else {
+                if (pin != ci_pin)
+                    print "pin: Swatinem/rust-cache@" pin ", ci.yml pins " ci_pin
+                if (first_cargo && first_cargo < cache_step)
+                    print "order: step " first_cargo " runs cargo before the rust-cache step " cache_step
+                if (toolchains != 1 || toolchain_step > cache_step)
+                    print "toolchain: " toolchains + 0 " rust-toolchain step(s), the last at step " toolchain_step + 0 ", want one before the rust-cache step " cache_step
+                if (with_[cache_step])
+                    print "with: the rust-cache step sets inputs, want none: its defaults cache target/ and save it"
+            }
+            if (job_coe != "")
+                print "continue-on-error: the job sets continue-on-error: " job_coe
+            checks = 0
+            for (s = 1; s <= step; s++) {
+                if (s in coe)
+                    print "continue-on-error: step " s " (" name[s] ") sets continue-on-error: " coe[s]
+                if (rust[s] && cond[s] != want_if)
+                    print "planning: step " s " (" name[s] ") is a Rust step whose if is [" cond[s] "], want [" want_if "]"
+                if (name[s] != "Check generated pages") continue
+                checks++
+                r = run[s]
+                if (r !~ /^sh scripts\/within\.sh [0-9][0-9]* cargo run --locked -p spindle-docs -- generate --check$/) {
+                    print "within: Check generated pages runs [" r "], want sh scripts/within.sh <bound> cargo run --locked -p spindle-docs -- generate --check"
+                    continue
+                }
+                bound = r
+                sub(/^sh scripts\/within\.sh /, "", bound)
+                sub(/ .*$/, "", bound)
+                if (bound + 0 < floor + 0)
+                    print "bound: " bound " s is under the cold time plus 25 % (" floor " s)"
+                if (timeout == "" || bound + 0 >= timeout * 60)
+                    print "bound: " bound " s is not under the job timeout of " timeout " minute(s)"
+                if (step_timeout[s] + 0 != int((bound + 59) / 60))
+                    print "timeout: Check generated pages has timeout-minutes [" step_timeout[s] "], want " int((bound + 59) / 60) ", its bound of " bound " s rounded up"
+            }
+            if (checks != 1)
+                print "within: " checks " step(s) named Check generated pages, want one"
+        }'
+}
+
+# This tree holds.
+cases=$((cases + 1))
+pages_departures "$pages_yml" "$pages_ci" >"$work/pages.out"
+[ ! -s "$work/pages.out" ] ||
+    fail "pages.yml's Build documentation departs from story:docs-page-check-cached: $(tr '\n' ';' <"$work/pages.out")"
+
+# A stub of this tree's pages.yml (or ci.yml) changed by one awk or sed program fails with its tag.
+expect_pages() {
+    tag=$1
+    what=$2
+    stub_ci=$3
+    shift 3
+    "$@" >"$work/pages.stub.yml"
+    cases=$((cases + 1))
+    if [ "$stub_ci" = ci ]; then
+        cmp -s "$pages_ci" "$work/pages.stub.yml" && fail "pages.yml stub '$what' changes nothing in ci.yml"
+        pages_departures "$pages_yml" "$work/pages.stub.yml" >"$work/pages.out"
+    else
+        cmp -s "$pages_yml" "$work/pages.stub.yml" && fail "pages.yml stub '$what' changes nothing in pages.yml"
+        pages_departures "$work/pages.stub.yml" "$pages_ci" >"$work/pages.out"
+    fi
+    grep -q "^$tag: " "$work/pages.out" ||
+        fail "pages.yml stub '$what' is not refused with '$tag': [$(tr '\n' ';' <"$work/pages.out")]"
+}
+
+expect_pages order "a cargo step before the rust-cache step" pages awk -v want_if="steps.paths.outputs.class != 'planning'" '
+    /^      - uses: dtolnay\/rust-toolchain@/ { print "      - if: " want_if; print "        run: cargo fetch --locked" }
+    { print }' "$pages_yml"
+expect_pages order "the rust-cache step after Check generated pages" pages awk '
+    /^      - uses: Swatinem\/rust-cache@/ { held = $0; hold = 1; next }
+    hold && /^      - / { hold = 0 }
+    hold { held = held "\n" $0; next }
+    /^      - name: Build the Docusaurus site$/ { print held }
+    { print }' "$pages_yml"
+expect_pages pin "rust-cache at another commit than ci.yml" pages \
+    sed 's/Swatinem\/rust-cache@[0-9a-f]*/Swatinem\/rust-cache@0000000000000000000000000000000000000000/' "$pages_yml"
+expect_pages pin "rust-cache at a tag" pages sed 's/Swatinem\/rust-cache@[0-9a-f]*/Swatinem\/rust-cache@v2/' "$pages_yml"
+expect_pages pin "ci.yml pinning two rust-cache commits" ci awk '
+    !done && /- uses: Swatinem\/rust-cache@/ { sub(/@[0-9a-f]*/, "@0000000000000000000000000000000000000000"); done = 1 }
+    { print }' "$pages_ci"
+expect_pages within "Check generated pages outside within.sh" pages \
+    sed 's/run: sh scripts\/within\.sh [0-9]* cargo run --locked -p spindle-docs -- generate --check$/run: cargo run --locked -p spindle-docs -- generate --check/' "$pages_yml"
+expect_pages bound "a bound of 120 s, the warm time" pages sed 's/within\.sh [0-9]* cargo run/within.sh 120 cargo run/' "$pages_yml"
+expect_pages bound "a bound of 900 s, the job timeout" pages sed 's/within\.sh [0-9]* cargo run/within.sh 900 cargo run/' "$pages_yml"
+expect_pages cache "no rust-cache step" pages awk '
+    /^      - uses: Swatinem\/rust-cache@/ { skip = 1; next }
+    skip && /^      - / { skip = 0 }
+    !skip { print }' "$pages_yml"
+expect_pages runs-on "runs-on ubuntu-latest" pages sed 's/^    runs-on: ubuntu-24\.04$/    runs-on: ubuntu-latest/' "$pages_yml"
+expect_pages planning "the rust-cache step without the planning condition" pages awk '
+    /^      - uses: Swatinem\/rust-cache@/ { print; drop = 1; next }
+    drop && /^        if: / { drop = 0; next }
+    { drop = 0; print }' "$pages_yml"
+expect_pages planning "a cargo step without the planning condition" pages awk '
+    /^      - name: Bind the built site to its source commit$/ { bind = 1 }
+    bind && /^        if: / { print "        if: always()"; bind = 0; next }
+    { print }' "$pages_yml"
+
+# Round 2 (adversary round 1 of wave 47 U2): the cache runs after the toolchain, takes no input,
+# nothing turns a failed check green, and a hang of the check ends at its step timeout.
+expect_pages toolchain "the rust-cache step before the toolchain step" pages awk '
+    /^      - uses: Swatinem\/rust-cache@/ { held = $0; hold = 1; next }
+    hold && /^      - / { hold = 0 }
+    hold { held = held "\n" $0; next }
+    { lines[++n] = $0 }
+    END {
+        for (i = 1; i <= n; i++) {
+            if (lines[i] ~ /^      - uses: dtolnay\/rust-toolchain@/) print held
+            print lines[i]
+        }
+    }' "$pages_yml"
+expect_pages toolchain "no toolchain step" pages awk '
+    /^      - uses: dtolnay\/rust-toolchain@/ { skip = 1; next }
+    skip && /^      - / { skip = 0 }
+    !skip { print }' "$pages_yml"
+expect_pages continue-on-error "continue-on-error on Check generated pages" pages awk '
+    { print }
+    /^      - name: Check generated pages$/ { print "        continue-on-error: true" }' "$pages_yml"
+expect_pages continue-on-error "continue-on-error on the rust-cache step" pages awk '
+    { print }
+    /^      - uses: Swatinem\/rust-cache@/ { print "        continue-on-error: true" }' "$pages_yml"
+expect_pages continue-on-error "continue-on-error on the job" pages awk '
+    { print }
+    /^    timeout-minutes: / { print "    continue-on-error: true" }' "$pages_yml"
+for input in 'cache-targets: false' 'save-if: false' 'workspaces: website'; do
+    expect_pages with "rust-cache with $input" pages awk -v input="$input" '
+        { print }
+        /^      - uses: Swatinem\/rust-cache@/ { c = 1; next }
+        c && /^        if: / { print "        with:"; print "          " input; c = 0 }' "$pages_yml"
+done
+expect_pages timeout "Check generated pages without a step timeout" pages awk '
+    /^      - name: Check generated pages$/ { check = 1 }
+    check && /^      - / && !/Check generated pages/ { check = 0 }
+    check && /^        timeout-minutes: / { next }
+    { print }' "$pages_yml"
+expect_pages timeout "Check generated pages with a step timeout of 15 minutes" pages awk '
+    /^      - name: Check generated pages$/ { check = 1 }
+    check && /^      - / && !/Check generated pages/ { check = 0 }
+    check && /^        timeout-minutes: / { print "        timeout-minutes: 15"; next }
+    { print }' "$pages_yml"
+
+# Adversary (story:docs-page-check-cached): stubs that depart from the story and that
+# pages_departures must refuse with any tag.
+expect_pages_refused() {
+    what=$1
+    shift
+    "$@" >"$work/pages.stub.yml"
+    cases=$((cases + 1))
+    if cmp -s "$pages_yml" "$work/pages.stub.yml"; then
+        fail "pages.yml stub '$what' changes nothing in pages.yml"
+        return
+    fi
+    pages_departures "$work/pages.stub.yml" "$pages_ci" >"$work/pages.out"
+    [ -s "$work/pages.out" ] ||
+        fail "pages.yml stub '$what' is not refused: pages_departures prints nothing"
+}
+
+# D1: the rust-cache step runs after the toolchain step.
+expect_pages_refused "the rust-cache step before the toolchain step" awk '
+    /^      - uses: Swatinem\/rust-cache@/ { held = $0; hold = 1; next }
+    hold && /^      - / { hold = 0 }
+    hold { held = held "\n" $0; next }
+    { lines[++n] = $0 }
+    END {
+        for (i = 1; i <= n; i++) {
+            if (lines[i] ~ /^      - uses: dtolnay\/rust-toolchain@/) print held
+            print lines[i]
+        }
+    }' "$pages_yml"
+# Outcome: the bound and the check fail the required job; continue-on-error turns both green.
+expect_pages_refused "continue-on-error on Check generated pages" awk '
+    { print }
+    /^      - name: Check generated pages$/ { print "        continue-on-error: true" }' "$pages_yml"
+# Outcome: the step no longer compiles from nothing; a cache of the registry alone restores no target/.
+expect_pages_refused "rust-cache with cache-targets: false" awk '
+    { print }
+    /^      - uses: Swatinem\/rust-cache@/ { c = 1; next }
+    c && /^        if: / { print "        with:"; print "          cache-targets: false"; c = 0 }' "$pages_yml"
 
 rm -rf "$work"
 if [ "$failures" -ne 0 ]; then

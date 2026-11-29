@@ -191,6 +191,7 @@ Per operator: an addition goes into ESS only if it helps without the VM use case
 | scoring and backoff formulas | no (ESS records "synthesize arbitrary business algorithms" as a non-goal) | mechanism module |
 | durability, snapshots, retention | no | overlay |
 | latency and throughput budgets | no | overlay |
+| key figures of spindle itself (its build, tests, CI, artefacts and fixed workloads), not budgets of an application | yes: types-only, its catalogues and baselines validate against it | `spindle.kpi`, spindle's own specification |
 | placement (thread, VM, replica count) | no | deployment document, not the overlay |
 
 The overlay references the domain spec by digest, as `ess-realization/1` and `ess-transport/1`

@@ -6,6 +6,45 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- Spindle's specification declares its own key figures: the types-only domain `spindle.kpi`
+  (`ess/domains/kpi.yaml`: lane, job, direction, kind, unit, tolerance, spread, and the catalogue,
+  baseline and measurement documents) and one enum `spindle.kpi_<lane>.Figure` per lane
+  (`runtime`, `test`, `build`, `ci`, `artefact`, `docs`), 35 figures in all, each with its entry in
+  the lane's catalogue `ess/kpi/<lane>.json`. `task generate:observe` also writes the Rust types of
+  the documents into `crates/spindle-kpi-api`, held by the drift check;
+  `check:every_fixture_answer_validates_against_its_schema` validates every catalogue and every
+  `kpi/baseline/*.json` that exists, and `check:the_kpi_fixtures_refuse_what_they_must` holds that
+  the schema refuses a negative tolerance, an unknown lane, job or direction, and a value that is
+  not an integer.
+
+### Changed
+
+- CI's `macOS` job runs its test lanes with `task check:macos` under cargo-nextest instead of four
+  `cargo test` lines, which killed no test and bounded no step: the tests `.config/nextest.toml`'s
+  `macos` profile selects (the eight in-process packages, `spindle-cli`'s `admit::`, `conform::`,
+  `run::` and `replay::` cases and the off-Linux refusals of `spindle-qemu` and
+  `spindle-firecracker`, the same set as before, built for the same eleven packages and run on as
+  many threads as the runner has cores) are each killed at 60 s, the run after its `--no-run`
+  build fails over 120 s, and the ten slowest tests are printed. The job installs go-task and
+  cargo-nextest, each checked against its pinned digest, and `task check` fails when the job runs
+  `cargo test` or `cargo t`, its test step can pass or be skipped on its own, the task runs
+  nextest outside `within.sh 120`, without its build, with another package set or with a key
+  that lifts the bound, the filter or the threads differ, the profile sets a slow-timeout of its
+  own, or one cargo-nextest archive is pinned with two digests (`story:macos-lanes-within-budget`).
+
+- CI's `Build documentation` job restores a Rust cache (`Swatinem/rust-cache` at the commit
+  `ci.yml` pins) before its first `cargo` step and runs on `ubuntu-24.04`, so "Check generated
+  pages" no longer compiles `spindle-docs` and `spindle-cli` from nothing on every run (499 s of a
+  557 s job on `main`). The step runs under `scripts/within.sh 660`, the slowest cold step on
+  `main` plus 25 %, so a cache miss still passes, and a hang ends at its step timeout of 11
+  minutes; a planning-only change still skips every Rust step.
+  `scripts/gate-scripts.adversary-test.sh` refuses a `pages.yml` that runs `cargo` before the
+  cache, puts the cache before the toolchain, pins it elsewhere, gives it inputs, sets
+  `continue-on-error`, or runs the check outside `within.sh` or without that step timeout
+  (`story:docs-page-check-cached`).
+
 ## [0.40.0] - 2026-11-29
 
 ### Added

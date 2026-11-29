@@ -1,0 +1,28 @@
+domain: spindle.kpi_artefact
+
+summary: >-
+  The artefact figures of lane `artefact`: the size of each binary, UI bundle and image the release
+  workflow is about to publish, held before anything is pushed, signed or uploaded
+  (story:kpi-release-artefact-figures).
+
+naming:
+  wire: artefact-kpis
+  display: Artefact key figures
+
+types:
+  - name: spindle.kpi_artefact.Figure
+    kind: enum
+    naming:
+      summary: >-
+        The figures of lane `artefact`, each by its dotted id; the entry of each is in
+        `ess/kpi/artefact.json`.
+    variants:
+      - artefact.release.x86_64-unknown-linux-gnu.published_binary_bytes
+      - artefact.release.aarch64-unknown-linux-gnu.published_binary_bytes
+      - artefact.release.x86_64-unknown-linux-musl.published_binary_bytes
+      - artefact.release.aarch64-apple-darwin.published_binary_bytes
+      - artefact.release.x86_64-apple-darwin.published_binary_bytes
+      - artefact.release.ui.dist_bytes
+      - artefact.release.ui.panel_bytes
+      - artefact.release.image.linux-amd64.bytes
+      - artefact.release.image.linux-arm64.bytes

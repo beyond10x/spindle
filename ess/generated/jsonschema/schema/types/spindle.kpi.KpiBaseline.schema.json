@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.kpi.KpiBaseline.schema.json",
+  "$ref": "#/$defs/spindle.kpi.KpiBaseline",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:dcf55eecfc63e001ab25d6fcc962a4d801b04bb85d87d9893f467d43afcca383",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.kpi.BaselineEntry": {
+      "title": "BaselineEntry",
+      "description": "The baseline value of one figure: the value a measurement is held against, for a sampled figure the median of its spread, and the decision that allowed it to get worse, if one did.",
+      "x-ess-name": "spindle.kpi.BaselineEntry",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/spindle.kpi.KpiId"
+        },
+        "value": {
+          "type": "integer"
+        },
+        "spread": {
+          "$ref": "#/$defs/spindle.kpi.Spread",
+          "description": "The runs a sampled figure was set from; absent for an exact figure."
+        },
+        "authorized_by": {
+          "description": "The id of the decision that made this value or its tolerance worse than on the compared revision (`ratchet.reference.LastChange.authorized_by`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "spindle.kpi.KpiBaseline": {
+      "title": "KpiBaseline",
+      "description": "A lane's baseline, `kpi/baseline/<lane>.json`: at most one entry per figure of the lane. A lane without this file is not held yet.",
+      "x-ess-name": "spindle.kpi.KpiBaseline",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "lane": {
+          "$ref": "#/$defs/spindle.kpi.Lane"
+        },
+        "figures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/spindle.kpi.BaselineEntry"
+          }
+        }
+      },
+      "required": [
+        "lane",
+        "figures"
+      ],
+      "additionalProperties": false
+    },
+    "spindle.kpi.KpiId": {
+      "title": "KpiId",
+      "description": "The dotted id of a figure, its lane first, such as `runtime.rally.store_rows`: a variant of the enum `spindle.kpi_<lane>.Figure` of its lane.",
+      "x-ess-name": "spindle.kpi.KpiId",
+      "x-ess-kind": "newtype",
+      "type": "string"
+    },
+    "spindle.kpi.Lane": {
+      "title": "Lane",
+      "description": "Where a figure is measured: the fixed workloads of the runtime, the tests, the build, the wall time of a CI job, a release artefact, or the documentation build.",
+      "x-ess-name": "spindle.kpi.Lane",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "runtime",
+        "test",
+        "build",
+        "ci",
+        "artefact",
+        "docs"
+      ]
+    },
+    "spindle.kpi.Spread": {
+      "title": "Spread",
+      "description": "The runs a sampled figure's baseline value and band were set from: the value is the median, and the band in percent is the smallest whole percent within which every run lies, `ceil(100 * max(max - median, median - min) / median)`.",
+      "x-ess-name": "spindle.kpi.Spread",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "runs": {
+          "description": "How many runs were read.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "median": {
+          "description": "The median of the runs' values.",
+          "type": "integer"
+        },
+        "min": {
+          "description": "The smallest of the runs' values.",
+          "type": "integer"
+        },
+        "max": {
+          "description": "The largest of the runs' values.",
+          "type": "integer"
+        },
+        "first_run": {
+          "description": "The id of the first run read, a CI run id.",
+          "type": "string"
+        },
+        "last_run": {
+          "description": "The id of the last run read, a CI run id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runs",
+        "median",
+        "min",
+        "max",
+        "first_run",
+        "last_run"
+      ],
+      "additionalProperties": false,
+      "x-ess-invariants": [
+        "runs >= 1"
+      ]
+    }
+  }
+}

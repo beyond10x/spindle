@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.kpi.KpiId.schema.json",
+  "$ref": "#/$defs/spindle.kpi.KpiId",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:5e80f4c26e478a9011e4cea3a001bca22f2ab26038382628813c799b8034dcc6",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.kpi.KpiId": {
+      "title": "KpiId",
+      "description": "The dotted id of a figure, its lane first, such as `runtime.rally.store_rows`: a variant of the enum `spindle.kpi_<lane>.Figure` of its lane.",
+      "x-ess-name": "spindle.kpi.KpiId",
+      "x-ess-kind": "newtype",
+      "type": "string"
+    }
+  }
+}

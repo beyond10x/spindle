@@ -6,6 +6,7 @@ env:
 vars:
   OBSERVE_ROOTS: --root spindle.observe.Deployment --root spindle.observe.Catalogue --root spindle.observe.Sample --root spindle.observe.StateChange --root spindle.observe.RequestLog --root spindle.observe.MetricFamilies --root spindle.observe.Topology --root spindle.observe.ServedOperations --root spindle.observe.SeedState --root spindle.observe.Readiness --root spindle.observe.Liveness --root spindle.observe.DeadLetters --root spindle.observe.ConsolePages
   OBSERVE_SCHEMAS: ess/generated/jsonschema/schema/types
+  KPI_ROOTS: --root spindle.kpi.KpiCatalogue --root spindle.kpi.KpiBaseline --root spindle.kpi.Measurement
 
 tasks:
   check:
@@ -25,6 +26,8 @@ tasks:
       - task: check:the_observe_domain_validates
       - task: check:the_generated_types_have_no_drift
       - task: check:every_fixture_answer_validates_against_its_schema
+      - task: check:the_kpi_fixtures_refuse_what_they_must
+      - task: check:kpi-catalogue-adversary
       - task: check:ui
       - task: docs-check
       - task: check:conformance
@@ -218,6 +221,15 @@ tasks:
       - "sh scripts/within.sh 100 {{.NEXTEST}} --run-ignored all -E '{{.TESTS}}'"
       - sh scripts/each-test-within.sh 15 target/nextest/postgres/junit.xml
 
+  check:macos:
+    desc: CI's macOS job's test lanes, built for the eleven packages the four cargo test lines built, the tests the default-filter of .config/nextest.toml's macos profile selects (the in-process packages, spindle-cli's admit, conform, run and replay cases and the off-Linux refusals of spindle-qemu and spindle-firecracker) on as many threads as the runner has cores, each killed at 60 s by the default profile; the run after the build ends within 120 s and prints its ten slowest tests
+    vars:
+      NEXTEST: cargo nextest run --locked --profile macos -p spindle-spec -p spindle-capability -p spindle-kernel -p spindle-timer -p spindle-channel -p spindle-telemetry -p spindle-host -p spindle-conformance -p spindle-cli -p spindle-qemu -p spindle-firecracker
+    cmds:
+      - '{{.NEXTEST}} --no-run'
+      - defer: { task: test:slowest, vars: { NEXTEST_PROFILE: macos } }
+      - sh scripts/within.sh 120 {{.NEXTEST}}
+
   check:postgres-lane-script:
     desc: scripts/postgres-lane.sh, on PostgreSQL's binaries from SPINDLE_PG_BIN or PATH (it fails without initdb and pg_ctl), stops and removes its cluster when its command fails and on SIGINT, prints a major other than 17 with a warning, makes and starts the cluster with SPINDLE_PG_BIN's binaries, and starts none when SPINDLE_TEST_DATABASE_URL is set
     cmds:
@@ -339,11 +351,12 @@ tasks:
       - node cli/round.ts write {{.ROUND}} {{.STAGE}}
 
   generate:observe:
-    desc: Regenerate the observe API schema and types from ess/
+    desc: Regenerate the observe API schema and types, and the key-figure types, from ess/
     cmds:
       - ess generate --path ess --kind schema --schema-id-base https://beyond10x.github.io/spindle/schema/ --out ess/generated/jsonschema
       - ess generate types --path ess --target rust --package spindle-observe-api --names short {{.OBSERVE_ROOTS}} --out crates/spindle-observe-api
       - ess generate types --path ess --target typescript --names short {{.OBSERVE_ROOTS}} --out ui/src/api/generated
+      - ess generate types --path ess --target rust --package spindle-kpi-api --names short {{.KPI_ROOTS}} --out crates/spindle-kpi-api
 
   check:the_observe_domain_validates:
     desc: spindle.observe validates and declares every API answer
@@ -352,15 +365,17 @@ tasks:
       - ess generate types --path ess --target typescript --names short {{.OBSERVE_ROOTS}} --out ui/src/api/generated --check
 
   check:the_generated_types_have_no_drift:
-    desc: The committed schema, Rust and TypeScript projections equal a fresh generation
+    desc: The committed schema, Rust and TypeScript projections, the key-figure types among them, equal a fresh generation
     cmds:
       - ess generate --path ess --kind schema --schema-id-base https://beyond10x.github.io/spindle/schema/ --out ess/generated/jsonschema --check
       - ess generate types --path ess --target rust --package spindle-observe-api --names short {{.OBSERVE_ROOTS}} --out crates/spindle-observe-api --check
       - ess generate types --path ess --target typescript --names short {{.OBSERVE_ROOTS}} --out ui/src/api/generated --check
+      - ess generate types --path ess --target rust --package spindle-kpi-api --names short {{.KPI_ROOTS}} --out crates/spindle-kpi-api --check
       - cargo check --locked --manifest-path crates/spindle-observe-api/Cargo.toml --target-dir target/observe-api
+      - cargo check --locked --manifest-path crates/spindle-kpi-api/Cargo.toml --target-dir target/kpi-api
 
   check:every_fixture_answer_validates_against_its_schema:
-    desc: Every observe fixture validates against the schema of its answer
+    desc: Every observe fixture validates against the schema of its answer; every key-figure catalogue ess/kpi/*.json as spindle.kpi.KpiCatalogue, every baseline kpi/baseline/*.json that exists as spindle.kpi.KpiBaseline, and every top-level file of ess/fixtures/kpi/ as the document its name maps to (one it maps to none fails); then check:each_kpi_catalogue_matches_its_lane_enum
     vars:
       BUNDLES:
         sh: mktemp -d
@@ -381,3 +396,98 @@ tasks:
       - ess generate schema validate-bundle --bundle {{.BUNDLES}}/Liveness.json --root spindle.observe.Liveness.document ess/fixtures/observe/seed/live-*.json
       - ess generate schema validate-bundle --bundle {{.BUNDLES}}/DeadLetters.json --root spindle.observe.DeadLetters.document ess/fixtures/observe/dead-letters/*.json
       - ess generate schema validate-bundle --bundle {{.BUNDLES}}/ConsolePages.json --root spindle.observe.ConsolePages.document ess/fixtures/observe/console/*.json
+      - for: [KpiCatalogue, KpiBaseline, Measurement]
+        cmd: ess generate schema import-document --path {{.OBSERVE_SCHEMAS}}/spindle.kpi.{{.ITEM}}.schema.json --root spindle.kpi.{{.ITEM}}.document --dialect draft-2020-12 --out {{.BUNDLES}}/{{.ITEM}}.json
+      - cmd: |
+          failed=0
+          for f in ess/fixtures/kpi/*; do
+            [ -f "$f" ] || continue
+            case ${f##*/} in
+              catalogue.json|catalogue-*.json) root=KpiCatalogue ;;
+              baseline.json|baseline-*.json) root=KpiBaseline ;;
+              measurement.json|measurement-*.json) root=Measurement ;;
+              *) echo "kpi: $f names no document (catalogue, baseline or measurement, then .json or -<name>.json)"; failed=1; continue ;;
+            esac
+            ess generate schema validate-bundle --bundle {{.BUNDLES}}/$root.json --root spindle.kpi.$root.document "$f" || failed=1
+          done
+          exit $failed
+      - cmd: |
+          set -- ess/kpi/*.json
+          if [ -e "$1" ]; then ess generate schema validate-bundle --bundle {{.BUNDLES}}/KpiCatalogue.json --root spindle.kpi.KpiCatalogue.document "$@"; fi
+      - task: check:each_kpi_catalogue_matches_its_lane_enum
+      - cmd: |
+          set -- kpi/baseline/*.json
+          if [ -e "$1" ]; then ess generate schema validate-bundle --bundle {{.BUNDLES}}/KpiBaseline.json --root spindle.kpi.KpiBaseline.document "$@"; else echo "kpi/baseline: no baseline file yet"; fi
+
+  check:each_kpi_catalogue_matches_its_lane_enum:
+    desc: 'Each ess/kpi/<lane>.json holds exactly one entry per variant of spindle.kpi_<lane>.Figure (its generated schema enum), each with that lane, and each lane enum has its catalogue: an id no variant holds, a variant without an entry, an entry naming another lane and a duplicate entry fail, naming the file and the id'
+    cmds:
+      - cmd: |
+          failed=0
+          for f in ess/kpi/*.json; do
+            [ -e "$f" ] || continue
+            lane=${f##*/}
+            lane=${lane%.json}
+            schema={{.OBSERVE_SCHEMAS}}/spindle.kpi_$lane.Figure.schema.json
+            if [ ! -e "$schema" ]; then echo "kpi: $f is the catalogue of no lane: $schema does not exist"; failed=1; continue; fi
+            named=$(jq -r .lane "$f")
+            if [ "$named" != "$lane" ]; then echo "kpi: $f names lane $named"; failed=1; fi
+            variants=$(jq -r '.["$defs"][].enum[]' "$schema" | sort)
+            ids=$(jq -r '.figures[].id' "$f" | sort)
+            for id in $(printf '%s\n' "$ids" | uniq -d); do echo "kpi: $f: $id has more than one entry"; failed=1; done
+            for id in $(printf '%s\n' "$ids" | uniq); do
+              printf '%s\n' "$variants" | grep -qxF -- "$id" || { echo "kpi: $f: $id is no variant of spindle.kpi_$lane.Figure"; failed=1; }
+            done
+            for id in $variants; do
+              printf '%s\n' "$ids" | grep -qxF -- "$id" || { echo "kpi: $f: variant $id of spindle.kpi_$lane.Figure has no entry"; failed=1; }
+            done
+            for id in $(jq -r --arg lane "$lane" '.figures[] | select(.lane != $lane) | .id' "$f"); do echo "kpi: $f: $id names another lane than $lane"; failed=1; done
+          done
+          for s in {{.OBSERVE_SCHEMAS}}/spindle.kpi_*.Figure.schema.json; do
+            [ -e "$s" ] || continue
+            lane=${s##*/spindle.kpi_}
+            lane=${lane%.Figure.schema.json}
+            [ -e "ess/kpi/$lane.json" ] || { echo "kpi: spindle.kpi_$lane.Figure has no catalogue ess/kpi/$lane.json"; failed=1; }
+          done
+          if [ "$failed" -eq 0 ]; then echo "kpi: each catalogue matches its lane enum"; fi
+          exit $failed
+
+  check:the_kpi_fixtures_refuse_what_they_must:
+    desc: 'Each ess/fixtures/kpi/invalid/<document>-*.json (catalogue, baseline, measurement) is refused by its spindle.kpi document schema, at the JSON pointer its .refused file names and nowhere else: a negative percent or absolute, an unknown lane, job or better, a value that is not an integer. Its bundles are in a directory of its own made by its one command, never a cached task variable another task may have removed'
+    cmds:
+      - cmd: |
+          set -- ess/fixtures/kpi/invalid/*.json
+          if [ ! -e "$1" ]; then echo "kpi: no invalid fixture in ess/fixtures/kpi/invalid"; exit 1; fi
+          bundles=$(mktemp -d)
+          for item in KpiCatalogue KpiBaseline Measurement; do
+            if ! ess generate schema import-document --path {{.OBSERVE_SCHEMAS}}/spindle.kpi.$item.schema.json --root spindle.kpi.$item.document --dialect draft-2020-12 --out "$bundles/$item.json"; then rm -rf "$bundles"; exit 1; fi
+          done
+          failed=0
+          for f in "$@"; do
+            case ${f##*/} in
+              catalogue.json|catalogue-*.json) root=KpiCatalogue ;;
+              baseline.json|baseline-*.json) root=KpiBaseline ;;
+              measurement.json|measurement-*.json) root=Measurement ;;
+              *) echo "kpi: $f names no document (catalogue, baseline or measurement, then .json or -<name>.json)"; failed=1; continue ;;
+            esac
+            refused=${f%.json}.refused
+            if [ ! -s "$refused" ]; then echo "kpi: $f has no $refused naming the pointer it is refused at"; failed=1; continue; fi
+            pointer=$(cat "$refused")
+            if out=$(ess generate schema validate-bundle --bundle "$bundles/$root.json" --root spindle.kpi.$root.document "$f" 2>&1); then
+              echo "kpi: $f validates as spindle.kpi.$root and must be refused"; failed=1; continue
+            fi
+            if ! printf '%s\n' "$out" | grep -qF "$f$pointer: "; then
+              echo "kpi: $f is not refused at $pointer:"; printf '%s\n' "$out"; failed=1; continue
+            fi
+            if printf '%s\n' "$out" | grep -F "$f" | grep -vqF "$f$pointer: "; then
+              echo "kpi: $f is refused elsewhere than $pointer:"; printf '%s\n' "$out"; failed=1; continue
+            fi
+            echo "refused: $f at $pointer"
+          done
+          rm -rf "$bundles"
+          exit $failed
+
+  check:kpi-catalogue-adversary:
+    desc: The adversary's cases of story:kpi-catalogue-specified, on this tree and copies of its Taskfile.yml and ess/ - the story's table of 35 figures equals the lane enums and catalogues; the fixture check fails on a stub catalogue, a baseline that does not validate, a catalogue whose ids differ from its lane enum (an unknown id, a missing variant, an entry in another lane's file, a duplicate) and a fixture no pattern names; the refusal check fails on an invalid fixture that validates or is refused elsewhere; the drift check fails on a hand edit to spindle-kpi-api
+    cmds:
+      - sh scripts/kpi-catalogue.adversary-test.sh {{.TASK_EXE}}

@@ -1,0 +1,35 @@
+{
+  "lane": "build",
+  "figures": [
+    {
+      "id": "build.gate.test_build_ms",
+      "lane": "build",
+      "job": "gate",
+      "unit": "ms",
+      "better": "lower",
+      "kind": "sampled",
+      "measured_by": "spindle-kpi record --from-file of scripts/within.sh around the --no-run build of check:the_tests_pass_within_the_budget (story:kpi-build-figures)",
+      "tolerance": { "percent": 45 }
+    },
+    {
+      "id": "build.lock.packages",
+      "lane": "build",
+      "job": "gate",
+      "unit": "count",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle-kpi from the [[package]] entries of Cargo.lock (story:kpi-build-figures)",
+      "tolerance": { "absolute": 0 }
+    },
+    {
+      "id": "build.lock.duplicates",
+      "lane": "build",
+      "job": "gate",
+      "unit": "count",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle-kpi from the package names with more than one version in Cargo.lock (story:kpi-build-figures)",
+      "tolerance": { "absolute": 0 }
+    }
+  ]
+}

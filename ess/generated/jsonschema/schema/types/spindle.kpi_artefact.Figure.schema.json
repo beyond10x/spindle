@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.kpi_artefact.Figure.schema.json",
+  "$ref": "#/$defs/spindle.kpi_artefact.Figure",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:2e34b15a006ce2b59a5d1de86ee3c528a330a141c600446b6e4e9582b4482897",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.kpi_artefact.Figure": {
+      "title": "Figure",
+      "description": "The figures of lane `artefact`, each by its dotted id; the entry of each is in `ess/kpi/artefact.json`.",
+      "x-ess-name": "spindle.kpi_artefact.Figure",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "artefact.release.x86_64-unknown-linux-gnu.published_binary_bytes",
+        "artefact.release.aarch64-unknown-linux-gnu.published_binary_bytes",
+        "artefact.release.x86_64-unknown-linux-musl.published_binary_bytes",
+        "artefact.release.aarch64-apple-darwin.published_binary_bytes",
+        "artefact.release.x86_64-apple-darwin.published_binary_bytes",
+        "artefact.release.ui.dist_bytes",
+        "artefact.release.ui.panel_bytes",
+        "artefact.release.image.linux-amd64.bytes",
+        "artefact.release.image.linux-arm64.bytes"
+      ]
+    }
+  }
+}
