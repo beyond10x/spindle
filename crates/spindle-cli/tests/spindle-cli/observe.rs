@@ -2243,3 +2243,79 @@ fn adversary_w41_u2_a_stepping_clock_neither_zeroes_nor_moves_the_admission_gaug
     assert_eq!(status, 200, "the clock steps: {body}");
     assert_eq!(adversary_w41_u2_admitted(&scrape(&served)), before);
 }
+
+// Adversary, wave 44 unit 2 (`story:binding-external-timer-durations`): the label vocabulary of
+// `story:observe-label-vocabulary` against the new external answer histogram.
+
+/// Every value of `field` among the objects anywhere in `value` whose `kind` is `kind`.
+fn adversary_w44_u2_named(value: &Value, kind: &str, field: &str, into: &mut Vec<String>) {
+    match value {
+        Value::Object(object) => {
+            if object.get("kind").and_then(Value::as_str) == Some(kind) {
+                if let Some(name) = object.get(field).and_then(Value::as_str) {
+                    into.push(name.to_owned());
+                }
+            }
+            for nested in object.values() {
+                adversary_w44_u2_named(nested, kind, field, into);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                adversary_w44_u2_named(item, kind, field, into);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `spindle.observe.MetricLabel` (`ess/domains/observe.yaml`): "`kind`: what `name` names", and
+/// `name` is "the qualified name of an entity, command, view, event, external cause or binding".
+/// A series with `kind="external"` therefore names an external cause, as the topology of the
+/// same run names each: its command and outcome, `<command>/<outcome>`
+/// (`spindle.observe.TopologyNode`, `external:tasks.ledger.Settle/settled`). The served run's
+/// `spindle_external_answer_duration_seconds` writes `kind="external"` with `name` holding the
+/// command alone, which names no external cause of the topology, and keys its series by command
+/// and source, so two causes of one command answered by one source share a series.
+#[test]
+fn adversary_w44_u2_an_external_answer_series_names_an_external_cause() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let file = decisions_file(&directory, "[\"probe.review.Submit\"]\nflagged = false\n");
+    let served = serve(
+        REVIEW,
+        &["--decisions", &file, "--answer-default", "--observe"],
+    );
+    let (status, answer) = call_review(
+        &served,
+        SUBMIT,
+        &json!({"submission_id": "s1", "amount": 5}),
+    );
+    assert_eq!(answer["outcome"], "submitted", "{status} {answer}");
+    let (status, topology) = exchange(served.address, "GET", "/__spindle/topology", None);
+    assert_eq!(status, 200, "{topology}");
+    let mut causes = Vec::new();
+    adversary_w44_u2_named(&topology, "external", "name", &mut causes);
+    assert!(
+        !causes.is_empty(),
+        "the topology lists the external causes of Submit: {topology}"
+    );
+    let named = samples(&scrape(&served))
+        .into_keys()
+        .filter(|key| key.starts_with("spindle_external_answer_duration_seconds_count{"))
+        .map(|key| {
+            key.split(',')
+                .find_map(|pair| pair.strip_prefix("name=\""))
+                .and_then(|value| value.split('"').next())
+                .unwrap_or_else(|| panic!("a name label: {key}"))
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert!(!named.is_empty(), "the answers are timed");
+    for name in &named {
+        assert!(
+            causes.contains(name),
+            "a series with kind=\"external\" names {name:?}, which is no external cause the \
+             topology names ({causes:?})"
+        );
+    }
+}

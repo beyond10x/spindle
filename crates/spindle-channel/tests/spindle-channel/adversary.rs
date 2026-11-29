@@ -516,3 +516,55 @@ fn probe_out_of_order_and_repeated_durable_marks_release_nothing_early() {
     assert!(alpha.receive(QUIET).expect("open").is_none());
     assert_eq!(source.staged(), 2);
 }
+
+/// Adversary, wave 44 unit 2 (`story:binding-external-timer-durations` D1): an `at_most_once`,
+/// `on_failure: retry` envelope whose first send failed is sent again on the channel connected
+/// in place of the failed one, by a later `flush` given a later instant; it keeps the instant of
+/// its first send, so the receiver times it from there, the reconnection included.
+#[test]
+fn adversary_w44_u2_a_retry_after_a_reconnect_keeps_the_first_sending_instant() {
+    let router = Router::from_ir(&retrying_ir()).expect("routable");
+    let (near, _far) = in_process::pair();
+    let mut source = Sender::new("retrying-service", router)
+        .expect("retrying-service exists")
+        .with_acknowledgement_timeout(Duration::from_millis(10));
+    source.connect(
+        "retrying-service",
+        FailFirstDelivery {
+            inner: near,
+            failed: false,
+        },
+    );
+    source
+        .publish(
+            1,
+            event("retrying.core.Arrived", json!({ "note": "again" })),
+        )
+        .expect("staged");
+    source.mark_durable(1);
+    let first = SystemTime::UNIX_EPOCH + Duration::from_micros(1_800_000_000_000_001);
+    assert!(
+        source.flush(first).is_err(),
+        "the first attempt does not land"
+    );
+
+    let (near, far) = in_process::pair();
+    source.connect("retrying-service", near);
+    let mut sink = Receiver::new("retrying-service", far);
+    assert_eq!(
+        source
+            .flush(first + Duration::from_secs(30))
+            .expect("the retry lands on the new channel"),
+        1
+    );
+    let arrived = sink
+        .receive(PATIENCE)
+        .expect("open")
+        .expect("the retry arrives");
+    assert_eq!(arrived.attempt, 2, "the second attempt");
+    assert_eq!(
+        arrived.sent_at_us,
+        Some(1_800_000_000_000_001),
+        "the instant of the first send, not of the flush that sent it again"
+    );
+}
