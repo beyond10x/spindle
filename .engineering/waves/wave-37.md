@@ -1,10 +1,11 @@
 # Wave 37
 
-**In progress.** Planned by the coordinator on 2026-11-29 under the host operator's standing rule
+**Delivered.** Planned by the coordinator on 2026-11-29 under the host operator's standing rule
 (wave scope from accepted epics, budget fixes first). All stories serve vision:spindle.
 
 Integration branch `wave/37`, forked from `main` at af30c3db (wave 36, PR 116). Every line number
-in the story is read there. Release 0.32.0 follows this wave.
+in the story is read there. No release follows this wave alone:
+it changes only a test; the next wave that changes the product carries it.
 
 ## Selection
 
