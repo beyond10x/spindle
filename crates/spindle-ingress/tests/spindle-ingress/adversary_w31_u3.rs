@@ -208,18 +208,66 @@ fn send(
     body: &str,
     close: bool,
 ) {
+    stream
+        .write_all(request(address, line, headers, body, close).as_bytes())
+        .expect("the request is written");
+    stream.flush().expect("the request is flushed");
+}
+
+/// The bytes of one request, as [`send`] and [`send_until_closed`] write them.
+fn request(
+    address: SocketAddr,
+    line: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+    close: bool,
+) -> String {
     let extra: String = headers
         .iter()
         .map(|(name, value)| format!("{name}: {value}\r\n"))
         .collect();
     let connection = if close { "Connection: close\r\n" } else { "" };
-    write!(
-        stream,
+    format!(
         "{line} HTTP/1.1\r\nHost: {address}\r\n{connection}{extra}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     )
-    .expect("the request is written");
-    stream.flush().expect("the request is flushed");
+}
+
+/// How [`send_until_closed`] ended.
+#[derive(Debug)]
+enum Sent {
+    /// The whole request was written and flushed.
+    Written,
+    /// The peer had closed the connection: the write or the flush met it with this error.
+    Closed(ErrorKind),
+}
+
+/// [`send`] on a connection the peer may close before the request is written, as the TLS listener
+/// closes a plain one: a write or flush ending in `BrokenPipe` or `ConnectionReset` counts as the
+/// connection closed. Any other error still fails the test.
+fn send_until_closed(
+    stream: &mut impl Write,
+    address: SocketAddr,
+    line: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+    close: bool,
+) -> Sent {
+    let written = stream
+        .write_all(request(address, line, headers, body, close).as_bytes())
+        .and_then(|()| stream.flush());
+    match written {
+        Ok(()) => Sent::Written,
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
+            ) =>
+        {
+            Sent::Closed(error.kind())
+        }
+        Err(error) => panic!("the request is written: {error:?}"),
+    }
 }
 
 /// One answer read off `stream` by its `Content-Length`: its status and body.
@@ -276,8 +324,65 @@ fn stalled(address: SocketAddr, bytes: &[u8]) -> TcpStream {
 /// The start of a TLS record carrying a handshake message, announcing 512 bytes that never come.
 const PARTIAL_HELLO: [u8; 5] = [0x16, 0x03, 0x01, 0x02, 0x00];
 
+/// A loopback connection its listener has reset (`SO_LINGER` 0) before the client wrote, the reset
+/// already read by the client: a write on it meets the closed socket.
+fn reset_connection() -> (TcpStream, SocketAddr) {
+    let listener =
+        std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a loopback listener binds");
+    let address = listener.local_addr().expect("the listener's address");
+    let mut client = TcpStream::connect_timeout(&address, ANSWER).expect("the listener accepts");
+    client
+        .set_read_timeout(Some(ANSWER))
+        .expect("a read timeout");
+    let (accepted, _) = listener.accept().expect("the connection is accepted");
+    let accepted = tokio::net::TcpSocket::from_std_stream(accepted);
+    accepted.set_zero_linger().expect("SO_LINGER 0");
+    drop(accepted);
+    let mut byte = [0u8; 1];
+    let read = client.read(&mut byte);
+    assert!(
+        matches!(&read, Err(error) if error.kind() == ErrorKind::ConnectionReset),
+        "the client reads the reset: {read:?}"
+    );
+    (client, address)
+}
+
+/// The plain request's write path, on a connection reset before the client writes, counts it
+/// closed.
+#[test]
+fn a_write_on_a_reset_connection_counts_as_closed() {
+    let (mut client, address) = reset_connection();
+    let sent = send_until_closed(&mut client, address, "GET /__spindle/live", &[], "", true);
+    assert!(
+        matches!(
+            sent,
+            Sent::Closed(ErrorKind::BrokenPipe | ErrorKind::ConnectionReset)
+        ),
+        "the reset connection counts as closed: {sent:?}"
+    );
+}
+
+/// [`send`], which every other case writes with, still fails loudly on that reset connection.
+#[test]
+fn send_still_fails_on_a_reset_connection() {
+    let (mut client, address) = reset_connection();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        send(&mut client, address, "GET /__spindle/live", &[], "", true);
+    }));
+    let message = failed
+        .expect_err("send fails on a reset connection")
+        .downcast::<String>()
+        .map(|message| *message)
+        .unwrap_or_default();
+    assert!(
+        message.contains("BrokenPipe") || message.contains("ConnectionReset"),
+        "{message:?}"
+    );
+}
+
 /// A plain HTTP request on the TLS port is not left to wait for [`HEADER_READ`]: the listener ends
-/// the connection at once, with no HTTP answer.
+/// the connection at once, with no HTTP answer. The listener may close it before the request is
+/// all written, so the write is [`send_until_closed`]'s.
 #[test]
 fn a_plain_request_on_the_tls_port_is_closed_at_once() {
     let served = serve();
@@ -287,18 +392,21 @@ fn a_plain_request_on_the_tls_port_is_closed_at_once() {
         .set_read_timeout(Some(ANSWER))
         .expect("a read timeout");
     let started = Instant::now();
-    send(&mut plain, address, "GET /__spindle/live", &[], "", true);
+    let sent = send_until_closed(&mut plain, address, "GET /__spindle/live", &[], "", true);
     let mut read = Vec::new();
     let ended = plain.read_to_end(&mut read);
     let took = started.elapsed();
     assert!(
         !matches!(&ended, Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)),
-        "the connection was not ended within {ANSWER:?}: {ended:?}"
+        "the connection was not ended within {ANSWER:?}: {ended:?} (the request: {sent:?})"
     );
-    assert!(took < PROMPT, "a plain request was ended after {took:?}");
+    assert!(
+        took < PROMPT,
+        "a plain request was ended after {took:?} (the request: {sent:?})"
+    );
     assert!(
         !read.starts_with(b"HTTP/"),
-        "{:?}",
+        "{:?} (the request: {sent:?})",
         String::from_utf8_lossy(&read)
     );
 }
