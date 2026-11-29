@@ -130,14 +130,22 @@ impl Hub {
     }
 
     /// Publishes `frame` as a sample of its instance, as [`Hub::sample`] does, and keeps it as
-    /// the instance's last frame; a frame that does not serialize is neither.
+    /// the instance's last frame where its sequence is higher than the one held: a frame of an
+    /// older sequence, read late from a connection the sender has left, lowers no count. A frame
+    /// that does not serialize is neither published nor kept.
     pub(crate) fn frame(&self, frame: Frame) {
         let Ok(sample) = serde_json::to_value(&frame) else {
             return;
         };
         let mut inner = self.lock();
         publish(&mut inner, &frame.instance_id, sample);
-        inner.last.insert(frame.instance_id.clone(), frame);
+        let newer = inner
+            .last
+            .get(&frame.instance_id)
+            .is_none_or(|held| frame.sequence > held.sequence);
+        if newer {
+            inner.last.insert(frame.instance_id.clone(), frame);
+        }
     }
 
     /// `GET /__spindle/metrics`: the last frame of every instance with one, as Prometheus text
@@ -322,7 +330,7 @@ mod tests {
         };
         hub.frame(frame("a-0", 3));
         let line =
-            r#"spindle_commands_total{command="x.c.Open",outcome="opened",instance="a-0"} 3"#;
+            r#"spindle_commands_total{command="x.c.Open",outcome="opened",placement="a-0"} 3"#;
         assert!(
             hub.metrics().lines().any(|held| held == line),
             "{}",
@@ -343,7 +351,7 @@ mod tests {
         let text = hub.metrics();
         assert!(text.lines().any(|held| held == line), "{text}");
         assert!(
-            !text.contains(r#"instance="b-0""#),
+            !text.contains(r#"placement="b-0""#),
             "b-0 counted nothing: {text}"
         );
     }

@@ -354,10 +354,18 @@ fn the_rules_exception_names_every_label_whose_values_spindle_defines() {
     named.sort();
     let vocabulary = variants("MetricLabel");
     let fixture = families_fixture();
+    // story:control-process-metrics D1: the families the control process of `deploy` writes
+    // carry its appended label, which the exception names too.
+    let deployment = spindle_ingress::deployment_families();
     let mut spindle_defined = fixture["families"]
         .as_array()
         .expect("a list of families")
         .iter()
+        .chain(
+            deployment["families"]
+                .as_array()
+                .expect("a list of families"),
+        )
         .flat_map(|family| family["labels"].as_array().expect("labels").clone())
         .map(|label| label.as_str().expect("a label name").to_owned())
         .filter(|label| !SPECIFIED_LABELS.contains(&label.as_str()))

@@ -597,7 +597,7 @@
     },
     "spindle.observe.MetricFamilies": {
       "additionalProperties": false,
-      "description": "Every metric family a served run exposes when it observes its ingress, or the control process of `deploy`: there, the families its instances' telemetry frames feed, each with `instance` as its last label.",
+      "description": "Every metric family a served run exposes when it observes its ingress, or the control process of `deploy`: there, the families its instances' telemetry frames feed, each with `placement` as its last label.",
       "properties": {
         "families": {
           "items": {
@@ -1643,8 +1643,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:5f9037f6883a6e2624010afcf95f536580041ff374a9d95038c15f9bc0ef0e23",
-    "source_digest": "3aa0e593a84d836a7d662ec62282b1a4054129d0c6d6d43e2e596dac33275743",
+    "contract_digest": "slice-sha256/2:0a820d868759667d6f7d99898ccc104e593dc847421cd0aae826ea843ff012ac",
+    "source_digest": "ac3ed2d879b7cd3c8e2468d039e7c94c156bb56818775e28897c654e0ea3fa9c",
     "specification_version": "v1",
     "system": "spindle"
   }

@@ -36,7 +36,7 @@
 //! [`Recorder`] keeps every label, since the topology's `routes` edges read them.
 //!
 //! The control process of `deploy` writes the families its instances' frames feed (`FRAMED`)
-//! from each instance's last frame, every series with [`INSTANCE_LABEL`] last
+//! from each instance's last frame, every series with [`PLACEMENT_LABEL`] last
 //! ([`deployment_exposition`], [`deployment_families`]; `story:control-process-metrics`).
 
 use std::collections::hash_map::Entry;
@@ -350,7 +350,7 @@ fn described<'a>(
 
 /// The label the control process of `deploy` appends, last, to every series it writes: the id
 /// the placement document gives the instance whose frame the series was read from.
-pub const INSTANCE_LABEL: &str = "instance";
+pub const PLACEMENT_LABEL: &str = "placement";
 
 /// The families a `spindle-telemetry/1` frame feeds, those [`counted`] writes: the only ones the
 /// control process of `deploy` can write (`story:control-process-metrics` D2). The others a
@@ -382,7 +382,7 @@ fn framed_families() -> impl Iterator<Item = &'static Family> {
 
 /// What the control process of `deploy` answers at `GET /__spindle/metrics`: the families of a
 /// frame, each counted series of each instance, given as its id, its component's catalogue and
-/// its last frame, written per command ([`SeriesMode::PerCommand`]) with [`INSTANCE_LABEL`]
+/// its last frame, written per command ([`SeriesMode::PerCommand`]) with [`PLACEMENT_LABEL`]
 /// appended. A frame's counters are read as [`counted`] reads a served run's, so the two write
 /// the same lines for the same counts; an instance with no frame given has no series.
 pub fn deployment_exposition<'a>(
@@ -390,7 +390,7 @@ pub fn deployment_exposition<'a>(
 ) -> String {
     let mut samples = Samples::of(SeriesMode::PerCommand);
     for (instance, catalogue, frame) in instances {
-        samples.instance = Some(instance.to_owned());
+        samples.placement = Some(instance.to_owned());
         framed(
             &mut samples,
             &catalogue.component,
@@ -403,10 +403,10 @@ pub fn deployment_exposition<'a>(
 }
 
 /// What the control process of `deploy` answers at `GET /__spindle/metrics/families`: the
-/// families [`deployment_exposition`] writes, in its order, each with [`INSTANCE_LABEL`] as its
+/// families [`deployment_exposition`] writes, in its order, each with [`PLACEMENT_LABEL`] as its
 /// last label, as a `spindle.observe.MetricFamilies`.
 pub fn deployment_families() -> serde_json::Value {
-    described(framed_families(), &[INSTANCE_LABEL])
+    described(framed_families(), &[PLACEMENT_LABEL])
 }
 
 /// How a scrape writes the labels whose values come from the specification
@@ -521,9 +521,9 @@ struct Samples {
     families: BTreeMap<&'static str, Series>,
     /// How the labels of [`SPECIFIED_LABELS`] are written.
     mode: SeriesMode,
-    /// The value of [`INSTANCE_LABEL`], appended to each series added while it is set; a
+    /// The value of [`PLACEMENT_LABEL`], appended to each series added while it is set; a
     /// served run's samples have none.
-    instance: Option<String>,
+    placement: Option<String>,
 }
 
 impl Samples {
@@ -532,7 +532,7 @@ impl Samples {
         Self {
             families: BTreeMap::new(),
             mode,
-            instance: None,
+            placement: None,
         }
     }
 
@@ -562,11 +562,11 @@ impl Samples {
                 pairs(names, &kept)
             }
         };
-        if let Some(instance) = &self.instance {
+        if let Some(placement) = &self.placement {
             if !labels.is_empty() {
                 labels.push(',');
             }
-            labels.push_str(&pairs(&[INSTANCE_LABEL], &[instance]));
+            labels.push_str(&pairs(&[PLACEMENT_LABEL], &[placement]));
         }
         let series = self.families.entry(family).or_default();
         let next = series.held.len();
@@ -851,11 +851,58 @@ fn counted(samples: &mut Samples, component: &str, counters: &Counters) {
     );
 }
 
+/// The values of a snapshot or a frame, each found by its name: at its catalogue position where
+/// the name there is the one asked for, as a snapshot of the same catalogue always has it, else
+/// through an index of every name, built on the first miss.
+struct Named<'a, T> {
+    values: &'a [T],
+    name: fn(&T) -> &str,
+    index: Option<HashMap<&'a str, &'a T>>,
+}
+
+impl<'a, T> Named<'a, T> {
+    fn of(values: &'a [T], name: fn(&T) -> &str) -> Self {
+        Self {
+            values,
+            name,
+            index: None,
+        }
+    }
+
+    /// The value named `wanted`, looked for first at `position`; `None` where none has that name.
+    fn find(&mut self, position: usize, wanted: &str) -> Option<&'a T> {
+        let values = self.values;
+        let name = self.name;
+        if let Some(value) = values.get(position).filter(|value| name(value) == wanted) {
+            return Some(value);
+        }
+        self.index
+            .get_or_insert_with(|| values.iter().map(|value| (name(value), value)).collect())
+            .get(wanted)
+            .copied()
+    }
+}
+
+/// `counts` as one count per bound of [`DURATION_BOUNDS_US`] and one above the last: a count
+/// past those is a value above the last bound, so it is added to the last; a missing one is 0.
+/// A snapshot of [`Counters`] has exactly that many; a frame from another sender may not, and
+/// one series is still written with one `+Inf` bucket.
+fn bucketed(counts: &[u64]) -> Vec<u64> {
+    let last = DURATION_BOUNDS_US.len();
+    let mut bucketed = vec![0u64; last + 1];
+    for (index, count) in counts.iter().enumerate() {
+        let at = index.min(last);
+        bucketed[at] = bucketed[at].saturating_add(*count);
+    }
+    bucketed
+}
+
 /// Adds every counter and histogram of `component` that counted anything to `samples`: the
-/// values `counters` and `histograms` hold in the order of `catalogue`, as a snapshot of the
-/// component's [`Counters`] or a frame of one of its instances carries them, each catalogue
-/// entry as one sample of its family. A value under another name than its catalogue entry's is
-/// not written, and neither is one that counted nothing.
+/// values `counters` and `histograms` hold, as a snapshot of the component's [`Counters`] or a
+/// frame of one of its instances carries them, each matched to its `catalogue` entry by name and
+/// written as one sample of the entry's family. A value the catalogue does not name is not
+/// written, nor is a histogram whose bounds are not [`DURATION_BOUNDS_US`] (its counts are read by
+/// [`bucketed`]), nor a value that counted nothing.
 fn framed(
     samples: &mut Samples,
     component: &str,
@@ -863,21 +910,28 @@ fn framed(
     counters: &[CounterValue],
     histograms: &[HistogramValue],
 ) {
-    let mut values = counters.iter();
-    let mut histograms = histograms.iter();
+    let mut values = Named::of(counters, |value| value.name.as_str());
+    let mut histograms = Named::of(histograms, |histogram| histogram.name.as_str());
+    let (mut counter_at, mut histogram_at) = (0, 0);
     for counter in &catalogue.counters {
         let value = match counter.kind {
-            Kind::Counter => match values.next() {
-                Some(value) if value.name == counter.name => Value::Number(value.value),
-                _ => continue,
-            },
-            Kind::Histogram => match histograms.next() {
-                Some(histogram) if histogram.name == counter.name => Value::Buckets {
-                    counts: histogram.counts.clone(),
-                    sum_us: Some(histogram.sum_us),
-                },
-                _ => continue,
-            },
+            Kind::Counter => {
+                counter_at += 1;
+                match values.find(counter_at - 1, &counter.name) {
+                    Some(value) => Value::Number(value.value),
+                    None => continue,
+                }
+            }
+            Kind::Histogram => {
+                histogram_at += 1;
+                match histograms.find(histogram_at - 1, &counter.name) {
+                    Some(histogram) if histogram.bounds == DURATION_BOUNDS_US => Value::Buckets {
+                        counts: bucketed(&histogram.counts),
+                        sum_us: Some(histogram.sum_us),
+                    },
+                    _ => continue,
+                }
+            }
         };
         if value.uncounted() {
             continue;
@@ -1350,7 +1404,7 @@ mod tests {
 
     /// story:control-process-metrics D10: counters recorded on a `Counters` and written through
     /// `counted`, as a served run writes them, and a frame of the same snapshot written as the
-    /// control process writes it give the same sample lines but for the `instance` label.
+    /// control process writes it give the same sample lines but for the `placement` label.
     #[test]
     fn a_frame_is_written_as_its_counters_are() {
         use std::time::{Duration, Instant};
@@ -1454,14 +1508,14 @@ mod tests {
         let served = samples(&served);
         let framed = samples(&framed);
         for line in &framed {
-            assert!(line.contains(r#"instance="table-0""#), "{line}");
+            assert!(line.contains(r#"placement="table-0""#), "{line}");
         }
         let unlabelled = framed
             .iter()
             .map(|line| {
-                line.replace(r#",instance="table-0""#, "")
-                    .replace(r#"{instance="table-0"}"#, "")
-                    .replace(r#"{instance="table-0","#, "{")
+                line.replace(r#",placement="table-0""#, "")
+                    .replace(r#"{placement="table-0"}"#, "")
+                    .replace(r#"{placement="table-0","#, "{")
             })
             .collect::<Vec<_>>();
         assert_eq!(unlabelled, served);
@@ -1487,7 +1541,7 @@ mod tests {
         }
         assert!(
             framed.contains(
-                &r#"spindle_commands_total{command="rally.table.OpenMatch",outcome="opened",instance="table-0"} 1"#
+                &r#"spindle_commands_total{command="rally.table.OpenMatch",outcome="opened",placement="table-0"} 1"#
                     .to_owned()
             ),
             "{}",
@@ -1496,7 +1550,7 @@ mod tests {
     }
 
     /// story:control-process-metrics D2, D9: the families answer of the control process lists
-    /// exactly the families a frame feeds, each with `instance` as its last label, as the
+    /// exactly the families a frame feeds, each with `placement` as its last label, as the
     /// exposition types them.
     #[test]
     fn the_deployment_families_are_those_a_frame_feeds() {
@@ -1510,7 +1564,7 @@ mod tests {
             .map(|family| {
                 assert_eq!(
                     family["labels"].as_array().and_then(|labels| labels.last()),
-                    Some(&Value::from("instance")),
+                    Some(&Value::from("placement")),
                     "{family}"
                 );
                 (

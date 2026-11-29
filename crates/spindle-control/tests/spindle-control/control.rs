@@ -912,7 +912,7 @@ fn until_pad_has_counted(deployed: &Deployed, deadline: &Deadline) -> String {
         );
         if sample_lines(&answered.body).iter().any(|line| {
             of_family(line, "spindle_commands_total")
-                && label_value(line, "instance") == Some("pad-0")
+                && label_value(line, "placement") == Some("pad-0")
         }) {
             return answered.body;
         }
@@ -938,7 +938,7 @@ fn the_control_process_has_a_series_per_instance() {
     let lines = sample_lines(&text);
     assert!(!lines.is_empty(), "{text}");
     for line in &lines {
-        let instance = label_value(line, "instance");
+        let instance = label_value(line, "placement");
         assert!(
             matches!(instance, Some("pad-0" | "shelf-0")),
             "{line} names no placed instance ({instance:?}):\n{text}"
@@ -948,7 +948,7 @@ fn the_control_process_has_a_series_per_instance() {
         lines
             .iter()
             .any(|line| of_family(line, "spindle_commands_total")
-                && label_value(line, "instance") == Some("pad-0")),
+                && label_value(line, "placement") == Some("pad-0")),
         "{text}"
     );
     let typed = typed_families(&text)
@@ -1029,7 +1029,7 @@ fn the_control_counts_equal_the_frames() {
     let mut compared = 0;
     for line in sample_lines(&text) {
         if !of_family(line, "spindle_commands_total")
-            || label_value(line, "instance") != Some("pad-0")
+            || label_value(line, "placement") != Some("pad-0")
         {
             continue;
         }
@@ -1077,7 +1077,7 @@ fn the_control_metrics_check_the_host() {
 }
 
 /// story:control-process-metrics D9: the families answer validates and describes exactly the
-/// families of the exposition, with the same kind and `instance` last.
+/// families of the exposition, with the same kind and `placement` last.
 #[test]
 fn the_control_families_match_its_exposition() {
     let deadline = Deadline::start();
@@ -1106,7 +1106,7 @@ fn the_control_families_match_its_exposition() {
             let labels = family["labels"].as_array().expect("labels");
             assert_eq!(
                 labels.last().and_then(Value::as_str),
-                Some("instance"),
+                Some("placement"),
                 "{family}"
             );
             (

@@ -795,7 +795,7 @@ pub enum Command {
     /// one `sample` per instance per period and one `state` per state change, after the samples
     /// of the last 15 minutes; `GET /api/views/<component>/<view>` the view's answer from the
     /// ingress of a running instance; `GET /__spindle/metrics` the instances' samples as
-    /// Prometheus text, each series labelled with its `instance`, and `GET
+    /// Prometheus text, each series labelled with its `placement`, and `GET
     /// /__spindle/metrics/families` those families; `GET /` the observe UI, built into this
     /// binary. SIGINT, SIGTERM or SIGHUP stops every instance and exits 130, 143 or 129. Each
     /// instance is also sent SIGTERM by the system should `deploy` end without stopping it. An

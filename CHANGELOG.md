@@ -37,12 +37,17 @@ are Spindle's releases.
   token and `Host` check. It writes the 15 families a telemetry frame feeds (commands, failures,
   command and decision durations, events, bindings, retries, timer ticks, store rows, bytes, reads
   and appends, view reads, view read durations and rows returned), every series per command and
-  with `instance`, the placement's instance id, as its last label; an instance is written at the
-  counts of its last frame, which the control process keeps past the 15-minute window, and an
-  instance without a frame has no series. The served run's other families stay with it.
-  `spindle_ingress::deployment_exposition` and `deployment_families` write them from each
-  instance's catalogue and frame; the `MetricFamilies` and `MetricLabel` descriptions name the
-  control process and `instance` (`story:control-process-metrics`).
+  with `placement`, the placement's instance id, as its last label (not `instance`, which
+  Prometheus sets itself on every scraped series); an instance is written at the counts of its
+  frame of the highest sequence, which the control process keeps past the 15-minute window, so
+  an older frame read late lowers no count, and an instance without a frame has no series. A
+  frame's values are matched to the catalogue by name: one the catalogue lacks is skipped, as is
+  a histogram with other bounds, and a histogram with more counts than bounds is written as one
+  series, the counts past the last bound added to its `+Inf` bucket. The served run's
+  other families stay with it. `spindle_ingress::deployment_exposition` and
+  `deployment_families` write them from each instance's catalogue and frame; the
+  `MetricFamilies` and `MetricLabel` descriptions name the control process and `placement`
+  (`story:control-process-metrics`).
 
 ### Fixed
 

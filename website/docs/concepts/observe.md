@@ -268,8 +268,8 @@ token, as `?t=` or as a bearer credential, and a `Host` header of `127.0.0.1:<po
 | `GET /api/deployment` | the components, bindings and instances with their state |
 | `GET /api/stream` | one `sample` per instance per period and one `state` per state change |
 | `GET /api/views/<component>/<view>` | the view's answer from the ingress of a running instance of a component reached over the network |
-| `GET /__spindle/metrics` | the samples of every instance as Prometheus text: the families its telemetry carries, each series with the instance's id as its last label, `instance`, at the counts of the instance's last sample |
-| `GET /__spindle/metrics/families` | those families, each with its kind and labels, `instance` last |
+| `GET /__spindle/metrics` | the samples of every instance as Prometheus text: the families its telemetry carries, each series with the instance's id as its last label, `placement`, at the counts of the instance's last sample |
+| `GET /__spindle/metrics/families` | those families, each with its kind and labels, `placement` last |
 
 SIGINT or SIGTERM stops every instance.
 

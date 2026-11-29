@@ -240,7 +240,7 @@ fn an_older_frame_read_later_does_not_lower_a_count() {
     until_every_instance_is(&control, "Running", &deadline);
     let (_, command, outcome) = first_outcome(&catalogue_of("pad"));
     let series = format!(
-        r#"spindle_commands_total{{command="{command}",outcome="{outcome}",instance="pad-0"}} "#
+        r#"spindle_commands_total{{command="{command}",outcome="{outcome}",placement="pad-0"}} "#
     );
 
     let within = deadline.step(STARTUP);
@@ -339,8 +339,8 @@ fn a_frame_with_a_counter_the_catalogue_lacks_still_writes_those_it_names() {
     );
     let text = spindle_ingress::deployment_exposition([("a-0", &catalogue, &frame)]);
     for line in [
-        r#"spindle_commands_total{command="x.A",outcome="done",instance="a-0"} 1"#,
-        r#"spindle_commands_total{command="x.B",outcome="done",instance="a-0"} 2"#,
+        r#"spindle_commands_total{command="x.A",outcome="done",placement="a-0"} 1"#,
+        r#"spindle_commands_total{command="x.B",outcome="done",placement="a-0"} 2"#,
     ] {
         assert!(
             text.lines().any(|held| held == line),

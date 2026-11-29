@@ -42,8 +42,8 @@
 //! | `GET /api/catalogue?component=<c>` | `spindle.observe.Catalogue`, derived from the IR |
 //! | `GET /api/stream` | Server-Sent Events: the held samples, then one `sample` per frame and one `state` per state change |
 //! | `GET /api/views/<component>/<view>` | the view's answer from the ingress of a running instance of the component, as it answers |
-//! | `GET /__spindle/metrics` | the samples as Prometheus text: the families a frame feeds, each series with the placement's instance id as its last label, `instance`, every instance at the counts of its last frame, kept past the window (`spindle_ingress::deployment_exposition`) |
-//! | `GET /__spindle/metrics/families` | `spindle.observe.MetricFamilies`: those families, `instance` the last label of each (`spindle_ingress::deployment_families`) |
+//! | `GET /__spindle/metrics` | the samples as Prometheus text: the families a frame feeds, each series with the placement's instance id as its last label, `placement`, every instance at the counts of its frame of the highest sequence, kept past the window (`spindle_ingress::deployment_exposition`) |
+//! | `GET /__spindle/metrics/families` | `spindle.observe.MetricFamilies`: those families, `placement` the last label of each (`spindle_ingress::deployment_families`) |
 //! | `GET /` | the UI, embedded at compile time from `ui/dist` |
 
 mod answer;
