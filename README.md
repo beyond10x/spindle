@@ -134,7 +134,9 @@ why.
 Under `refused_bound`, a record lists each command an event binding invoked on the way that was
 refused. The entry gives the binding, the component, the command, the command whose event the
 binding carried (`caused_by`), the refusing outcome and its error or the kernel's error kind, and
-the attempts, never a value of the error's fields.
+the attempts, never a value of the error's fields. Where the store could not say whether the
+command's commit landed, the entry has `kind: "store"` and `"committed": "unknown"`: that command
+may have been written.
 
 `GET /__spindle/metrics` answers the run's metrics in the Prometheus text format
 (`text/plain; version=0.0.4`). The families are those of `ess/fixtures/observe/metrics/families.json`:

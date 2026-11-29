@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:ee867ae15c9f952e970c74498fd71ca9e79f6c9ead3aac265a1ed2e8cd1d3b77",
+    "contract_digest": "slice-sha256/2:b9aa8adc3f6c1fd9a11fe8950d074b5992e203df82778ec3eb23a884b981bed8",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -73,7 +73,7 @@
     },
     "spindle.observe.DeadLetterCommitted": {
       "title": "DeadLetterCommitted",
-      "description": "Whether a dead letter's command may have been written. `unknown`: the store could not say whether its last attempt's commit landed, as `{\"committed\": \"unknown\"}` answers a command whose commit outcome is unknown.",
+      "description": "Whether the command of a dead letter, or of a refused bound command, may have been written. `unknown`: the store could not say whether its last attempt's commit landed, as `{\"committed\": \"unknown\"}` answers a command whose commit outcome is unknown.",
       "x-ess-name": "spindle.observe.DeadLetterCommitted",
       "x-ess-kind": "enum",
       "type": "string",

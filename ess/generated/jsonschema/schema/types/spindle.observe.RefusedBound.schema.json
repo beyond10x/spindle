@@ -5,13 +5,23 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:33cfe088eb89cf5520582b39ca7baf2114c59ee43385133938877ed18874beb0",
+    "contract_digest": "slice-sha256/2:da710171c67332f2ecee14913b44324e3953fd943dbe138fa3c1d09fece58135",
     "regenerate": "ess generate"
   },
   "$defs": {
+    "spindle.observe.DeadLetterCommitted": {
+      "title": "DeadLetterCommitted",
+      "description": "Whether the command of a dead letter, or of a refused bound command, may have been written. `unknown`: the store could not say whether its last attempt's commit landed, as `{\"committed\": \"unknown\"}` answers a command whose commit outcome is unknown.",
+      "x-ess-name": "spindle.observe.DeadLetterCommitted",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "unknown"
+      ]
+    },
     "spindle.observe.RefusedBound": {
       "title": "RefusedBound",
-      "description": "One command an event binding invoked that was refused on its last attempt, so nothing it would have written was written: refused by an outcome that declares an error, or rejected by the kernel, which selected no outcome (an input, guard or invariant it could not satisfy). The command that published the event stays committed, and the event log (`GET /api/events`) lists only the events the run committed. ESS defines no observable result for a refused bound command; this entry is Spindle's (`docs/design/spindle.md` § 11, refused bound command). It names the error and never a value of its fields.",
+      "description": "One command an event binding invoked that was refused on its last attempt: refused by an outcome that declares an error, or rejected by the kernel, which selected no outcome (an input, guard or invariant it could not satisfy, or a store that failed its write). It wrote nothing, except where its store could not say whether the last attempt's commit landed: that entry is marked `committed` `unknown`, and the command may have been written. The command that published the event stays committed, and the event log (`GET /api/events`) lists only the events the run committed. ESS defines no observable result for a refused bound command; this entry is Spindle's (`docs/design/spindle.md` § 11, refused bound command). It names the error and never a value of its fields.",
       "x-ess-name": "spindle.observe.RefusedBound",
       "x-ess-kind": "struct",
       "type": "object",
@@ -43,6 +53,10 @@
         "kind": {
           "description": "Where the kernel rejected it, the kind of its error, as `spindle_command_failures_total` labels it (`invalid_input`, `undecidable`, `undecided`, `no_value`, `invalid_value`, `broken_invariant`, `undeclared`, `unsupported`, `store`, `not_granted`, `unknown_command`); absent where an outcome refused it.",
           "type": "string"
+        },
+        "committed": {
+          "$ref": "#/$defs/spindle.observe.DeadLetterCommitted",
+          "description": "`unknown` where the kernel rejected it as `store` because its store could not say whether the last attempt's commit landed, as a PostgreSQL commit whose deadline fired after COMMIT was sent: the command may have been written, so it was not retried, and its dead letter is marked the same. Absent for every other entry, whose command wrote nothing."
         },
         "attempts": {
           "description": "How many times it was run, the last included: more than 1 only where the binding retries.",
