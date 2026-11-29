@@ -14,7 +14,7 @@ use spindle_timer::{Clock, Instant};
 
 use super::rows::Shared;
 use super::{
-    Cursor, History, HistoryCursor, HostError, Listed, Page, Published, listing, owner_of,
+    Cursor, History, HistoryCursor, HostError, Listed, Page, Published, Queues, listing, owner_of,
     readable, viewed_by,
 };
 use crate::admission::Placements;
@@ -47,6 +47,8 @@ pub struct Reader {
     pub(super) sequence: Arc<AtomicU64>,
     /// The flag that gives up its reads of the events ([`Reader::stopped_by`]).
     pub(super) stop: Option<Arc<AtomicBool>>,
+    /// The queue snapshot the host last published ([`Reader::queues`]).
+    pub(super) queues: Arc<Mutex<Arc<Queues>>>,
 }
 
 /// What a [`Reader`] reads of one component.
@@ -111,6 +113,18 @@ impl Reader {
     /// The compiled specification the host runs.
     pub fn ir(&self) -> &EssIr {
         &self.ir
+    }
+
+    /// The clock this reader reads: the host's when the reader was taken.
+    pub fn clock(&self) -> &dyn Clock {
+        self.clock.as_ref()
+    }
+
+    /// What waited in the host when it last published its queue snapshot ([`Queues`]): after
+    /// its last publish and flush, settle, advance, start or stop. The lock is held only to clone
+    /// the `Arc`; the snapshot is read after it is released, and never changes.
+    pub fn queues(&self) -> Arc<Queues> {
+        Arc::clone(&self.queues.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// What admission bound for each component.

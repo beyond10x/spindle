@@ -344,6 +344,35 @@ fn a_stale_completion_is_refused_and_leaves_the_next_tick_open() {
     timer.complete(&again[0]).expect("the new tick is open");
 }
 
+/// story:queue-families D4: `pending_from` answers one binding's pending instant by the rule of
+/// `next_deadline`, reads only, and answers none while its tick is open or it is stopped.
+#[test]
+fn pending_from_is_the_next_deadline_of_one_binding_and_reads_only() {
+    let clock = ManualClock::new();
+    let activation = clock.now();
+    let mut timer = activate(&rally(), &clock);
+    let tick = ess_name("tick");
+    assert_eq!(timer.pending_from(&tick), Some(activation + seconds(1)));
+    assert_eq!(timer.pending_from(&ess_name("west-moves")), None);
+    clock.advance(seconds(3));
+    assert_eq!(
+        timer.pending_from(&tick),
+        Some(activation + seconds(1)),
+        "a passed deadline is answered and not taken in"
+    );
+    assert_eq!(timer.dropped(&tick), Some(0), "reading drops nothing");
+    let due = timer.due(clock.now());
+    assert_eq!(timer.pending_from(&tick), None, "the tick is open");
+    timer.complete(&due[0]).expect("the tick is open");
+    assert_eq!(timer.pending_from(&tick), Some(activation + seconds(4)));
+    timer.stop();
+    assert_eq!(
+        timer.pending_from(&tick),
+        None,
+        "a stopped binding has none"
+    );
+}
+
 fn ess_name(binding: &str) -> BindingName {
     BindingName::new(binding).expect("a valid binding name")
 }

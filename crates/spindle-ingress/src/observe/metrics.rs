@@ -9,10 +9,12 @@
 //! store and view families from the [`Counters`] the host holds per component
 //! ([`Reader::counters`]), the rows each entity holds as the host keeps them from its store's
 //! writes ([`Reader::rows`]),
-//! and how long each component's admission took, as the host kept it when it opened
-//! ([`Reader::admission_durations`]), so a scrape reads no store and never waits for a command.
-//! A reset empties the stores and leaves every count, so every counter stays monotonic; only
-//! `spindle_entity_rows` falls. A scrape counts nothing and is not recorded.
+//! how long each component's admission took, as the host kept it when it opened
+//! ([`Reader::admission_durations`]), and what waits, the queue gauges, from the snapshot the
+//! host last published ([`Reader::queues`]), so a scrape reads no store and never waits for a
+//! command. A reset empties the stores and leaves every count, so every counter stays
+//! monotonic; only `spindle_entity_rows` falls, and the queue gauges move with what waits. A
+//! scrape counts nothing and is not recorded.
 //!
 //! A duration histogram has a bucket per bound of [`DURATION_BOUNDS_US`], in seconds, and `+Inf`,
 //! then `_sum` and `_count`. The command, decision, store and view read histograms are kept by
@@ -21,6 +23,7 @@
 //! A series is written only once something was counted in it, and from then on, since no count
 //! falls (`story:metrics-observed-series`): a labelled counter or histogram from its first count,
 //! an entity's rows from the first scrape that finds it holding one ([`Recorder::observed_rows`]),
+//! a queue gauge from the first scrape that finds it non-zero ([`Recorder::observed_queues`]),
 //! the last scrape's duration from the second scrape. Only `spindle_resets_total` and
 //! `spindle_metrics_series_mode` are written from the start, and, in a run given a seed, each
 //! series of `spindle_seed_commands_total`, and, where the host timed its admission, one
@@ -43,7 +46,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
-use spindle_host::Reader;
+use spindle_host::{Clock, Queues, Reader};
 use spindle_telemetry::{
     Catalogue, CounterValue, Counters, DURATION_BOUNDS_US, Frame, HistogramValue, Key, Kind,
     StoreOp,
@@ -70,7 +73,7 @@ pub(crate) struct Family {
 
 /// Every family the metrics expose, in the order `ess/fixtures/observe/metrics/families.json`
 /// lists them; a unit test holds the two equal.
-pub(crate) const FAMILIES: [Family; 28] = [
+pub(crate) const FAMILIES: [Family; 32] = [
     Family {
         name: "spindle_http_requests_total",
         kind: "counter",
@@ -199,6 +202,51 @@ pub(crate) const FAMILIES: [Family; 28] = [
         summary: "From a periodic tick's deadline to its command starting, on the run's clock, one \
                   sample per tick, by component, domain of the invoked command, kind binding and \
                   name, the binding id.",
+    },
+    Family {
+        name: "spindle_outbox_envelopes",
+        kind: "gauge",
+        level: "queue",
+        unit: "envelopes",
+        labels: &["component"],
+        summary: "Envelopes of event bindings a component staged and has not sent, held in its \
+                  outbox until the state that produced them is durable or waiting for another \
+                  attempt, as the host last left them; written from the first scrape that finds \
+                  one, then on every scrape.",
+    },
+    Family {
+        name: "spindle_outbox_oldest_age_seconds",
+        kind: "gauge",
+        level: "queue",
+        unit: "seconds",
+        labels: &["component"],
+        summary: "How long the oldest envelope a component staged and has not sent has waited: \
+                  the scrape's civil time less the instant it was staged, 0 when none waits; \
+                  envelopes sent and not acknowledged do not count; written from the first \
+                  scrape that finds it above 0, then on every scrape.",
+    },
+    Family {
+        name: "spindle_binding_unacknowledged_envelopes",
+        kind: "gauge",
+        level: "queue",
+        unit: "envelopes",
+        labels: &["component", "domain", "kind", "name"],
+        summary: "Envelopes of an at_least_once event binding sent and not yet acknowledged, as \
+                  the host last left them, by component, the sender, domain of the invoked \
+                  command, kind binding and name, the binding id; written from the first scrape \
+                  that finds one, then on every scrape.",
+    },
+    Family {
+        name: "spindle_timer_pending_ticks",
+        kind: "gauge",
+        level: "queue",
+        unit: "ticks",
+        labels: &["component", "domain", "kind", "name"],
+        summary: "1 while a periodic binding has a tick pending, its deadline at or before the \
+                  run's clock and the tick not yet run, else 0, by component, the one that \
+                  accepts its command, domain of the invoked command, kind binding and name, the \
+                  binding id; written from the first scrape that finds one pending, then on \
+                  every scrape.",
     },
     Family {
         name: "spindle_store_rows_written_total",
@@ -851,6 +899,7 @@ pub(crate) fn exposition(recorder: &Recorder, host: &Reader, rows: Vec<(String, 
             );
         }
     }
+    queued(&mut samples, recorder, &host.queues(), host.clock());
     if let Some(micros) = scraped_us {
         samples.add(
             "spindle_metrics_scrape_duration_seconds",
@@ -864,6 +913,70 @@ pub(crate) fn exposition(recorder: &Recorder, host: &Reader, rows: Vec<(String, 
         Value::Number(1),
     );
     samples.text()
+}
+
+/// Adds the gauges of what waits (`story:queue-families`) to `samples`, from `queues`, the
+/// snapshot the host last published, read at `clock`'s instant: an outbox's age is the clock's
+/// civil time less the instant its oldest envelope was staged, 0 where none waits or that instant
+/// is later, and a periodic binding has a tick pending where the instant from which one is
+/// pending is at or before the clock's. A series is written from the first scrape that finds it
+/// non-zero, then on every scrape, as `recorder` remembers it ([`Recorder::observed_queues`]).
+fn queued(samples: &mut Samples, recorder: &Recorder, queues: &Queues, clock: &dyn Clock) {
+    let (now, wall) = (clock.now(), clock.wall());
+    let count = |held: usize| u64::try_from(held).unwrap_or(u64::MAX);
+    let mut gauges: Vec<(&'static str, Vec<&str>, u64, Value)> = Vec::new();
+    for outbox in &queues.outboxes {
+        let envelopes = count(outbox.envelopes);
+        let age_us = outbox
+            .oldest
+            .and_then(|oldest| wall.duration_since(oldest).ok())
+            .map_or(0, |age| u64::try_from(age.as_micros()).unwrap_or(u64::MAX));
+        gauges.push((
+            "spindle_outbox_envelopes",
+            vec![&outbox.component],
+            envelopes,
+            Value::Number(envelopes),
+        ));
+        gauges.push((
+            "spindle_outbox_oldest_age_seconds",
+            vec![&outbox.component],
+            age_us,
+            Value::Seconds(age_us),
+        ));
+    }
+    for waiting in &queues.unacknowledged {
+        let envelopes = count(waiting.envelopes);
+        gauges.push((
+            "spindle_binding_unacknowledged_envelopes",
+            vec![
+                &waiting.component,
+                &waiting.domain,
+                "binding",
+                &waiting.binding,
+            ],
+            envelopes,
+            Value::Number(envelopes),
+        ));
+    }
+    for tick in &queues.ticks {
+        let pending = u64::from(tick.from.is_some_and(|from| from <= now));
+        gauges.push((
+            "spindle_timer_pending_ticks",
+            vec![&tick.component, &tick.domain, "binding", &tick.binding],
+            pending,
+            Value::Number(pending),
+        ));
+    }
+    let series = gauges
+        .into_iter()
+        .map(|(family, labels, value, sample)| {
+            let key = format!("{family}\u{0}{}", labels.join("\u{0}"));
+            (key, value > 0, (family, labels, sample))
+        })
+        .collect();
+    for (family, labels, sample) in recorder.observed_queues(series) {
+        samples.add(family, &labels, sample);
+    }
 }
 
 /// A component's admission time in whole microseconds, rounded up, and at least 1: a measured
@@ -1107,13 +1220,14 @@ mod tests {
         assert_eq!(families(), specified());
     }
 
-    /// story:binding-external-timer-durations D4, D5, D6: the families answer lists 28 families,
-    /// the three duration histograms among them at their levels, labelled with the vocabulary.
+    /// story:binding-external-timer-durations D4, D5, D6: the families answer lists the three
+    /// duration histograms at their levels, labelled with the vocabulary; 32 families with the
+    /// four queue gauges of story:queue-families (D6).
     #[test]
     fn the_binding_external_and_timer_durations_are_listed() {
         let answer = families();
         let listed = answer["families"].as_array().expect("a list");
-        assert_eq!(listed.len(), 28);
+        assert_eq!(listed.len(), 32);
         for (name, level, labels) in [
             (
                 "spindle_binding_delivery_duration_seconds",
@@ -1718,6 +1832,320 @@ mod tests {
         assert_eq!(listed, typed);
         for (name, _) in &listed {
             assert!(FRAMED.contains(&name.as_str()), "{name}");
+        }
+    }
+
+    /// story:queue-families: the gauges of what waits in a served run, written from the queue
+    /// snapshot the host publishes (D1-D8).
+    mod queues {
+        use std::io::{Read as _, Write as _};
+        use std::net::{TcpListener, TcpStream};
+        use std::path::{Path, PathBuf};
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        use ess_compiler::EssIr;
+        use serde_json::{Map, Value, json};
+        use spindle_capability::Environment;
+        use spindle_channel::{Event, Router, Sender, in_process};
+        use spindle_host::{Clock, Host, ManualClock, Queues, Reader};
+        use spindle_timer::Timer;
+
+        use super::super::{Samples, SeriesMode, exposition, families, queued};
+        use crate::Recorder;
+
+        const SOURCE: &str = "notice-source";
+        const SINK: &str = "notice-sink";
+        /// How long the test's peer waits for one message of the host.
+        const PEER_WAIT: Duration = Duration::from_secs(5);
+        /// How many calls the host makes for the acknowledgements to arrive, 5 ms apart.
+        const CALLS: usize = 400;
+
+        fn root() -> PathBuf {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+        }
+
+        /// The notice system: `notice-source` publishes `Posted`, which `pin-post`, an
+        /// `at_least_once` binding, carries to `notice-sink`'s `Pin`.
+        fn notice() -> EssIr {
+            spindle_spec::load(&root().join("crates/spindle-host/tests/fixtures/adversary/notice"))
+                .expect("notice compiles")
+                .ir
+        }
+
+        /// `examples/environments/laptop.toml` with every store in memory, so a host needs no
+        /// state directory, and its bindings carried on `channel`.
+        fn environment(channel: &str) -> Environment {
+            let path = root().join("examples/environments/laptop.toml");
+            let text = std::fs::read_to_string(&path).expect("the environment is read");
+            let text = text
+                .replace(
+                    r#""store.durable" = ["sqlite", "memory"]"#,
+                    r#""store.durable" = ["memory"]"#,
+                )
+                .replace(
+                    r#"channel = ["in-process"]"#,
+                    &format!(r#"channel = ["{channel}"]"#),
+                );
+            Environment::parse(&text).expect("an environment")
+        }
+
+        fn object(value: Value) -> Map<String, Value> {
+            match value {
+                Value::Object(map) => map,
+                other => panic!("not an object: {other}"),
+            }
+        }
+
+        fn has(text: &str, line: &str) {
+            assert!(text.lines().any(|held| held == line), "{line}:\n{text}");
+        }
+
+        /// The queue gauges `queues` writes, scraped by `recorder` at `clock`'s instant.
+        fn written(recorder: &Recorder, queues: &Queues, clock: &dyn Clock) -> String {
+            let mut samples = Samples::of(SeriesMode::PerCommand);
+            queued(&mut samples, recorder, queues, clock);
+            samples.text()
+        }
+
+        /// The whole exposition a scrape through `reader` writes.
+        fn scraped(recorder: &Recorder, reader: &Reader) -> String {
+            exposition(recorder, reader, reader.rows().expect("the rows are read"))
+        }
+
+        /// A sender of `notice-source` holding three `Posted` envelopes, each staged at `clock`'s
+        /// civil time, published and not flushed: what waits in its outbox.
+        fn three_staged(ir: &Arc<EssIr>, clock: &ManualClock) -> Sender {
+            let router = Router::from_shared(ir).expect("notice routes");
+            let mut sender = Sender::new(SOURCE, router).expect("a sender of notice-source");
+            let (near, _far) = in_process::pair();
+            sender.connect(SINK, near);
+            for (position, beat) in [(1, "one"), (2, "two"), (3, "three")] {
+                let event = Event {
+                    name: "notice.source.Posted".to_owned(),
+                    fields: object(json!({"board_id": "b-1", "beat": beat})),
+                };
+                sender
+                    .publish(position, event, clock.wall())
+                    .expect("the envelope is staged");
+            }
+            sender
+        }
+
+        /// D3, D8: three envelopes published and not flushed are what waits in the outbox.
+        #[test]
+        fn the_outbox_depth_is_what_waits() {
+            let ir = Arc::new(notice());
+            let clock = ManualClock::new();
+            let sender = three_staged(&ir, &clock);
+            let snapshot = spindle_host::queues(&ir, [(SOURCE, &sender)], &Timer::new(&ir));
+            let text = written(&Recorder::new(16), &snapshot, &clock);
+            has(
+                &text,
+                r#"spindle_outbox_envelopes{component="notice-source"} 3"#,
+            );
+        }
+
+        /// D3: the oldest staged envelope's age is the reader's civil time less its staging
+        /// instant.
+        #[test]
+        fn the_oldest_envelope_ages_on_the_clock() {
+            let ir = Arc::new(notice());
+            let clock = ManualClock::new();
+            let sender = three_staged(&ir, &clock);
+            let snapshot = spindle_host::queues(&ir, [(SOURCE, &sender)], &Timer::new(&ir));
+            clock.advance(Duration::from_secs(7));
+            let text = written(&Recorder::new(16), &snapshot, &clock);
+            has(
+                &text,
+                r#"spindle_outbox_envelopes{component="notice-source"} 3"#,
+            );
+            has(
+                &text,
+                r#"spindle_outbox_oldest_age_seconds{component="notice-source"} 7"#,
+            );
+        }
+
+        /// D4, D8: a rally host's periodic binding whose deadline passed on its clock has a tick
+        /// pending until `advance` runs it.
+        #[test]
+        fn a_pending_tick_is_shown() {
+            let loaded =
+                spindle_spec::load(&root().join("examples/rally/ess")).expect("rally compiles");
+            let clock = Arc::new(ManualClock::new());
+            let mut host = Host::new(
+                loaded.ir,
+                &environment("in-process"),
+                clock.clone(),
+                Path::new(""),
+            )
+            .expect("rally is admitted");
+            host.start("tick", object(json!({"match_id": "m-1"})))
+                .expect("the tick starts");
+            let reader = host.reader();
+            let recorder = Recorder::new(16);
+            let line = |ticks: u64| {
+                format!(
+                    r#"spindle_timer_pending_ticks{{component="rally-table",domain="rally.table",kind="binding",name="tick"}} {ticks}"#
+                )
+            };
+            clock.advance(Duration::from_secs(1));
+            has(&scraped(&recorder, &reader), &line(1));
+            host.advance().expect("the tick runs");
+            has(&scraped(&recorder, &reader), &line(0));
+        }
+
+        /// One message of the link protocol: a 4-byte big-endian length and that much JSON.
+        fn message(stream: &mut TcpStream) -> Value {
+            let mut prefix = [0_u8; 4];
+            stream
+                .read_exact(&mut prefix)
+                .expect("the host sends a message");
+            let mut body = vec![0_u8; u32::from_be_bytes(prefix) as usize];
+            stream.read_exact(&mut body).expect("the whole message");
+            serde_json::from_slice(&body).expect("the host sends JSON")
+        }
+
+        fn send(stream: &mut TcpStream, message: &Value) {
+            let body = serde_json::to_vec(message).expect("encodes");
+            let mut bytes = u32::try_from(body.len())
+                .expect("small")
+                .to_be_bytes()
+                .to_vec();
+            bytes.extend_from_slice(&body);
+            stream.write_all(&bytes).expect("the write");
+        }
+
+        /// The D8 host after three `Post` commands: `notice-source` alone, its `pin-post`
+        /// envelopes carried over TCP to a peer the test writes, which answers `settled` to each
+        /// and acknowledges none.
+        struct Unacknowledging {
+            host: Host,
+            /// The peer's end of the link.
+            peer: TcpStream,
+            /// The ids of the envelopes the peer was sent.
+            ids: Vec<u64>,
+        }
+
+        fn three_unacknowledged() -> Unacknowledging {
+            let mut host = Host::component(
+                notice(),
+                &environment("tcp"),
+                Arc::new(ManualClock::new()),
+                Path::new(""),
+                SOURCE,
+            )
+            .expect("notice-source is admitted");
+            let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+            host.connect(SINK, listener.local_addr().expect("an address"))
+                .expect("the link opens");
+            let peer = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().expect("the link arrives");
+                stream
+                    .set_read_timeout(Some(PEER_WAIT))
+                    .expect("a read timeout");
+                let hello = message(&mut stream);
+                assert_eq!(hello["hello"]["to"], SINK, "{hello}");
+                let mut ids = Vec::new();
+                while ids.len() < 3 {
+                    let frame = message(&mut stream);
+                    let id = frame["frame"]["deliver"]["id"]
+                        .as_u64()
+                        .unwrap_or_else(|| panic!("an envelope: {frame}"));
+                    ids.push(id);
+                    send(&mut stream, &json!({"settled": 1}));
+                }
+                (stream, ids)
+            });
+            for beat in ["one", "two", "three"] {
+                host.submit(
+                    "notice.source.Post",
+                    object(json!({"board_id": "b-1", "beat": beat})),
+                )
+                .expect("Post runs and its envelope settles");
+            }
+            let (peer, ids) = peer.join().expect("the peer ends");
+            Unacknowledging { host, peer, ids }
+        }
+
+        fn pin_post(envelopes: u64) -> String {
+            format!(
+                r#"spindle_binding_unacknowledged_envelopes{{component="notice-source",domain="notice.sink",kind="binding",name="pin-post"}} {envelopes}"#
+            )
+        }
+
+        /// D1, D8: what the peer settled and did not acknowledge is seen by a scrape through
+        /// the host's reader, on another thread's view of the host.
+        #[test]
+        fn a_peer_that_does_not_acknowledge_is_seen_by_the_scrape() {
+            let run = three_unacknowledged();
+            let reader = run.host.reader();
+            has(&scraped(&Recorder::new(16), &reader), &pin_post(3));
+        }
+
+        /// D1, D5: once the peer acknowledges and the host's next call runs `settle_remote`, the
+        /// series the scrape found non-zero is written at 0; a scrape that never found it
+        /// non-zero does not write it.
+        #[test]
+        fn acknowledged_envelopes_leave_the_gauges() {
+            let mut run = three_unacknowledged();
+            let reader = run.host.reader();
+            let recorder = Recorder::new(16);
+            has(&scraped(&recorder, &reader), &pin_post(3));
+            for id in &run.ids {
+                send(&mut run.peer, &json!({"frame": {"acknowledge": id}}));
+            }
+            for _ in 0..CALLS {
+                run.host.deliver().expect("the host reads its link");
+                let waiting = reader
+                    .queues()
+                    .unacknowledged
+                    .iter()
+                    .map(|binding| binding.envelopes)
+                    .sum::<usize>();
+                if waiting == 0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            has(&scraped(&recorder, &reader), &pin_post(0));
+            let fresh = scraped(&Recorder::new(16), &reader);
+            assert!(
+                !fresh.contains("spindle_binding_unacknowledged_envelopes{"),
+                "a series never found non-zero is not written:\n{fresh}"
+            );
+        }
+
+        /// D6: `/__spindle/metrics/families` lists the four gauges at level `queue`, labelled with
+        /// the vocabulary.
+        #[test]
+        fn the_queue_gauges_are_listed() {
+            let answer = families();
+            let listed = answer["families"].as_array().expect("a list");
+            let binding = &["component", "domain", "kind", "name"][..];
+            for (name, labels, unit) in [
+                ("spindle_outbox_envelopes", &["component"][..], "envelopes"),
+                (
+                    "spindle_outbox_oldest_age_seconds",
+                    &["component"][..],
+                    "seconds",
+                ),
+                (
+                    "spindle_binding_unacknowledged_envelopes",
+                    binding,
+                    "envelopes",
+                ),
+                ("spindle_timer_pending_ticks", binding, "ticks"),
+            ] {
+                let family = listed
+                    .iter()
+                    .find(|family| family["name"] == name)
+                    .unwrap_or_else(|| panic!("{name} is listed: {answer}"));
+                assert_eq!(family["kind"], "gauge", "{name}");
+                assert_eq!(family["level"], "queue", "{name}");
+                assert_eq!(family["unit"], unit, "{name}");
+                assert_eq!(family["labels"], json!(labels), "{name}");
+            }
         }
     }
 }
