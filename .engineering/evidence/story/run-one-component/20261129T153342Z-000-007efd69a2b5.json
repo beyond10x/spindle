@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T15:33:42Z",
+  "actor": "human:operator",
+  "artifact": "story:run-one-component",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w45-component at 8d736dde9: the adversary's 9 cases (adversary_w45_u2), 2 red on the unit, green after round 2; spindle-cli run --component lanes 298 and 20 passed. Gate of wave/45 at c6d0a11cb: task check 2501 passed (test step 62.4 s of 120 s, summed test time 480.5 s against wave 44's 485.6 s); PostgreSQL lane 221 passed (slowest 11.4 s of 15 s); lane scripts 38 and 21 cases; check:vm 99 passed (20.0 s of 120 s)."
+  }
+}

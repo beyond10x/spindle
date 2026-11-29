@@ -9,6 +9,8 @@ relations:
 - decomposes: epic:split-run
 - depends_on: story:control-binds-instance-listeners
 scope:
+- confidence: cited
+  path: AGENTS.md
 - confidence: inferred
   path: CHANGELOG.md
 - confidence: cited
@@ -21,13 +23,45 @@ scope:
   path: crates/spindle-cli/tests/spindle-cli
 - confidence: inferred
   path: crates/spindle-control/tests/fixtures/notes
+- confidence: cited
+  path: crates/spindle-ingress/src/health.rs
+- confidence: cited
+  path: crates/spindle-ingress/src/listener.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/health.rs
+- confidence: cited
+  path: crates/spindle-observe-api/.ess-output/state.json
+- confidence: cited
+  path: crates/spindle-observe-api/source.schema.json
+- confidence: cited
+  path: crates/spindle-observe-api/types-report.json
+- confidence: cited
+  path: crates/spindle-observe-api/types.rs
+- confidence: cited
+  path: ess/domains/observe.yaml
+- confidence: cited
+  path: ess/fixtures/observe/seed/ready-linking.json
+- confidence: cited
+  path: ess/generated/jsonschema/.ess-output/state.json
+- confidence: cited
+  path: ess/generated/jsonschema/schema/types/spindle.observe.Readiness.schema.json
+- confidence: cited
+  path: ui/src/api/generated/.ess-output/state.json
+- confidence: cited
+  path: ui/src/api/generated/source.schema.json
+- confidence: cited
+  path: ui/src/api/generated/types-report.json
+- confidence: cited
+  path: ui/src/api/generated/types.ts
 - confidence: inferred
   path: website/docs/concepts/environment-and-admission.md
+- confidence: cited
+  path: website/docs/concepts/observe.md
 - confidence: inferred
   path: website/docs/examples/rally.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 10
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T11:56:23Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-29T11:56:23Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":7}}}
@@ -123,3 +157,13 @@ Derived 2026-11-29 by one scoping pass, read at 44615f339 (`unit/w44-listeners`)
   `CHANGELOG.md` `### Added` — inferred
 - Not touched: `crates/spindle-channel`, `crates/spindle-timer`, `crates/spindle-host/src/host.rs`,
   `crates/spindle-ingress/src/observe/metrics.rs`, `crates/spindle-cli/src/serve.rs` — cited
+
+## Delivered
+
+Wave 45, unit U2, merged into wave/45 at aeab6df53 (unit bc1db1187, adversary merge a5e255928 of f378c3b83, round 2 8d736dde9). The adversary's red cases: a component whose external cause the environment binds to an `[http.<name>]` call exits 1 under `run --component`, which the help did not say; `/__spindle/ready` answered ready while commands were held during linking.
+
+Changed from the plan, during the wave:
+
+- A component with an external cause is refused before it listens, exit 1, naming each cause; the help names the refusal. Answering such causes split is `story:run-component-answers-external-causes` (draft).
+- `--link-within` and `SPINDLE_SETTING_LINK_WITHIN` are checked only with `--component` (`cli::Split`).
+- While it links, the ingress answers `GET /__spindle/ready` 503 with `"linking": true` (`spindle.observe.Readiness` gains the optional `linking`), and a request still held when the run ends is answered 503.

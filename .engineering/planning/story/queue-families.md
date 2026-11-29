@@ -11,8 +11,12 @@ relations:
 - depends_on: story:metric-families-route
 - depends_on: story:binding-external-timer-durations
 scope:
+- confidence: cited
+  path: AGENTS.md
 - confidence: inferred
   path: CHANGELOG.md
+- confidence: cited
+  path: Cargo.lock
 - confidence: inferred
   path: README.md
 - confidence: cited
@@ -22,13 +26,25 @@ scope:
 - confidence: cited
   path: crates/spindle-channel/tests/spindle-channel
 - confidence: cited
+  path: crates/spindle-cli/src/serve.rs
+- confidence: cited
   path: crates/spindle-host/src/host.rs
 - confidence: inferred
   path: crates/spindle-host/src/host/component.rs
 - confidence: cited
+  path: crates/spindle-host/src/host/queues.rs
+- confidence: cited
   path: crates/spindle-host/src/host/reader.rs
+- confidence: cited
+  path: crates/spindle-host/src/lib.rs
 - confidence: inferred
   path: crates/spindle-host/tests/spindle-host/adversary_links.rs
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/adversary_w45_u1.rs
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/main.rs
+- confidence: cited
+  path: crates/spindle-ingress/Cargo.toml
 - confidence: inferred
   path: crates/spindle-ingress/src/observe.rs
 - confidence: cited
@@ -36,9 +52,19 @@ scope:
 - confidence: cited
   path: crates/spindle-ingress/tests/spindle-ingress/adversary_w35_u2.rs
 - confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w45_u1.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/main.rs
+- confidence: cited
   path: crates/spindle-observe-api
 - confidence: cited
   path: crates/spindle-timer/src/lib.rs
+- confidence: cited
+  path: crates/spindle-timer/tests/spindle-timer/adversary_w45_u1.rs
+- confidence: cited
+  path: crates/spindle-timer/tests/spindle-timer/main.rs
+- confidence: cited
+  path: crates/spindle-timer/tests/spindle-timer/periodic.rs
 - confidence: inferred
   path: docs/design/observe.md
 - confidence: cited
@@ -51,7 +77,7 @@ scope:
   path: ui/src/api/generated
 - confidence: inferred
   path: website/docs/concepts/observe.md
-revision: 10
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T11:56:23Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-29T11:56:23Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":7}}}
@@ -181,3 +207,13 @@ Derived 2026-11-29 by one scoping pass, read at 9f5faec21 (`unit/w44-durations`)
 - Not touched: `crates/spindle-control`, `crates/spindle-target`,
   `crates/spindle-ingress/src/listener.rs`, `crates/spindle-cli/src/component.rs`,
   `crates/spindle-telemetry/src/frame.rs` — cited
+
+## Delivered
+
+Wave 45, unit U1, merged into wave/45 at 386c19834 (unit 2e14fe9e2, adversary merge 13fd6d874 of 8b8dafce5, round 2 b747e8e3f). The adversary's red case: the queue snapshot scanned every envelope in flight once per route and was built on every publish and settle, even where nothing read it.
+
+Changed from the plan, during the wave:
+
+- The snapshot counts unacknowledged envelopes per binding in one pass (`Sender::unacknowledged_by_binding`).
+- A host whose snapshot no reader holds builds none: `Reader::without_queues` for a run without `--observe`, `Host::queue_snapshots` counts the snapshots built, and `Host::reader` builds a current one when it hands a reader out.
+- The adversary's cost case compares the fastest of 60 alternating snapshots of 100 bindings with 5,000 envelopes and of 10 with 500, bound 30 times (measured 11.1 to 16.0 under load, 160 of 160 runs).
