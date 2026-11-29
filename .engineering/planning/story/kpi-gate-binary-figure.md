@@ -2,13 +2,15 @@
 format: aep.planning-md/3
 id: story:kpi-gate-binary-figure
 kind: story
-status: draft
+status: archived
 title: The Gate holds the size of the x86_64-gnu release binary on every change
 relations:
 - decomposes: epic:kpi-ratchet
 - serves: vision:spindle
 - depends_on: story:kpi-ratchet-check
-revision: 1
+revision: 3
+transitions:
+- {from: "draft", to: "archived", at: "2026-11-29T18:11:20Z", actor: "human:operator", revision: 3}
 ---
 # The Gate holds the size of the x86_64-gnu release binary on every change
 
@@ -79,3 +81,25 @@ Lines read at 0ee48e922. Every line is **cited** or **inferred**.
 - Would collide with: `story:kpi-test-figures` and `story:kpi-build-figures` (`check` list of
   `Taskfile.yml`), every lane story on `kpi/baseline.json` — inferred
 
+## Withdrawn
+
+Withdrawn after plan critics round 1 (2026-11-29), by the coordinator's decision 7: the story is
+moved to `archived`, the lifecycle's state for a plan item that is not wanted (`draft -> archived`;
+`rejected` is reachable only from `proposed`), and the `depends_on` edge of
+`story:kpi-ci-job-figures` to it is removed. No other story depends on it.
+
+The release workflow holds every artefact size before it publishes
+(`story:kpi-release-artefact-figures`, among them the x86_64-gnu binary as published), and a
+release follows each wave, so a size that grows is refused before it ships. The epic's Outcome no
+longer names "the x86_64-gnu binary in the Gate".
+
+The findings of round 1 on this story are answered by the withdrawal:
+
+- design, blocker (`D1`): the Gate would have compiled `spindle-cli` and its workspace crates at
+  opt-level 3 on every run (the pinned rust-cache caches no workspace crate) with no bound on the
+  Gate wall; no release build is added to the Gate or to `task check`.
+- design, warning, and parallel safety, warning (the size writer chosen by which story lands
+  first): there is one writer, `spindle-kpi record --bytes-of` of `story:kpi-ratchet-check`, and the
+  release workflow is the only caller for sizes.
+- scope note (a stripped Gate binary against the unstripped published one, under the same cited
+  sizes): only the published binary is measured, named `published_binary_bytes`.

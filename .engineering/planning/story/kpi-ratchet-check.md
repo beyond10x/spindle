@@ -8,120 +8,188 @@ relations:
 - decomposes: epic:kpi-ratchet
 - serves: vision:spindle
 - depends_on: story:kpi-catalogue-specified
-revision: 1
+- depends_on: story:macos-lanes-within-budget
+scope:
+- confidence: cited
+  path: .github/workflows/ci.yml
+- confidence: inferred
+  path: AGENTS.md
+- confidence: inferred
+  path: Cargo.lock
+- confidence: cited
+  path: Taskfile.yml
+- confidence: inferred
+  path: crates/spindle-kpi
+revision: 5
 ---
 # task check:kpi holds every measured figure against the committed baseline
 
 ## Outcome
 
-A Rust program, `spindle-kpi` in a new small crate `crates/spindle-kpi`, compares the measurements
-a job wrote with `kpi/baseline.json` and with the baseline of the revision it is compared against,
-and exits 1 naming each violation. It ports the four rules of `website/ux/core/ratchet.ts:40-70`,
-the one ratchet in the tree, which runs nowhere today (`AGENTS.md:46`, not in `task check`):
+A Rust program, `spindle-kpi` in a new small crate `crates/spindle-kpi` (a library and one binary),
+is the one writer of measurements and the one judge of them. Every lane of `epic:kpi-ratchet`
+records through it; no lane writes measurement JSON itself and no shell script writes a
+measurement file.
 
-- `worse`: a value worse than its baseline beyond its tolerance, in the direction of `better`;
-- `improved-not-taken`: a value better than its baseline that is not taken into the baseline in
-  the same change (an exact figure: any improvement; a sampled figure: one past the lower edge of
-  its band, as `BAND_KEYS` in `ratchet.ts:35-38`);
-- `missing`: a figure of the job with no measured value, or a measured value with no figure;
-- `baseline-worse-without-decision`: a baseline value worse than on the compared revision, or a
-  tolerance wider, without `authorized_by` on the entry.
+- `spindle-kpi record <id> <value>` (also `--from-file <file>`, a file holding one integer, and
+  `--bytes-of <path>...`, the bytes of the files, a directory summed) writes one measurement
+  `target/kpi/measured/<id>.json` (`spindle.kpi.Measurement`: the figure, its value, the commit
+  `git rev-parse HEAD`, and the CI run id from `GITHUB_RUN_ID` when set), by a write to a temporary
+  file and a rename, so two processes recording two figures never meet. It refuses an id that no
+  lane enum holds. The library function `spindle_kpi::record` does the same for a Rust test.
+- `spindle-kpi check --job <job> --lane <lane>[,<lane>...] --against <rev>` reads, for each lane,
+  the variants of `spindle.kpi_<lane>.Figure` from the generated schema, the catalogue
+  `ess/kpi/<lane>.json` and the baseline `kpi/baseline/<lane>.json` (`story:kpi-catalogue-specified`
+  D2, D6), holds only the figures of the given job and lanes, and exits 1 naming each violation. A
+  lane whose baseline file does not exist yet is printed as not held and is not checked: the
+  catalogue story declares every lane's figures before the lane story that measures them sets a
+  baseline (`story:kpi-catalogue-specified` D2, option B). It
+  ports the four rules of `website/ux/core/ratchet.ts:40-70`, the one ratchet in the tree, which
+  runs nowhere today (`AGENTS.md:46`, not in `task check`), and adds two:
+  - `worse`: a value worse than its baseline beyond its tolerance, in the direction of `better`;
+  - `improved-not-taken`: a value better than its baseline that is not taken into the baseline in
+    the same change (an exact figure: any improvement; a sampled figure: one past the lower edge of
+    its band, as `BAND_KEYS` in `ratchet.ts:35-38`);
+  - `missing`: a figure of the job and lanes with no measurement, or a measurement whose id no lane
+    enum holds;
+  - `baseline-worse-without-decision`: a baseline value worse than on the compared revision, or a
+    tolerance wider, without `authorized_by` on the baseline entry;
+  - `stale`: a measurement of another commit than `HEAD`, or on CI of another run than
+    `GITHUB_RUN_ID`;
+  - `unmatched`, for a lane with a baseline file: a lane enum variant without a catalogue entry or a
+    baseline entry, a catalogue or baseline entry whose id the lane enum does not hold, or a
+    catalogue entry whose `lane` is not the file's lane.
+- `task check:kpi` runs `check` with `JOB` (default `gate`) and `LANES` (default
+  `runtime,test,build`, the lanes the Gate measures inside `task check`), so no lane story edits
+  that call. `task check` removes `target/kpi/measured/` first and runs `check:kpi` last, after
+  `check:the_tests_pass_within_the_budget`.
+- `task kpi:take` writes measured exact values into the baseline (`ratchet.ts:72-105`): a better
+  value replaces the old one; a worse one only with `AUTHORIZED_BY=<id>`, which it records.
+- `task kpi:seed FIGURE=<id> RUNS=<file>` sets a sampled figure from a file of `<run-id> <value>`
+  lines: the median as its value and the spread in `kpi/baseline/<lane>.json`, the band of
+  `story:kpi-catalogue-specified` D5 as its `percent` in `ess/kpi/<lane>.json`; a worse median or a
+  wider band only with `AUTHORIZED_BY=<id>`.
 
-`task check:kpi` runs it for one job (`JOB`, default `gate`) over the directory the measurements
-are written to (`target/kpi/measured/`), and `task check` runs it last, after
-`check:the_tests_pass_within_the_budget`. `task kpi:take` writes measured exact values into the
-baseline (`ratchet.ts:72-105`): a better value replaces the old one; a worse one only with
-`AUTHORIZED_BY=<id>`, which it records.
-
-Lines are read at 0ee48e922 (`wave/47`).
+Lines are read at fca2e6444 (`wave/47`); outside the planning store the tree equals 0ee48e922.
 
 ## Why
 
 The owner, 2026-11-29: "Then make sure we never go below it". Epic: "One check, `task check:kpi`
 ... runs inside the jobs CI already requires (Gate, macOS, Build documentation) and in `task check`;
-no required check, ruleset or policy changes."
+no required check, ruleset or policy changes." Plan critics round 1: no writer was defined, so each
+lane invented one (design, blocker); a job's check step saw figures another step of the same job
+writes later (design, blocker); a measurement left by an earlier run read like a fresh one
+(acceptance).
 
 ## Domain relations
 
-- `KpiBaseline` → baseline entry, one-to-many, owned by the baseline, at most one per figure id —
-  inferable (inferred from `website/ux/core/ratchet.ts:13-15`; no ess/1 document declares it)
+- lane enum variant → catalogue entry and baseline entry, one-to-one by id each — inferable
+  (inferred from `website/ux/core/ratchet.ts:13-15`; no ess/1 document declares it)
 - baseline entry → decision (`authorized_by`), many-to-zero-or-one, a reference only — inferable
   (inferred from `website/ux/core/ratchet.ts:7-11,63-66`; no ess/1 document declares it)
-- measurement → figure, many-to-one by id — inferable (inferred from
+- measurement → figure, many-to-one by id, and → commit, many-to-one — inferable (inferred from
   `website/ux/core/ratchet.ts:19,42-57`; no ess/1 document declares it)
 - figure → job, many-to-one: `check --job <job>` holds only the figures of that job — inferable
   (inferred from `Taskfile.yml:91-96`; no ess/1 document declares it)
 
 ## Decisions
 
-- D1 (default A): A, a new workspace crate `crates/spindle-kpi` with one binary `spindle-kpi`,
-  depending on `spindle-kpi-api` (generated by `story:kpi-catalogue-specified`), `serde_json`,
-  `clap` and `anyhow` only, so the macOS and Build documentation jobs build it without
-  `spindle-cli`. B: a subcommand of `spindle-docs`, which depends on `spindle-cli`
-  (`crates/spindle-docs/Cargo.toml`). No Python, no TypeScript (`~/beyond10x/AGENTS.md` § No Python
+- D1 (default A): A, a new workspace crate `crates/spindle-kpi`, a library and a binary
+  `spindle-kpi`, depending on `spindle-kpi-api` (generated by `story:kpi-catalogue-specified`),
+  `serde_json`, `clap` and `anyhow` only, so the macOS, Build documentation and release jobs build
+  it without `spindle-cli`. B: a subcommand of `spindle-docs`, which depends on `spindle-cli`
+  (`crates/spindle-docs/Cargo.toml`). No Python, no TypeScript (the workspace rules § No Python
   for permanent tools).
 - D2: the compared revision is `--against <rev>`: the task passes `main`, then `origin/main` when
-  `main` is absent, as `website/ux/cli/ratchet.ts:32` does; CI passes `HEAD^1` through the step
-  environment, which a checkout with `fetch-depth: 2` (`ci.yml:27`) holds: the tip of the base
-  branch on a pull request, the previous commit on a push to `main`. A revision without
-  `kpi/baseline.json` skips the rule and prints one line (`ratchet.ts:40`); `--against none` skips
-  it.
+  `main` is absent, as `website/ux/cli/ratchet.ts:32` does; every check step on CI passes `HEAD^1`,
+  which a checkout with `fetch-depth: 2` holds (`ci.yml:27`, `:239`, `pages.yml:25`): the tip of
+  the base branch on a pull request, the previous commit on a push to `main`. The Gate step
+  `ci.yml:129-131` sets `KPI_AGAINST: HEAD^1` for `task check`. A revision without the lane's
+  baseline file skips the rule for that lane and prints one line (`ratchet.ts:40`); `--against
+  none` skips it.
 - D3 (default A): A, a sampled figure is compared only when `GITHUB_ACTIONS=true`, where its band
   was measured; elsewhere it is printed as not compared and is not `missing`. Exact figures are
   compared everywhere. B: sampled figures compared everywhere, the workstation pool against bands
   of GitHub runners.
 - D4: the band of a figure is the wider of `percent` of the baseline value (rounded up to a whole
   unit) and `absolute`, as `ratchet.specification.Tolerance` says.
-- D5: `take` writes exact figures only; a sampled figure value and spread are set in its lane story
-  from the runs of its job (`story:kpi-catalogue-specified` D5).
-- D6: two measurement files that give a value for one id are an error naming both files.
+- D5: `take` writes exact figures only; a sampled figure is written by `seed` (D7). Plan critics
+  round 1 (scope, outside its lane): a sampled figure past its lower edge had no path but a hand
+  edit; `seed` is that path.
+- D6 (replaces "a figure measured twice is an error"): a measurement is one file per id, so two
+  producers of one run cannot write one file; a second `record` of the same id replaces the first,
+  and `task check` starts from an empty `target/kpi/measured/`. A file another commit or run left
+  (a restored CI cache, a workstation tree after a commit) is `stale`.
+- D7: the runs a sampled figure is seeded from are read through `gh` (`gh run list`, the jobs API
+  step times, `gh run view --log`) by the implementor of the lane story when it is implemented,
+  into an uncommitted file; no test and no task calls `gh` or the network. The `spread` names the
+  first and last run id, so the seed can be read again.
+- D8: the lane filter is a list, so the Gate's `task check` holds `runtime,test,build`, the
+  PostgreSQL job `test` with `--job postgres`, and the last step of a job its `ci` figure alone
+  (`story:kpi-ci-job-figures`); a lane with no baseline file yet holds nothing and passes.
 
 ## Acceptance
 
-`task check:kpi` fails on each of the four ratchet rules and passes otherwise, each rule shown by a red and a green case.
+`task check:kpi` fails on each of the six rules and passes otherwise, each rule shown by a red and a green case, and `spindle-kpi record` is the one way a measurement is written.
 
-Each rule has a red and a green case in `crates/spindle-kpi/tests/spindle-kpi/` (one integration
-test binary, `main.rs` with modules), each under 60 s and without network:
+Each case is in `crates/spindle-kpi/tests/spindle-kpi/` (one integration test binary, `main.rs`
+with modules), on a temporary directory with a stub lane schema, catalogue and baseline, each under
+60 s and without network:
 
 - `equal_values_pass` (green) for a lower-better and a higher-better figure.
 - `worse_beyond_the_band_fails_and_within_it_passes`: lower-better and higher-better, by
   `percent` and by `absolute`, and the wider of both when both are set.
 - `an_improvement_not_taken_fails`: an exact figure one unit better fails; a sampled figure inside
   its band passes and one past its lower edge fails.
-- `a_missing_figure_fails_on_either_side`: a figure of the job with no value, a value with no
-  figure; a figure of another job with no value passes.
+- `a_missing_figure_fails_on_either_side`: a figure of the job and lane with no measurement, a
+  measurement whose id no lane enum holds; a figure of another job, and one of a lane not given,
+  with no measurement pass.
 - `a_baseline_worse_than_the_compared_revision_needs_authorized_by`: in a temporary git repository,
   a worse value and a wider tolerance each fail without `authorized_by` and pass with it; a revision
-  without the file passes with the printed line.
+  without the lane's baseline file passes with the printed line.
+- `a_measurement_of_another_commit_is_stale`: in a temporary git repository, a measurement recorded
+  at the previous commit fails `stale` after a new commit, and one recorded at `HEAD` passes; with
+  `GITHUB_RUN_ID` set, one of another run id fails and one of the same passes.
+- `a_lane_that_does_not_match_its_enum_fails`: a variant without a catalogue entry, a variant
+  without a baseline entry, a catalogue entry and a baseline entry with an id the enum does not
+  hold, and a catalogue entry of another lane each fail `unmatched`; a lane whose three agree
+  passes; a lane with variants and catalogue entries and no baseline file passes with the printed
+  "not held" line, and its figures are not `missing`.
+- `record_writes_one_file_per_figure`: `record` with a value, `--from-file` and `--bytes-of` (one
+  file, a directory summed) writes a file that parses as `Measurement` with the commit; an unknown
+  id, a file that holds no integer and a missing path exit 2 and write nothing.
 - `take_writes_improvements_and_a_worse_value_only_with_authorized_by` (ports
-  `website/ux/core/ratchet.test.ts:41`).
+  `website/ux/core/ratchet.test.ts:41`), and `seed_sets_median_spread_and_band` on five stub runs
+  (a wider band without `AUTHORIZED_BY` refused).
 - `a_sampled_figure_off_ci_is_not_compared`: without `GITHUB_ACTIONS` a sampled figure far outside
   its band passes with the printed line; with it, it fails.
-- `a_figure_measured_twice_is_an_error`, and a baseline that does not parse as `KpiBaseline`, or
-  holds a negative tolerance, is refused with exit 2.
-- Every violation is printed as `kpi: <kind> <id>: <detail>`, then one summary line; the exit
+- A baseline that does not parse as `KpiBaseline`, or a baseline entry with a spread whose
+  `min <= median <= max` does not hold, is refused with exit 2.
+- Every violation is printed as `kpi: <rule> <id>: <detail>`, then one summary line; the exit
   status is 1 with a violation and 0 without.
-- `task check:kpi` passes on this tree with the baseline of `story:kpi-catalogue-specified` (no
-  figure); `task check` runs it last; `cargo clippy --workspace --all-targets -- -D warnings`
-  passes.
+- `task check:kpi` passes on this tree (six lanes declared, no baseline file yet); `task check` removes
+  `target/kpi/measured/` as its first command and runs `check:kpi` last; `cargo clippy --workspace
+  --all-targets -- -D warnings` passes.
 - The test step of `task check` stays within 120 s; the report names the time of the new test
   binary.
 
 ## Scope
 
-Lines read at 0ee48e922. Every line is **cited** or **inferred**.
+Lines read at fca2e6444. Every line is **cited** or **inferred**.
 
-- `crates/spindle-kpi/` (new): `Cargo.toml`, `src/main.rs`, `src/rules.rs`,
-  `tests/spindle-kpi/main.rs` and modules — inferred
+- `crates/spindle-kpi/` (new): `Cargo.toml`, `src/lib.rs`, `src/main.rs`, `src/rules.rs`,
+  `src/record.rs`, `tests/spindle-kpi/main.rs` and modules — inferred
 - Ported from: `website/ux/core/ratchet.ts:28-105`, `website/ux/cli/ratchet.ts:29-60`,
   `website/ux/core/ratchet.test.ts:16-52` — cited; the TypeScript files stay as they are
-- `Taskfile.yml`: tasks `check:kpi`, `kpi:take`; `check` `:11-41` gains `check:kpi` last — cited
-- `.github/workflows/ci.yml`: the Gate step `:129-131` sets the compared revision `HEAD^1` (D2) —
-  cited
+- `Taskfile.yml`: tasks `check:kpi`, `kpi:take`, `kpi:seed`; `check` `:11-41` gains the removal of
+  `target/kpi/measured/` first and `check:kpi` last — cited
+- `.github/workflows/ci.yml`: the Gate step `:129-131` sets `KPI_AGAINST` (D2) — cited
 - `Cargo.lock`: the new member — inferred
-- `AGENTS.md`: one paragraph on `task check:kpi` and `task kpi:take` — inferred; `CHANGELOG.md` —
-  inferred
-- Would collide with: every lane story of `epic:kpi-ratchet` (each adds to `check` in
-  `Taskfile.yml` and reads this crate); `story:kpi-catalogue-specified` regenerating
-  `crates/spindle-kpi-api` — inferred
-
+- `AGENTS.md`: one paragraph on `record`, `check:kpi`, `kpi:take` and `kpi:seed` — inferred;
+  `CHANGELOG.md` one line, not a scope entry — inferred
+- Would collide with: `story:macos-lanes-within-budget` on `.github/workflows/ci.yml` (it edits the
+  macOS job `:231-272`, this story the Gate step `:129-131`; ordered by a `depends_on` edge) and on
+  `Taskfile.yml` (ordered through the same edge); `story:kpi-catalogue-specified` on `Taskfile.yml`
+  and `crates/spindle-kpi-api` (ordered); `story:kpi-test-figures` and `story:kpi-build-figures` on
+  `crates/spindle-kpi/` and `Taskfile.yml`, `story:kpi-runtime-figures` on `Cargo.lock` (all three
+  ordered after this story) — cited

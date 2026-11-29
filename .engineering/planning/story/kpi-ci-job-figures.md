@@ -10,16 +10,28 @@ relations:
 - depends_on: story:kpi-ratchet-check
 - depends_on: story:macos-lanes-within-budget
 - depends_on: story:docs-page-check-cached
-- depends_on: story:kpi-gate-binary-figure
 - depends_on: story:kpi-docs-figures
-revision: 1
+- depends_on: story:kpi-build-figures
+- depends_on: story:kpi-runtime-figures
+scope:
+- confidence: cited
+  path: .github/workflows/ci.yml
+- confidence: cited
+  path: .github/workflows/pages.yml
+- confidence: cited
+  path: ess/kpi/ci.json
+- confidence: cited
+  path: kpi/baseline/ci.json
+- confidence: inferred
+  path: scripts/gate-scripts.adversary-test.sh
+revision: 6
 ---
 # Each required job holds its own wall time against the baseline in its last step
 
 ## Outcome
 
-The three required jobs this repository defines measure their own wall time and hold it with
-`spindle-kpi` in their last step:
+The three required jobs this repository defines measure their own wall time and hold it in their
+last step:
 
 | figure | job | workflow |
 |---|---|---|
@@ -27,12 +39,18 @@ The three required jobs this repository defines measure their own wall time and 
 | `ci.macos.wall_ms` | `macOS` | `ci.yml:231-272` |
 | `ci.docs.wall_ms` | `Build documentation` | `.github/workflows/pages.yml:17-61` |
 
-Each is lane `ci`, kind `sampled`, better `lower`. The first step of the job records its start;
-the last step computes the wall time, writes it to `target/kpi/measured/ci.json` and runs
-`spindle-kpi check --job <job> --lane ci`. The check that `task check` runs inside the Gate holds
-every lane but `ci` (`--lane` filter, added to `spindle-kpi` here).
+Each is lane `ci`, kind `sampled`, better `lower`, with job `gate`, `macos` and `docs`, declared by
+`story:kpi-catalogue-specified` (variants of `spindle.kpi_ci.Figure`, entries of `ess/kpi/ci.json`,
+D2 option B). This story records them, adds their values in `kpi/baseline/ci.json`, and sets their
+bands in `ess/kpi/ci.json` with `task kpi:seed`. The first step of the job
+records its start; the last step computes the wall time, records it with `spindle-kpi record
+ci.<job>.wall_ms <ms>` and runs `spindle-kpi check --job <job> --lane ci --against HEAD^1`
+(`story:kpi-ratchet-check`). Every other check step of these jobs names its own lanes and leaves
+out `ci`: the Gate's `task check` holds `runtime,test,build` (`story:kpi-ratchet-check` D8), the
+docs check step `--lane docs` (`story:kpi-docs-figures` D6), so no step finds a wall figure
+missing that only the last step records.
 
-Lines are read at 0ee48e922 (`wave/47`).
+Lines are read at fca2e6444 (`wave/47`); outside the planning store the tree equals 0ee48e922.
 
 ## Why
 
@@ -57,47 +75,68 @@ Build documentation 408 / 343 / 557 s. Nothing holds a job time today; the job t
   the job times of the inventory include. B: the last step reads the job's `started_at` from the
   jobs API, which needs `actions: read` in the workflow permissions (`ci.yml:8-9`, `pages.yml:9-10`
   hold `contents: read` only).
-- D2: values and bands are set after `story:macos-lanes-within-budget`,
-  `story:docs-page-check-cached`, `story:kpi-gate-binary-figure` and `story:kpi-docs-figures` land,
-  since each changes a job time: the value is the median of the `main` runs measured by this step,
-  at least 5, recorded in `spread`; the band is the larger of the inventory spread of the job (D5 of
-  `story:kpi-catalogue-specified`: Gate 20 %, Build documentation 37 %) and the spread of those
-  runs. The macOS band from the inventory (526 %, a tail of 1738 s) is not used; its band comes from
-  runs after the 120 s bound.
+- D2 (replaces "set after at least 5 `main` runs" of revision 1, plan critics round 1 acceptance
+  blocker and decision 6): each figure is seeded with `task kpi:seed` in this story's own change,
+  from runs read through `gh` when it is implemented (`story:kpi-ratchet-check` D7): the span D1
+  measures, from the start of the first step after "Set up job" to the end of the last step before
+  the post steps, read from the jobs API step times of the last 20 `main` runs of the job whose
+  changed paths were class `code` (`docs` or `code` for Build documentation). A story of this epic
+  that changes the job's time (`story:macos-lanes-within-budget` for macOS,
+  `story:docs-page-check-cached` and `story:kpi-docs-figures` for Build documentation,
+  `story:kpi-test-figures`, `story:kpi-build-figures` and `story:kpi-runtime-figures` for the Gate)
+  has merged before this one (the `depends_on` edges); only runs after the last of them count, and
+  when fewer than 5 exist, the pull request's own job is re-run (`gh run rerun --job`) until 5
+  exist. The pull request that adds the figures holds their baseline; no later `main` run is waited
+  for. The macOS spread of the inventory (526 %, a tail of 1738 s) is not used.
 - D3: the last step runs only where the job ran its work: the Gate and macOS under
   `if: steps.paths.outputs.class == 'code'`, Build documentation under `!= 'planning'`; a
   planning-only run, seconds long, is not compared.
 - D4: `common / Security and privacy`, the fourth required check, is a reusable workflow of
   `beyond10x/gates` (`.github/workflows/shared-gates.yml`); its steps are not in this repository,
   so it gets no figure here, and the report names it as not covered.
-- D5: a pull request run is held to the band set from `main` runs; a pull request that restores a
-  cache of another key may be slower, and the report of the first 5 pull requests after the merge
-  says whether any failed only on this figure.
+- D5: a pull request run is held to the band of D2; a pull request that restores a cache of another
+  key may be slower than that band, and the band is seeded again with `authorized_by` when that is
+  the cause.
+- D6 (plan critics round 1, design and parallel safety): the lane filter is `story:kpi-ratchet-check`'s,
+  so this story edits nothing under `crates/spindle-kpi/` and nothing in `Taskfile.yml`.
+- D7 (plan critics round 1, scope note): every check step on CI passes `--against HEAD^1`
+  (`story:kpi-ratchet-check` D2); the macOS and Build documentation checkouts have `fetch-depth: 2`
+  (`ci.yml:239`, `pages.yml:25`).
+- D8 (coordinator's decision after round 1, catalogue D2 option B): the three ids and their
+  catalogue entries are declared by `story:kpi-catalogue-specified`; this story touches no ESS
+  source and no generated output, and of `ess/` only its own catalogue `ess/kpi/ci.json`, whose
+  bands `kpi:seed` sets. A figure id it finds it needs beyond those three is added to
+  `ess/domains/kpi-ci.yaml` and `ess/kpi/ci.json` with a regeneration, and the report states it as
+  a departure.
 
 ## Acceptance
 
-The Gate, macOS and Build documentation jobs each hold their own wall time in their last step.
+The Gate, macOS and Build documentation jobs each hold their own wall time in their last step, against a baseline seeded in this story's own pull request.
 
-- `spindle-kpi check --lane <lane>` holds only the figures of that lane, with a red and a green
-  case in `crates/spindle-kpi/tests/spindle-kpi/`; `task check` runs the check without lane `ci`.
-- Each of the three jobs has the start step first and the check step last, under the `if:` of D3.
+- Each of the three jobs has the start step first and, last, a step that records its wall figure
+  and runs `spindle-kpi check --job <job> --lane ci --against HEAD^1`, under the `if:` of D3.
 - A case in `scripts/gate-scripts.adversary-test.sh` fails on a stub `ci.yml` or `pages.yml` where a
-  required job lacks the start step, has a step after the check step, or runs the check on a
-  planning-only change; it passes on this tree; under 1 s.
-- `kpi/baseline.json` holds the three figures with `spread` and band per D2.
+  required job lacks the start step, has a step after the check step, runs the check on a
+  planning-only change, or has a check step without a `--lane`; it passes on this tree; under 1 s.
+- `kpi/baseline/ci.json` validates as `KpiBaseline` and holds one entry per variant of
+  `spindle.kpi_ci.Figure`, each with its `spread` and run ids per D2, whose bands `ess/kpi/ci.json`
+  holds; each last step holds the lane (no "not held" line for `ci`).
 - On the pull request, each job log shows its wall figure compared and passing; the report names
-  the three values beside the inventory medians.
-- `task check` passes; its test step stays within 120 s.
+  the three values beside the inventory medians and lists the runs each was seeded from.
+- `task check` passes and does not compare lane `ci`; its test step stays within 120 s.
 
 ## Scope
 
-Lines read at 0ee48e922. Every line is **cited** or **inferred**.
+Lines read at fca2e6444. Every line is **cited** or **inferred**.
 
 - `.github/workflows/ci.yml`: Gate steps `:23-135`, macOS steps `:235-272` — cited
 - `.github/workflows/pages.yml`: steps `:21-61` — cited
-- `crates/spindle-kpi/src/` (`--lane`) and its tests; `Taskfile.yml` `check:kpi` — inferred
 - `scripts/gate-scripts.adversary-test.sh` — inferred
-- `kpi/baseline.json` — cited; `CHANGELOG.md` — inferred
-- Would collide with: `story:macos-lanes-within-budget` (macOS job), `story:docs-page-check-cached`
-  and `story:kpi-docs-figures` (`pages.yml`), every lane story on `kpi/baseline.json` — cited
-
+- `kpi/baseline/ci.json` (new); `ess/kpi/ci.json`, the bands (D8) — cited
+- `CHANGELOG.md` one line, not a scope entry — inferred
+- Not touched: `crates/spindle-kpi/`, `Taskfile.yml` (D6); the ESS sources and the generated
+  projections (D8) — inferred
+- Would collide with: `story:macos-lanes-within-budget` and `story:kpi-ratchet-check` (`ci.yml`),
+  `story:docs-page-check-cached` and `story:kpi-docs-figures` (`pages.yml`, the script),
+  `story:kpi-catalogue-specified` (`ess/kpi/ci.json`), all ordered before this story by
+  `depends_on` edges — cited
