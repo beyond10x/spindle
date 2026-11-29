@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-11-29
+
 ### Added
 
 - A request record (`GET /__spindle/requests`, `run --observe`) marks a bound command whose store
