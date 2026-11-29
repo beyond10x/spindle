@@ -32,6 +32,17 @@ are Spindle's releases.
   `SPINDLE_FIRECRACKER_KERNEL` to them over any value of the caller. A failed fetch does not stop
   the test step, so the QEMU cases still run; `firecracker-fetch.sh --check` after it fails
   `task check:vm` (`story:firecracker-vm-cases-measured`).
+- The control process of `deploy` answers `GET /__spindle/metrics` with its instances' samples
+  as Prometheus text and `GET /__spindle/metrics/families` with their families, both behind its
+  token and `Host` check. It writes the 15 families a telemetry frame feeds (commands, failures,
+  command and decision durations, events, bindings, retries, timer ticks, store rows, bytes, reads
+  and appends, view reads, view read durations and rows returned), every series per command and
+  with `instance`, the placement's instance id, as its last label; an instance is written at the
+  counts of its last frame, which the control process keeps past the 15-minute window, and an
+  instance without a frame has no series. The served run's other families stay with it.
+  `spindle_ingress::deployment_exposition` and `deployment_families` write them from each
+  instance's catalogue and frame; the `MetricFamilies` and `MetricLabel` descriptions name the
+  control process and `instance` (`story:control-process-metrics`).
 
 ### Fixed
 

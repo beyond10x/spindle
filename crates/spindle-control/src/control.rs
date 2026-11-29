@@ -216,10 +216,7 @@ impl Control {
         let mut catalogues = BTreeMap::new();
         for component in &components {
             if let Some(catalogue) = spindle_telemetry::catalogue(&ir, &component.name) {
-                catalogues.insert(
-                    component.name.clone(),
-                    serde_json::to_string(&catalogue).unwrap_or_default(),
-                );
+                catalogues.insert(component.name.clone(), catalogue);
             }
         }
 
@@ -608,7 +605,8 @@ impl Supervisor {
     /// Publishes `frame` as a sample of its instance, with what the instance costs the host where
     /// its launcher samples it. A frame for an instance that is not running is dropped, and so is
     /// one for an instance in a process group of its own sent over a connection whose peer,
-    /// `peer`, is not in that group.
+    /// `peer`, is not in that group. A frame published is the instance's last, whose counts
+    /// `GET /__spindle/metrics` writes; one dropped changes no count.
     fn frame(&self, peer: Option<u32>, frame: Frame) {
         let Some((_, running)) = self.running.iter().find(|(id, _)| *id == frame.instance_id)
         else {
@@ -623,7 +621,6 @@ impl Supervisor {
                 return;
             }
         }
-        let instance = frame.instance_id.clone();
         let mut sample = frame;
         if let Some(host) = running.resources() {
             sample.resources.cpu_seconds = host.cpu_seconds;
@@ -631,9 +628,7 @@ impl Supervisor {
             sample.resources.cpu_share = host.cpu_share;
             sample.resources.memory_share = host.memory_share;
         }
-        if let Ok(value) = serde_json::to_value(&sample) {
-            self.hub.sample(&instance, value);
-        }
+        self.hub.frame(sample);
     }
 
     /// Moves every instance that has ended to `Exited`.

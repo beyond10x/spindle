@@ -98,7 +98,9 @@ pub use console::Console;
 pub use health::{LIVENESS, SeedPhase, SeedProgress, SeedState};
 #[cfg(feature = "listener")]
 pub use listener::{BODY_READ, Exchange, HEADER_READ, Listener, exposed};
-pub use observe::metrics::{METRICS_MEDIA, SeriesMode};
+pub use observe::metrics::{
+    INSTANCE_LABEL, METRICS_MEDIA, SeriesMode, deployment_exposition, deployment_families,
+};
 pub use observe::{
     AnswerSource, By, Class, ExternalAnswer, PANEL_MEDIA, PANEL_POLICY, REQUESTS_DEFAULT,
     REQUESTS_MOST, RESERVED_SEGMENT, Recorder, Reserved, SeedCounts,

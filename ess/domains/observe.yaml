@@ -548,7 +548,10 @@ types:
   - name: spindle.observe.MetricFamilies
     kind: struct
     naming:
-      summary: Every metric family a served run exposes when it observes its ingress.
+      summary: >-
+        Every metric family a served run exposes when it observes its ingress, or the control
+        process of `deploy`: there, the families its instances' telemetry frames feed, each with
+        `instance` as its last label.
     fields:
       - name: families
         type: List<spindle.observe.MetricFamily>
@@ -590,8 +593,11 @@ types:
         its cardinality bounded by the model. The series of a request to the console (their
         `kind` is `console` where the family has that label) hold values Spindle defines in two
         labels whose values otherwise come from the specification: `route` holds the console's
-        own path and `operation` holds `<METHOD> <path>`. The 25 families specified with the
-        vocabulary (`story:observe-label-vocabulary`) keep their own labels, and
+        own path and `operation` holds `<METHOD> <path>`. The control process of `deploy`
+        appends one label to every series it writes, `instance`, which holds a value Spindle
+        defines: the instance id the placement document declares and bounds, never an entity
+        identity. The 25 families specified with the vocabulary
+        (`story:observe-label-vocabulary`) keep their own labels, and
         `spindle_http_request_duration_seconds` carries `domain`, `kind` and `name` beside its
         own `method` and `route` (`story:request-histogram-operation-labels`). Some of their
         labels hold values Spindle defines, not the model: `carried`, `class`, `counted`,

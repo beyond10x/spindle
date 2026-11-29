@@ -5,13 +5,13 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:9feee92a3740c10767a09f3c46a34592126b7f5153a6ad68cecf75d5736efff7",
+    "contract_digest": "slice-sha256/2:ba2c9c039b401c5dc9ffbdf89f8aca12ada00aba3aa41e3581a48e0c7809a855",
     "regenerate": "ess generate"
   },
   "$defs": {
     "spindle.observe.MetricFamilies": {
       "title": "MetricFamilies",
-      "description": "Every metric family a served run exposes when it observes its ingress.",
+      "description": "Every metric family a served run exposes when it observes its ingress, or the control process of `deploy`: there, the families its instances' telemetry frames feed, each with `instance` as its last label.",
       "x-ess-name": "spindle.observe.MetricFamilies",
       "x-ess-kind": "struct",
       "type": "object",
