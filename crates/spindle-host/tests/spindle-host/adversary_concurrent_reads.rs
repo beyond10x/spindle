@@ -261,15 +261,16 @@ fn timed(host: &mut Host, command: &str, input: Value) -> Duration {
 /// as a write after a read pays for that read, and times [`BLOCK`].
 ///
 /// The blocks stop after their count or at `deadline`, whichever comes first: a block started
-/// before it runs to its end, and none starts after it. Answers the times beside no read, then
-/// those beside a read.
+/// before it runs to its end, and none starts after it, not even one whose switch the thread
+/// beside took only after it. Answers the times beside no read, then those beside a read, then
+/// the instant each block began, read once where it is compared with `deadline`.
 fn joins(
     host: &mut Host,
     reader: &Reader,
     read: fn(&Reader),
     submit: Submit,
     deadline: Instant,
-) -> (Vec<Duration>, Vec<Duration>) {
+) -> (Vec<Duration>, Vec<Duration>, Vec<Instant>) {
     // The number of the switch in all but the lowest bit, what the thread beside does from it on
     // in the lowest; and the number of the switch the thread beside has taken.
     let mode = Arc::new(AtomicU64::new(NOTHING));
@@ -297,7 +298,7 @@ fn joins(
             }
         })
     };
-    let (mut idle, mut reading) = (Vec::new(), Vec::new());
+    let (mut idle, mut reading, mut starts) = (Vec::new(), Vec::new(), Vec::new());
     let mut member = 0;
     let mut join = |host: &mut Host| {
         member += 1;
@@ -317,9 +318,11 @@ fn joins(
         while taken.load(Ordering::SeqCst) < switch && Instant::now() < deadline {
             std::thread::sleep(Duration::from_micros(200));
         }
-        if taken.load(Ordering::SeqCst) < switch {
+        let begun = Instant::now();
+        if taken.load(Ordering::SeqCst) < switch || begun >= deadline {
             break;
         }
+        starts.push(begun);
         join(host);
         for _ in 0..BLOCK {
             let time = join(host);
@@ -332,7 +335,7 @@ fn joins(
     }
     stop.store(true, Ordering::SeqCst);
     beside.join().expect("the thread beside ends");
-    (idle, reading)
+    (idle, reading, starts)
 }
 
 fn read_members(reader: &Reader) {
@@ -404,9 +407,10 @@ pub(crate) fn small_view_not_paid_for(mut host: Host, held: usize, within: Durat
     host.reset_to(world("held", held, "reader-0"))
         .expect("the world loads");
     let reader = host.reader();
+    let (idle, reading, _) = joins(&mut host, &reader, read_members, timed, deadline);
     assert_not_paid_for(
         &format!("joining a member beside a read of the members, with {held} loans held"),
-        joins(&mut host, &reader, read_members, timed, deadline),
+        (idle, reading),
         within,
     );
 }
@@ -424,7 +428,9 @@ fn slowly(host: &mut Host, command: &str, input: Value) -> Duration {
 
 /// The blocks of commands stop at their deadline: the one that starts before it ends, no other
 /// starts. Without the deadline the 96 commands of 200 ms (80 timed, one untimed a block) take
-/// 19 s.
+/// 19 s. The case reads when each block began, not how long the blocks took: on a loaded runner
+/// the [`SLOW`] waits overshoot (macOS: 3.79 s for two blocks under 2 s) while the deadline still
+/// stopped the blocks.
 #[test]
 fn the_blocks_stop_at_their_deadline() {
     let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state");
@@ -432,18 +438,26 @@ fn the_blocks_stop_at_their_deadline() {
     let reader = host.reader();
     let within = Duration::from_secs(2);
     let started = Instant::now();
-    let (idle, reading) = joins(&mut host, &reader, read_members, slowly, started + within);
-    let taken = started.elapsed();
-    // One block: the waits of its untimed command and its timed ones; and a margin for the 6
-    // commands themselves, the switch, the start and the end of the thread beside.
-    let block = SLOW * u32::try_from(BLOCK + 1).expect("a few commands");
-    let margin = Duration::from_millis(500);
+    let deadline = started + within;
+    let (_, _, starts) = joins(&mut host, &reader, read_members, slowly, deadline);
+    let late = starts
+        .iter()
+        .enumerate()
+        .filter(|(_, start)| **start >= deadline)
+        .map(|(block, start)| format!("block {block} at {:?}", start.duration_since(started)))
+        .collect::<Vec<_>>();
     assert!(
-        taken <= within + block + margin,
-        "the blocks took {taken:?} under a deadline of {within:?}: more than the deadline and \
-         one block ({block:?}, with {margin:?} of margin)"
+        late.is_empty(),
+        "{} of {} blocks began at or after the deadline of {within:?}: {}",
+        late.len(),
+        starts.len(),
+        late.join(", ")
     );
-    let blocks = (idle.len() + reading.len()) / BLOCK;
+    assert!(
+        !starts.is_empty(),
+        "no block began under a deadline of {within:?}: the case observed nothing"
+    );
+    let blocks = starts.len();
     assert!(
         blocks < BLOCKS * 2,
         "{blocks} blocks ran under a deadline of {within:?}, every one of the {}: the deadline \
@@ -564,7 +578,7 @@ fn adversary_w40_u6_a_writer_paying_five_times_its_time_for_each_read_fails() {
     let reader = host.reader();
     READ_SINCE_WRITE.store(false, Ordering::SeqCst);
     let deadline = Instant::now() + IN_MEMORY;
-    let (idle, reading) = joins(&mut host, &reader, read_noted, paying, deadline);
+    let (idle, reading, _) = joins(&mut host, &reader, read_noted, paying, deadline);
     assert_eq!(
         (idle.len(), reading.len()),
         (BLOCK * BLOCKS, BLOCK * BLOCKS),
@@ -606,9 +620,10 @@ fn adversary_reading_the_events_does_not_make_each_command_copy_every_event_publ
         reader.published().expect("the events read").len() >= 20_000,
         "the history is held"
     );
+    let (idle, reading, _) = joins(&mut host, &reader, read_events, timed, deadline);
     assert_not_paid_for(
         "joining a member beside a read of the events, with 20000 events published",
-        joins(&mut host, &reader, read_events, timed, deadline),
+        (idle, reading),
         IN_MEMORY,
     );
 }

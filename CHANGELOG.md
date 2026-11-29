@@ -25,6 +25,11 @@ are Spindle's releases.
   `MetricFamilies` and `MetricLabel` descriptions name the control process and `placement`
   (`story:control-process-metrics`).
 
+### Fixed
+
+- The deadline case of the concurrent-reads tests checks when each block began, not the run's
+  total time, which a loaded runner overshoots (`story:concurrent-reads-deadline-case-steady`).
+
 ## [0.36.0] - 2026-11-29
 
 ### Added
