@@ -141,6 +141,39 @@ thread_local! {
     /// name shares it.
     static OPEN: RefCell<BTreeMap<String, Weak<RefCell<Shared>>>> =
         const { RefCell::new(BTreeMap::new()) };
+
+    /// The last write of each handle of this global scope that was dropped, by database name,
+    /// until an open of the name has waited for it to settle ([`settle_dropped`]).
+    static DROPPED: RefCell<BTreeMap<String, Vec<Promise>>> =
+        const { RefCell::new(BTreeMap::new()) };
+}
+
+/// Waits until the last write of every handle of this global scope dropped on `name` has
+/// completed or aborted, and so every write those handles made.
+///
+/// A connection opened while another connection's write is still queued can be handed a stale
+/// key generator for the `events` object store: Firefox then gives a later event of the new
+/// connection a key an event of the old one already holds, and that write aborts with a
+/// `ConstraintError`, unseen, since the handle that made it may itself be dropped by then.
+async fn settle_dropped(name: &str) {
+    let pending = DROPPED.with(|dropped| dropped.borrow().get(name).cloned().unwrap_or_default());
+    for written in &pending {
+        // A write's promise resolves whether it completed or aborted; it never rejects.
+        let _ = JsFuture::from(written.clone()).await;
+    }
+    DROPPED.with(|dropped| {
+        let mut dropped = dropped.borrow_mut();
+        if let Some(left) = dropped.get_mut(name) {
+            left.retain(|written| {
+                !pending
+                    .iter()
+                    .any(|settled| js_sys::Object::is(written, settled))
+            });
+            if left.is_empty() {
+                dropped.remove(name);
+            }
+        }
+    });
 }
 
 /// Instances in one IndexedDB database of the browser's origin: `store.durable` bound to
@@ -273,9 +306,11 @@ fn held(name: &str) -> Option<Rc<RefCell<Shared>>> {
 }
 
 impl Shared {
-    /// Opens the database `name`, listens for the writes other global scopes announce, then
-    /// reads every instance it holds.
+    /// Opens the database `name`, once the writes of the handles of this global scope dropped on
+    /// it have settled, listens for the writes other global scopes announce, then reads every
+    /// instance it holds.
     async fn open(name: &str) -> Result<Rc<RefCell<Self>>, StoreError> {
+        settle_dropped(name).await;
         let request = factory()?.open_with_u32(name, SCHEMA).map_err(js)?;
         let target = request.clone();
         let upgrade = Closure::<dyn FnMut(web_sys::Event) -> Result<(), JsValue>>::new(
@@ -598,7 +633,8 @@ impl Shared {
 
 impl Drop for Shared {
     /// Stops listening and closes the connection; the transactions already queued still complete
-    /// and are still announced.
+    /// and are still announced, and the next open of the database in this global scope waits for
+    /// them.
     fn drop(&mut self) {
         if let Some(channel) = &self.channel {
             channel.set_onmessage(None);
@@ -609,6 +645,13 @@ impl Drop for Shared {
                 open.retain(|_, shared| shared.strong_count() > 0);
             }
         });
+        if let Some(written) = self.written.take() {
+            let _ = DROPPED.try_with(|dropped| {
+                if let Ok(mut dropped) = dropped.try_borrow_mut() {
+                    dropped.entry(self.name.clone()).or_default().push(written);
+                }
+            });
+        }
     }
 }
 
