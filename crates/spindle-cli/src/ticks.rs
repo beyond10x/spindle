@@ -407,4 +407,145 @@ mod tests {
             assert!(!starts_bindings(mode), "{mode:?} starts no binding");
         }
     }
+
+    /// Adversary cases of wave 46 U1 (story:periodic-bindings-in-run, D1, D2, D3) on the fixture
+    /// `tests/fixtures/adversary-w46-u1`: one periodic binding `pulse` whose host context holds
+    /// `tag` (a newtype of a newtype of `String`) and `count` (a newtype of `Integer`).
+    mod adversary_w46_u1 {
+        use std::path::Path;
+        use std::time::{Duration, Instant};
+
+        use ess_compiler::ir::ResolvedTypeRef;
+        use serde_json::json;
+
+        use super::super::{contexts, field_value, wait};
+
+        const TAG: &str = "SPINDLE_SETTING_HOST_CONTEXT_TAG";
+        const COUNT: &str = "SPINDLE_SETTING_HOST_CONTEXT_COUNT";
+
+        fn fixture() -> spindle_spec::EssIr {
+            spindle_spec::load(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/adversary-w46-u1"),
+            )
+            .expect("the fixture compiles")
+            .ir
+        }
+
+        /// The type `pulse` declares for its host context field `field`.
+        fn field_type(ir: &spindle_spec::EssIr, field: &str) -> ResolvedTypeRef {
+            ir.bindings()
+                .values()
+                .find(|binding| binding.name.as_str() == "pulse")
+                .and_then(|binding| binding.cause.periodic())
+                .and_then(|periodic| periodic.context.iter().find(|f| f.name == field))
+                .map(|f| f.type_ref.clone())
+                .unwrap_or_else(|| panic!("pulse declares {field}"))
+        }
+
+        /// D1: a chain of newtypes resolves to `String`, which takes the value as given, a JSON
+        /// text included.
+        #[test]
+        fn adversary_a_chain_of_newtypes_of_string_takes_the_value_as_given() {
+            let ir = fixture();
+            let tag = field_type(&ir, "tag");
+            assert_eq!(field_value(&ir, &tag, "m1").expect("a Tag"), json!("m1"));
+            assert_eq!(
+                field_value(&ir, &tag, "\"m1\"").expect("a Tag"),
+                json!("\"m1\"")
+            );
+            assert_eq!(field_value(&ir, &tag, "3").expect("a Tag"), json!("3"));
+        }
+
+        /// D1: a newtype of `Integer` parses the value as JSON; text that is no JSON names the
+        /// parse.
+        #[test]
+        fn adversary_a_newtype_of_integer_parses_the_value() {
+            let ir = fixture();
+            let count = field_type(&ir, "count");
+            assert_eq!(field_value(&ir, &count, "3").expect("a Count"), json!(3));
+            assert!(
+                field_value(&ir, &count, "three").is_err(),
+                "three is no Count"
+            );
+        }
+
+        /// D1: "a field's type resolves ... to its base type", "any other base type parses it as
+        /// JSON", "a value that does not parse is treated as D2's missing field". A value that is
+        /// JSON but not of the field's type (`true`, `"3"`, `3.5` for a newtype of `Integer`) does
+        /// not parse by that type; taken, it reaches `Host::start` (which checks presence only)
+        /// and every tick then invokes `Pulse` with an input of the wrong type.
+        #[test]
+        fn adversary_a_value_not_of_the_field_type_does_not_parse() {
+            let ir = fixture();
+            let count = field_type(&ir, "count");
+            for raw in ["true", "\"3\"", "3.5", "{}"] {
+                let parsed = field_value(&ir, &count, raw);
+                assert!(
+                    parsed.is_err(),
+                    "{raw} is no beat.clock.Count (a newtype of Integer), yet field_value \
+                     answered {parsed:?}"
+                );
+            }
+        }
+
+        /// D2: "a periodic binding with a field that has no setting is not started. One line on
+        /// stderr names the binding, the field and the variable": with neither setting, what
+        /// `contexts` answers for `pulse` names each field without a value and its variable, not
+        /// only the first.
+        #[test]
+        fn adversary_each_field_without_a_setting_is_named() {
+            let ir = fixture();
+            let given = contexts(&ir, |_| None);
+            assert_eq!(given.len(), 1, "one periodic binding: {given:?}");
+            let (binding, context) = &given[0];
+            assert_eq!(binding, "pulse");
+            let missing = context.as_ref().expect_err("no setting, no context");
+            let said = missing.to_string();
+            for (field, variable) in [("tag", TAG), ("count", COUNT)] {
+                assert!(
+                    said.contains(variable),
+                    "{field} has no setting either, yet the line names only {:?}: {said:?}",
+                    missing.field
+                );
+            }
+        }
+
+        /// D1, D2: one field given, the other not: the context is missing the other, by name.
+        #[test]
+        fn adversary_the_field_without_a_setting_is_the_one_named() {
+            let ir = fixture();
+            let given = contexts(&ir, |variable| (variable == TAG).then(|| "m1".to_owned()));
+            let missing = given[0].1.as_ref().expect_err("count has no setting");
+            assert_eq!(missing.field, "count");
+            assert_eq!(missing.variable, COUNT);
+            let given = contexts(&ir, |variable| match variable {
+                TAG => Some("m1".to_owned()),
+                COUNT => Some("4".to_owned()),
+                _ => None,
+            });
+            let context = given[0].1.as_ref().expect("both given");
+            assert_eq!(json!(context), json!({"tag": "m1", "count": 4}));
+        }
+
+        /// D3: `wait` at the poll's own length, just past it, and long after the deadline.
+        #[test]
+        fn adversary_the_wait_at_its_bounds() {
+            let now = Instant::now();
+            let poll = Duration::from_millis(50);
+            assert_eq!(wait(Some(now + poll), now, poll), poll);
+            assert_eq!(
+                wait(Some(now + poll + Duration::from_nanos(1)), now, poll),
+                poll
+            );
+            assert_eq!(
+                wait(Some(now + poll - Duration::from_nanos(1)), now, poll),
+                poll - Duration::from_nanos(1)
+            );
+            assert_eq!(
+                wait(Some(now), now + Duration::from_secs(3600), poll),
+                Duration::ZERO
+            );
+            assert_eq!(wait(Some(now), now, Duration::ZERO), Duration::ZERO);
+        }
+    }
 }
