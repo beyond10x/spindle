@@ -459,3 +459,83 @@ fn a_replay_whose_commit_is_unknown_answers_result_unknown() {
     assert_ne!(letters[0]["id"], id, "a new dead letter: {letters:?}");
     assert_eq!(letters[0]["committed"], "unknown", "{letters:?}");
 }
+
+/// The `refused_bound` entry of `command` in the record of one filing, `filing.desk.File` served
+/// over an observing surface of the filing host (`story:refused-bound-marks-an-unknown-commit`),
+/// the ledger holding the entry back while `held`: the whole request log checked against its
+/// schema.
+fn refused_bound_entry(held: bool, command: &str) -> Value {
+    let held = Arc::new(AtomicBool::new(held));
+    let mut host = filing(&held);
+    let ir = spindle_spec::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../spindle-host/tests/fixtures/retry"),
+    )
+    .expect("the filing fixture compiles")
+    .ir;
+    let surface = Surface::new(&ir, &["desk".to_owned()], None)
+        .expect("the desk surface is served")
+        .observing(16);
+    let path = surface
+        .routes()
+        .iter()
+        .find(|route| route.operation.name() == "filing.desk.File")
+        .expect("the surface serves File")
+        .path
+        .clone();
+    let listener = Listener::bind(0, surface).expect("the listener binds");
+    let address = listener.local_addr();
+
+    let asked = thread::spawn(move || {
+        let filed = send(address, "POST", &path, Some(&json!({"filing_id": "f-1"})));
+        let log = send(address, "GET", "/__spindle/requests", None);
+        (filed, log)
+    });
+    while !asked.is_finished() {
+        if let Some(exchange) = listener.next(Duration::from_millis(5)) {
+            let _ = Exchange::serve(exchange, &mut host);
+        }
+    }
+    let ((status, body), (logged, log)) = asked.join().expect("the requests end");
+
+    assert!((200..300).contains(&status), "{status} {body}");
+    assert_eq!(logged, 200, "{log}");
+    assert_eq!(
+        violations("observe.RequestLog", &log),
+        Vec::<String>::new(),
+        "{log}"
+    );
+    let record = log["requests"]
+        .as_array()
+        .expect("requests")
+        .iter()
+        .find(|record| record["method"] == "POST")
+        .unwrap_or_else(|| panic!("the filing is recorded: {log}"));
+    record["refused_bound"]
+        .as_array()
+        .expect("a refused_bound list")
+        .iter()
+        .find(|entry| entry["command"] == command)
+        .unwrap_or_else(|| panic!("{command} is listed: {record}"))
+        .clone()
+}
+
+/// A bound command whose commit outcome is unknown may have been written: its entry keeps
+/// `kind: "store"` and is marked `"committed": "unknown"`, as its dead letter is.
+#[test]
+fn a_bound_command_whose_commit_is_unknown_is_marked_committed_unknown_in_its_request_record() {
+    let entry = refused_bound_entry(false, RECORD);
+    assert_eq!(entry["kind"], "store", "{entry}");
+    assert_eq!(entry["attempts"], 1, "not sent again: {entry}");
+    assert_eq!(entry["committed"], "unknown", "{entry}");
+}
+
+/// A bound command a refusing outcome refused wrote nothing: its entry has no `committed` key.
+#[test]
+fn a_refused_bound_command_has_no_committed_key() {
+    let entry = refused_bound_entry(true, RECORD);
+    assert_eq!(entry["outcome"], "held", "{entry}");
+    assert!(
+        entry.get("committed").is_none(),
+        "a refused command wrote nothing: {entry}"
+    );
+}

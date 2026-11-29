@@ -18,13 +18,17 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use spindle_capability::Environment;
-use spindle_host::{Host, ManualClock, RETRY_ATTEMPTS, Retries};
+use spindle_host::{Host, ManualClock, RETRY_ATTEMPTS, Retries, Stores};
 use spindle_ingress::{Listener, Surface};
+use spindle_kernel::{
+    Change, MemoryStore, Reading, Removal, Scan, Store, StoreError, Stored, Write as Written,
+};
 
 const POST: &str = "ledger.till.Post";
 const APPLY: &str = "ledger.balance.Apply";
@@ -41,24 +45,25 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
+const IN_MEMORY: &str = concat!(
+    "format = \"spindle-environment/1\"\n",
+    "name = \"observe\"\n",
+    "os = \"linux\"\n",
+    "arch = \"x86_64\"\n",
+    "\n",
+    "[provides]\n",
+    "\"store.durable\" = [\"memory\"]\n",
+    "\"store.ephemeral\" = [\"memory\"]\n",
+    "clock = [\"system\"]\n",
+    "timer = [\"tokio\"]\n",
+    "channel = [\"in-process\"]\n",
+    "projection = [\"in-process\"]\n",
+    "\"identity.mint\" = [\"uuid-v4\"]\n",
+    "\"ingress.network\" = [\"http-loopback\"]\n",
+);
+
 fn in_memory() -> Environment {
-    Environment::parse(concat!(
-        "format = \"spindle-environment/1\"\n",
-        "name = \"observe\"\n",
-        "os = \"linux\"\n",
-        "arch = \"x86_64\"\n",
-        "\n",
-        "[provides]\n",
-        "\"store.durable\" = [\"memory\"]\n",
-        "\"store.ephemeral\" = [\"memory\"]\n",
-        "clock = [\"system\"]\n",
-        "timer = [\"tokio\"]\n",
-        "channel = [\"in-process\"]\n",
-        "projection = [\"in-process\"]\n",
-        "\"identity.mint\" = [\"uuid-v4\"]\n",
-        "\"ingress.network\" = [\"http-loopback\"]\n",
-    ))
-    .expect("the in-memory environment parses")
+    Environment::parse(IN_MEMORY).expect("the in-memory environment parses")
 }
 
 /// One `Connection: close` request with `body` as its JSON body, or none: the status and the body
@@ -101,6 +106,56 @@ fn read_json(address: SocketAddr, target: &str) -> Value {
     serde_json::from_str(&body).unwrap_or_else(|error| panic!("{error}: {body}"))
 }
 
+/// The in-memory environment, every store bound to an implementation the host has no store of its
+/// own for, so each component keeps its state in the store supplied for it.
+fn supplied() -> Environment {
+    Environment::parse(&IN_MEMORY.replace("[\"memory\"]", "[\"elsewhere\"]"))
+        .expect("the supplied environment parses")
+}
+
+/// A memory store whose writes end with their outcome unknown while `unknown` reads `true`, as a
+/// PostgreSQL store's do once its deadline fired after COMMIT was sent
+/// (`story:refused-bound-marks-an-unknown-commit`).
+struct EndsUnknown {
+    inner: MemoryStore,
+    unknown: Arc<AtomicBool>,
+}
+
+impl EndsUnknown {
+    fn lost(&self) -> Option<StoreError> {
+        self.unknown
+            .load(Ordering::SeqCst)
+            .then(|| StoreError::Unknown("commit outcome unknown".to_owned()))
+    }
+}
+
+impl Store for EndsUnknown {
+    fn load(&mut self, entity: &str, identity: &Value) -> Result<Option<Stored>, StoreError> {
+        self.inner.load(entity, identity)
+    }
+
+    fn commit(&mut self, change: &Change) -> Result<(), StoreError> {
+        self.lost().map_or_else(|| self.inner.commit(change), Err)
+    }
+
+    fn remove(&mut self, removal: &Removal) -> Result<(), StoreError> {
+        self.lost().map_or_else(|| self.inner.remove(removal), Err)
+    }
+
+    fn commit_all(&mut self, writes: &[Written]) -> Result<(), StoreError> {
+        self.lost()
+            .map_or_else(|| self.inner.commit_all(writes), Err)
+    }
+
+    fn scan(&mut self, entity: &str) -> Result<Scan, StoreError> {
+        self.inner.scan(entity)
+    }
+
+    fn reading(&mut self) -> Option<Arc<dyn Reading>> {
+        self.inner.reading()
+    }
+}
+
 /// A served, observing run of the fixture `fixture`, the till served, its host opened with
 /// `retries`.
 struct Run {
@@ -114,6 +169,18 @@ struct Run {
 
 impl Run {
     fn new(fixture: &str, capacity: usize, retries: Retries) -> Self {
+        Self::opened(fixture, capacity, retries, &in_memory(), Stores::new())
+    }
+
+    /// [`Run::new`] on `environment`, each component whose state it binds to an implementation
+    /// the host has no store of its own for keeping it in the store `stores` holds for it.
+    fn opened(
+        fixture: &str,
+        capacity: usize,
+        retries: Retries,
+        environment: &Environment,
+        stores: Stores,
+    ) -> Self {
         let ir = spindle_spec::load(&fixtures().join(fixture))
             .unwrap_or_else(|error| panic!("the fixture {fixture} compiles: {error:?}"))
             .ir;
@@ -129,12 +196,14 @@ impl Run {
             .expect("the surface serves Post");
         let (method, path) = (post.method.to_string().to_uppercase(), post.path.clone());
         let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
-        let host = Host::with_retries(
+        let host = Host::with_stores(
             ir,
-            &in_memory(),
+            environment,
             Arc::new(ManualClock::new()),
             state.path(),
+            None,
             retries,
+            stores,
         )
         .unwrap_or_else(|error| panic!("the host admits the fixture: {error}"));
         let listener =
@@ -198,8 +267,10 @@ fn by_command(listed: &Value) -> Vec<Value> {
 }
 
 /// The unit's document `ess/fixtures/observe/requests/refused-bound.json` is what a run of the
-/// unit's fixture records for the three posts it shows (an applied entry, one refused
-/// `unchanged`, one the kernel rejects), times and durations aside.
+/// unit's fixture records for the four posts it shows (an applied entry, one refused
+/// `unchanged`, one the kernel rejects, and one whose balance store ends its commit unknown,
+/// marked `"committed": "unknown"`, `story:refused-bound-marks-an-unknown-commit`), times and
+/// durations aside.
 #[test]
 fn the_refused_bound_document_is_what_a_run_records() {
     let document: Value = serde_json::from_str(
@@ -211,10 +282,30 @@ fn the_refused_bound_document_is_what_a_run_records() {
         .as_u64()
         .and_then(|capacity| usize::try_from(capacity).ok())
         .expect("a capacity");
-    let mut run = Run::new("refused-bound", capacity, Retries::Retried);
+    let unknown = Arc::new(AtomicBool::new(false));
+    let balance = EndsUnknown {
+        inner: MemoryStore::default(),
+        unknown: Arc::clone(&unknown),
+    };
+    let stores = Stores::from([
+        (
+            "till".to_owned(),
+            Box::new(MemoryStore::default()) as Box<dyn Store>,
+        ),
+        ("balance".to_owned(), Box::new(balance) as Box<dyn Store>),
+    ]);
+    let mut run = Run::opened(
+        "refused-bound",
+        capacity,
+        Retries::Retried,
+        &supplied(),
+        stores,
+    );
     run.post("entry-1", 10);
     run.post("entry-2", 0);
     run.post("entry-3", 5000);
+    unknown.store(true, Ordering::SeqCst);
+    run.post("entry-4", 20);
 
     let strip = |mut log: Value| {
         for record in log["requests"].as_array_mut().expect("requests") {

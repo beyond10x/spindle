@@ -338,17 +338,20 @@ impl UnmetInput {
 }
 
 /// Why a bound command was refused: the refusing outcome the model selected, with the error it
-/// declares, or the kind of error the kernel answered where it selected none.
+/// declares, or the kind of error the kernel answered where it selected none, and whether its
+/// store could not say whether the last attempt's commit landed ([`Failed::unknown`]), so the
+/// command may have been written (`story:refused-bound-marks-an-unknown-commit`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Refusal {
     Declared { outcome: String, error: String },
-    Rejected { kind: &'static str },
+    Rejected { kind: &'static str, unknown: bool },
 }
 
 /// One command an event binding invoked that was refused, on its last attempt: by an outcome that
 /// declares an error, or by the kernel, which ran no outcome
 /// (`spindle.observe.RefusedBound`, `docs/design/spindle.md` § 11, refused bound command). It
-/// names the error, never a value of its fields.
+/// names the error, never a value of its fields, and is marked `"committed": "unknown"` where the
+/// kernel's rejection is a commit whose outcome its store could not say.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RefusedBound {
     binding: String,
@@ -388,7 +391,10 @@ impl RefusedBound {
                 component: failed.component.clone(),
                 command: failed.command.clone(),
                 caused_by: failed.caused_by.clone(),
-                refusal: Refusal::Rejected { kind },
+                refusal: Refusal::Rejected {
+                    kind,
+                    unknown: failed.unknown,
+                },
                 attempts: failed.attempts,
             }),
             _ => None,
@@ -400,7 +406,7 @@ impl RefusedBound {
     fn series(&self) -> [String; 3] {
         let refusal = match &self.refusal {
             Refusal::Declared { outcome, .. } => outcome.clone(),
-            Refusal::Rejected { kind } => (*kind).to_owned(),
+            Refusal::Rejected { kind, .. } => (*kind).to_owned(),
         };
         [self.binding.clone(), self.command.clone(), refusal]
     }
@@ -418,8 +424,11 @@ impl RefusedBound {
                 entry.insert("outcome".to_owned(), json!(outcome));
                 entry.insert("error".to_owned(), json!(error));
             }
-            Refusal::Rejected { kind } => {
+            Refusal::Rejected { kind, unknown } => {
                 entry.insert("kind".to_owned(), json!(kind));
+                if *unknown {
+                    entry.insert("committed".to_owned(), json!("unknown"));
+                }
             }
         }
         entry.insert("attempts".to_owned(), json!(self.attempts));

@@ -6,6 +6,16 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- A request record (`GET /__spindle/requests`, `run --observe`) marks a bound command whose store
+  could not say whether its commit landed (a PostgreSQL commit whose deadline fired after COMMIT
+  was sent) with `"committed": "unknown"` beside `kind: "store"` in its `refused_bound` entry, as
+  the dead-letter listing marks its dead letter where one is kept: that command may have been
+  written, and its events are listed in `GET /api/events` where its commit landed. Every other
+  entry has no `committed` key, the format stays `spindle-requests/1`, and `spindle_bound_refusals_total` still
+  counts it as `refusal="store"` (`story:refused-bound-marks-an-unknown-commit`).
+
 ## [0.31.0] - 2026-11-29
 
 ### Added
