@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:qemu-pair-reply-acknowledged
 kind: story
-status: active
+status: implemented
 title: The QEMU pair case ends its exchange by end of stream, in test code only
 relations:
 - serves: vision:spindle
@@ -23,10 +23,11 @@ scope:
   path: crates/spindle-qemu/tests/spindle-qemu/microvm.rs
 - confidence: cited
   path: crates/spindle-qemu/tests/spindle-qemu/probe.rs
-revision: 10
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T11:05:20Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-29T11:05:20Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":8}}}
+- {from: "active", to: "implemented", at: "2026-11-29T14:11:32Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"test_result":2,"review_outcome":9}}}
 ---
 ## Outcome
 

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:concurrent-reads-deadline-case-steady
 kind: story
-status: active
+status: implemented
 title: The concurrent-reads deadline case checks when each block started, not the run's total time
 relations:
 - serves: vision:spindle
@@ -13,10 +13,11 @@ scope:
   path: crates/spindle-host/tests/spindle-host/adversary_concurrent_reads.rs
 - confidence: cited
   path: crates/spindle-host/tests/spindle-host/postgres.rs
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T11:35:43Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":5}}}
 - {from: "proposed", to: "active", at: "2026-11-29T11:35:43Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":5}}}
+- {from: "active", to: "implemented", at: "2026-11-29T14:11:32Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"test_result":2,"review_outcome":6}}}
 ---
 ## Outcome
 

@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-11-29
+
 ### Added
 
 - The control process of `deploy` answers `GET /__spindle/metrics` with its instances' samples

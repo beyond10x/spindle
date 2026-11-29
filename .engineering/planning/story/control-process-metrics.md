@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:control-process-metrics
 kind: story
-status: active
+status: implemented
 title: The control process of deploy serves the deployment's samples as Prometheus text
 relations:
 - serves: vision:spindle
@@ -53,10 +53,11 @@ scope:
   path: website/docs/concepts/observe.md
 - confidence: inferred
   path: website/docs/reference/cli.md
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T09:46:00Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":4}}}
 - {from: "proposed", to: "active", at: "2026-11-29T09:46:01Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":4}}}
+- {from: "active", to: "implemented", at: "2026-11-29T14:11:31Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":2,"review_outcome":5}}}
 ---
 # The control process of deploy serves the deployment's samples as Prometheus text
 
