@@ -34,6 +34,9 @@ are Spindle's releases.
   `end of stream acknowledged` or the reason it was not, and ends OK either way; `serve` is
   unchanged. No product crate changes (`story:qemu-pair-reply-acknowledged`).
 
+- The deadline case of the concurrent-reads tests checks when each block began, not the run's
+  total time, which a loaded runner overshoots (`story:concurrent-reads-deadline-case-steady`).
+
 ## [0.36.0] - 2026-11-29
 
 ### Added
