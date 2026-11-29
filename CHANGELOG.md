@@ -23,9 +23,14 @@ are Spindle's releases.
   `Reader::listed_with` record each read once on the component that owns the view's source
   (`spindle_telemetry::Record::Viewed`, `Sink::viewed`, `ViewRead`); the catalogue gains
   `view.<View>.answered`, `.refused`, `.rows_returned` and `.duration_us` under the source `view`.
-  A read of a view the run does not have is not counted. `GET /__spindle/metrics/families` lists 25
-  families, and the `spindle.observe.MetricLabel` description counts 25 and names `result` among
-  the labels whose values Spindle defines (`story:view-read-families`).
+  A read of a view the run does not have is not counted. The runtime's own reads are not client
+  reads: `play` and a deployed component read the match on each tick through the new
+  `Host::view_uncounted`, so `play` prints no `view.` counter. A request whose query value does
+  not parse is refused 400 before the host reads and is not counted; `rows_returned` counts the
+  rows the host read, which a `single`-form route answers as one.
+  `GET /__spindle/metrics/families` lists 25 families, and the `spindle.observe.MetricLabel`
+  description counts 25 and names `result` among the labels whose values Spindle defines
+  (`story:view-read-families`).
 
 ### Fixed
 

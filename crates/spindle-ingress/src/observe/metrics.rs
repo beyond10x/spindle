@@ -232,7 +232,8 @@ pub(crate) const FAMILIES: [Family; 25] = [
         labels: &["component", "domain", "kind", "name", "result"],
         summary: "Reads of a view, counted on the component that owns its source, by component, \
                   domain, kind view and name, and result: answered, or refused once the view was \
-                  found; a read of a view the run does not have is not counted.",
+                  found; a read of a view the run does not have is not counted, nor a request \
+                  whose query value does not parse, which is refused 400 before the host reads.",
     },
     Family {
         name: "spindle_view_read_duration_seconds",
@@ -249,9 +250,10 @@ pub(crate) const FAMILIES: [Family; 25] = [
         level: "view",
         unit: "rows",
         labels: &["component", "domain", "kind", "name"],
-        summary: "Rows the answered reads of a view returned, the rows of each page and not its \
-                  total, a one-row read 1 when found and 0 when absent, by component, domain, \
-                  kind view and name.",
+        summary: "Rows the answered reads of a view returned as the host read them, the rows of \
+                  each page and not its total, a one-row read 1 when found and 0 when absent, \
+                  and every row of a read that a single-form route then answers as one row, by \
+                  component, domain, kind view and name.",
     },
     Family {
         name: "spindle_external_causes_total",

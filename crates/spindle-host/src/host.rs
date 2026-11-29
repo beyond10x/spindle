@@ -2417,6 +2417,21 @@ impl Host {
         answer
     }
 
+    /// The row [`Host::view`] answers, read for the runtime's own use and not counted as a view
+    /// read: `play` and a deployed component read the match on each tick to draw the grid and
+    /// look for a winner, which no client asked for. A client's read goes through
+    /// [`Host::view`], [`Host::listed_with`] or [`Reader::listed_with`], and is counted.
+    ///
+    /// # Errors
+    /// As [`Host::view`].
+    pub fn view_uncounted(
+        &mut self,
+        view: &str,
+        identity: &Value,
+    ) -> Result<Option<Map<String, Value>>, HostError> {
+        self.row_of(view, identity)
+    }
+
     /// The row [`Host::view`] answers, read without counting the read.
     fn row_of(
         &mut self,

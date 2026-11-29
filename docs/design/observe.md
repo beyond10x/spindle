@@ -346,7 +346,11 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   `Reader::listed_with` records it once per call (`Record::Viewed`, `Sink::viewed`); `list` and
   `list_with` read through `listed_with`, and the reader's position retries stay one read. A read
   is refused when the view is found and the read then fails; a read of a view the run does not
-  have (`NoView`) is not counted. The rows are a counter, not a histogram: every histogram holds
+  have (`NoView`) is not counted, nor a request whose query value does not parse, which the
+  ingress refuses 400 before the host reads. `rows_returned` counts the rows the host's read
+  returned, which a `single`-form route then answers as one. The runtime's own reads are not
+  client reads: `play` and a deployed component read `MatchState` on each tick through
+  `Host::view_uncounted`, which counts nothing. The rows are a counter, not a histogram: every histogram holds
   microseconds, and a rows histogram would change what `HistogramValue.sum_us` means on the wire.
   Each view adds one histogram and three counters to a frame, within `FRAME_LIMIT`'s derivation.
 - **The topology is derived, never authored**: from the loaded specifications and the routes the

@@ -55,6 +55,74 @@ fn play_refuses_a_match_to_no_points_with_the_declared_error() {
     );
 }
 
+/// story:view-read-families: the reads `play` makes of `MatchState` on each tick, to draw the
+/// grid and look for a winner, are the runtime's own and no client's, so no frame prints a
+/// `view.` counter, however many ticks it draws.
+#[test]
+fn a_played_tick_adds_no_view_read_count() {
+    use std::io::Read as _;
+
+    const CLEAR: &str = "\x1b[2J\x1b[H";
+    const FRAMES: usize = 4;
+    let temporary =
+        tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a temporary directory");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_b10x-spindle"))
+        .current_dir(root())
+        .env("TMPDIR", temporary.path())
+        .args([
+            "play",
+            "examples/rally/ess",
+            "--environment",
+            "examples/environments/laptop.toml",
+            "--speed",
+            "20",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("b10x-spindle starts");
+    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let (send, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buffer = [0u8; 4096];
+        while let Ok(read) = stdout.read(&mut buffer) {
+            if read == 0 || send.send(buffer[..read].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut written = Vec::new();
+    while Instant::now() < deadline
+        && String::from_utf8_lossy(&written).matches(CLEAR).count() <= FRAMES
+    {
+        if let Ok(chunk) = received.recv_timeout(Duration::from_millis(50)) {
+            written.extend(chunk);
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let text = String::from_utf8_lossy(&written).into_owned();
+    let frames = text.split(CLEAR).skip(1).collect::<Vec<_>>();
+    assert!(
+        frames.len() > FRAMES,
+        "play drew {} frames within 20 s: {text:?}",
+        frames.len()
+    );
+    for frame in &frames[..FRAMES] {
+        assert!(
+            frame.contains("store.rows_written"),
+            "the frame prints its counters: {frame}"
+        );
+        let viewed = frame
+            .lines()
+            .filter(|line| line.starts_with("view."))
+            .collect::<Vec<_>>();
+        assert!(viewed.is_empty(), "{viewed:?} in the frame:\n{frame}");
+    }
+}
+
 /// Every entry under `directory`, recursively.
 fn entries(directory: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();

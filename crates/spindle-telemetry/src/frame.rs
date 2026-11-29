@@ -38,7 +38,11 @@ pub const RECENT_LIMIT: usize = 16;
 /// has two histograms per command it accepts, one per event, two per entity it owns and one per
 /// view whose source entity it owns, which also has three counters (its answered reads, its
 /// refused reads and the rows they returned), so that is, say, 180 commands with 100 events, 50
-/// entities and 40 views (checked below too). A frame of a larger catalogue is dropped and
+/// entities and 40 views. Its counters are one per outcome of each command and one per way the
+/// kernel can fail to execute it, one per event, the two store counters, those of each binding
+/// (what it carried, and its retries) and each timer, and the three per view: with three
+/// outcomes per command, 100 bindings and 10 timers, 3,192 of the 4,000. Both counts of that
+/// catalogue are checked at compile time below. A frame of a larger catalogue is dropped and
 /// counted by its sender, never cut.
 pub const FRAME_LIMIT: usize = 1 << 20;
 
@@ -51,11 +55,15 @@ mod sizing {
     pub const COUNTER: usize = 48 + NAME;
     pub const HISTOGRAMS: usize = 600;
     pub const COUNTERS: usize = 4_000;
-    // The example catalogue of the note: its commands, events, entities and views.
+    // The example catalogue of the note: its commands, events, entities and views, the outcomes
+    // of each command, its bindings and its timers.
     pub const COMMANDS: usize = 180;
     pub const EVENTS: usize = 100;
     pub const ENTITIES: usize = 50;
     pub const VIEWS: usize = 40;
+    pub const OUTCOMES: usize = 3;
+    pub const BINDINGS: usize = 100;
+    pub const TIMERS: usize = 10;
 }
 
 const _: () = assert!(
@@ -72,6 +80,18 @@ const _: () = assert!(
     2 * sizing::COMMANDS + sizing::EVENTS + 2 * sizing::ENTITIES + sizing::VIEWS
         <= sizing::HISTOGRAMS
 );
+
+// The example catalogue's counters: per command its outcomes and every failure but
+// `unknown_command`, per event one, the store's two, per binding what it carried and its
+// retries, per timer what it did, and per view its answered and refused reads and its rows.
+const EXAMPLE_COUNTERS: usize = sizing::COMMANDS
+    * (sizing::OUTCOMES + crate::Failure::ALL.len() - 1)
+    + sizing::EVENTS
+    + 2
+    + sizing::BINDINGS * (crate::Carried::ALL.len() + crate::Retried::ALL.len())
+    + sizing::TIMERS * crate::Timed::ALL.len()
+    + sizing::VIEWS * (crate::ViewRead::ALL.len() + 1);
+const _: () = assert!(EXAMPLE_COUNTERS == 3_192 && EXAMPLE_COUNTERS <= sizing::COUNTERS);
 
 /// One sample of one instance: `spindle.observe.Sample`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

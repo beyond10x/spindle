@@ -87,14 +87,18 @@ of what `kind` names.
 
 Each view read is counted and timed on the component that owns the view's source, labelled
 `component`, `domain`, `kind` (`view`) and `name`, the view's qualified name. A read is refused
-when the view is found and the read then fails: a parameter refused, a construct the run does not
-read, or a store that could not be read. A read of a view the run does not have is not counted.
+when the view is found and the read then fails: a parameter the run refuses (one the view does
+not declare, a required one left out, or one not of its type), a construct the run does not read,
+or a store that could not be read. A read of a view the run does not have is not counted, and
+neither is a request whose query value does not parse: the route answers it 400 before the run
+reads the view. The reads the run makes for itself, such as the frame `play` draws on each tick,
+are not counted either.
 
 | Family | Level | Kind, unit | Counts |
 |---|---|---|---|
 | `spindle_view_reads_total` | `view` | counter, `none` | reads, by `result`: `answered` or `refused` |
 | `spindle_view_read_duration_seconds` | `view` | histogram, `seconds` | how long each read took, answered or refused |
-| `spindle_view_rows_returned_total` | `view` | counter, `rows` | the rows each answered read returned: a page's rows, not its total; a one-row read adds 1 when found and 0 when absent |
+| `spindle_view_rows_returned_total` | `view` | counter, `rows` | the rows each answered read returned as the run read them: a page's rows, not its total; a one-row read adds 1 when found and 0 when absent; a route answering in the `single` form adds every row it read, though it answers the first |
 
 [`--observe-series`](../reference/cli.md#run--observe-series) sets how a scrape writes the labels
 whose values come from the specification: `route`, `operation`, `command`, `outcome`, `event`,
