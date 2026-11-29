@@ -492,8 +492,8 @@ fn every_nested_decimal_of_a_payload_is_a_decimal_string() {
         written,
         json!({"crate_id": "c1", "tare": "1.5", "dear": "2.25", "maybe": "3.0",
             "lines": [{"cost": "4.5", "rebate": null, "label": "5"},
-                      {"cost": "6", "rebate": "0.5", "label": "x"}],
-            "rates": {"a": ["7.5", "8"]}, "mark": {"kind": "weight", "value": "9.5"},
+                      {"cost": "6.0", "rebate": "0.5", "label": "x"}],
+            "rates": {"a": ["7.5", "8.0"]}, "mark": {"kind": "weight", "value": "9.5"},
             "lid": {"value": "heavy", "content": "10.5"}, "note": "11.5"}),
         "{written}"
     );
