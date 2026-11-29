@@ -54,6 +54,8 @@ enum Probe {
         /// The exit status.
         code: u8,
     },
+    /// Print `guest log: caf\xe9`, a line holding a byte that is not UTF-8, and exit 0.
+    Rawbyte,
 }
 
 fn main() -> ExitCode {
@@ -69,7 +71,15 @@ fn main() -> ExitCode {
             report(telemetry(frames, Duration::from_secs(within)))
         }
         Probe::Exit { code } => ExitCode::from(code),
+        Probe::Rawbyte => report(rawbyte()),
     }
+}
+
+fn rawbyte() -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    out.write_all(b"guest log: caf\xe9\n")
+        .and_then(|()| out.flush())
+        .map_err(|error| format!("stdout: {error}"))
 }
 
 fn report(result: Result<(), String>) -> ExitCode {

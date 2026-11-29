@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use ess_compiler::EssIr;
 use ess_compiler::ir::ResolvedView;
@@ -35,6 +36,8 @@ pub struct Reader {
     pub(super) ir: Arc<EssIr>,
     pub(super) clock: Arc<dyn Clock>,
     pub(super) placements: Arc<Placements>,
+    /// How long each component's admission took when the host opened ([`Reader::admission_durations`]).
+    pub(super) durations: Arc<BTreeMap<String, Duration>>,
     pub(super) components: Arc<BTreeMap<String, Read>>,
     pub(super) emitted: Arc<Mutex<BTreeMap<(String, String), u64>>>,
     /// The host's run ([`super::Cursor`]).
@@ -110,6 +113,14 @@ impl Reader {
     /// What admission bound for each component.
     pub fn placements(&self) -> &Placements {
         &self.placements
+    }
+
+    /// How long each component's admission took when the host opened, by component name: one
+    /// duration per placed component of a host opened through [`super::Host::with_stores`], the
+    /// path of `run`; none for a host opened any other way. They do not change after the host
+    /// opened.
+    pub fn admission_durations(&self) -> &BTreeMap<String, Duration> {
+        &self.durations
     }
 
     /// The counters of `component`, as [`super::Host::counters`] reads them.

@@ -11,7 +11,7 @@ use std::io::BufReader;
 use std::net::SocketAddr;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use spindle_capability::{Environment, derive};
 use spindle_firecracker::{
@@ -22,7 +22,9 @@ use spindle_firecracker::{
 use spindle_target::{EnvironmentAdmission, Target, TargetState};
 use spindle_telemetry::FrameReader;
 
-const BOOT_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long a test waits for its microVM, from its launch: every wait of a test that runs several
+/// in sequence shares one deadline this long, under the runner's 60 s kill (`.config/nextest.toml`).
+const BOOT_TIMEOUT: Duration = Duration::from_secs(45);
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -153,14 +155,24 @@ fn console(path: &Path) -> String {
 
 /// The guest's exit, after it ends within [`BOOT_TIMEOUT`], with its console.
 fn ended(vm: &mut FirecrackerVm) -> (spindle_firecracker::Exit, String) {
-    let exit = vm.wait(BOOT_TIMEOUT);
+    ended_by(vm, Instant::now() + BOOT_TIMEOUT)
+}
+
+/// The time left until `deadline`, zero once it has passed.
+fn left(deadline: Instant) -> Duration {
+    deadline.saturating_duration_since(Instant::now())
+}
+
+/// The guest's exit, after it ends by `deadline`, with its console.
+fn ended_by(vm: &mut FirecrackerVm, deadline: Instant) -> (spindle_firecracker::Exit, String) {
+    let exit = vm.wait(left(deadline));
     let text = console(vm.console());
     match exit {
         Ok(Some(exit)) => (exit, text),
         Ok(None) => {
             let _ = vm.stop();
             panic!(
-                "{} did not end within {BOOT_TIMEOUT:?}; console:\n{text}",
+                "{} did not end by its deadline (at most {BOOT_TIMEOUT:?}); console:\n{text}",
                 vm.instance_id()
             )
         }
@@ -262,13 +274,14 @@ fn two_firecracker_instances_reach_each_other_over_tcp() {
         &[("left", "172.16.0.2:7000")],
         "exchange",
     );
+    let deadline = Instant::now() + BOOT_TIMEOUT;
     let mut vms = [
         launcher.launch(&left).expect("left launches"),
         launcher.launch(&right).expect("right launches"),
     ];
     let mut consoles = Vec::new();
     for vm in &mut vms {
-        let (exit, text) = ended(vm);
+        let (exit, text) = ended_by(vm, deadline);
         assert_eq!(exit.code, Some(0), "{exit:?}; console:\n{text}");
         consoles.push(text);
     }
@@ -513,6 +526,7 @@ fn a_firecracker_instance_reports_over_vsock() {
         &[],
         "telemetry --frames 3",
     );
+    let deadline = Instant::now() + BOOT_TIMEOUT;
     let mut vm = launcher.launch(&plan).expect("the instance launches");
     let socket = vm
         .telemetry_socket()
@@ -536,12 +550,11 @@ fn a_firecracker_instance_reports_over_vsock() {
     listener
         .set_nonblocking(true)
         .expect("a non-blocking listener");
-    let started = std::time::Instant::now();
     let stream = loop {
         match listener.accept() {
             Ok((stream, _)) => break stream,
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                if started.elapsed() > BOOT_TIMEOUT {
+                if left(deadline).is_zero() {
                     let text = console(vm.console());
                     let _ = vm.stop();
                     panic!("the guest never connected; console:\n{text}");
@@ -552,10 +565,7 @@ fn a_firecracker_instance_reports_over_vsock() {
         }
     };
     stream.set_nonblocking(false).expect("a blocking stream");
-    stream
-        .set_read_timeout(Some(BOOT_TIMEOUT))
-        .expect("a read timeout");
-    let mut collector = FrameReader::new(BufReader::new(stream));
+    let mut collector = FrameReader::new(BufReader::new(Until { stream, deadline }));
     let mut sequences = Vec::new();
     for _ in 0..3 {
         let frame = match collector.next_frame() {
@@ -574,7 +584,7 @@ fn a_firecracker_instance_reports_over_vsock() {
         );
         sequences.push(frame.sequence);
     }
-    let (exit, text) = ended(&mut vm);
+    let (exit, text) = ended_by(&mut vm, deadline);
     assert_eq!(
         exit,
         spindle_firecracker::Exit {
@@ -597,6 +607,27 @@ fn a_firecracker_instance_reports_over_vsock() {
             .any(|line| line.contains("Command line:") && line.contains(&inserted)),
         "Firecracker inserts `{inserted}` with a vsock device:\n{text}"
     );
+}
+
+/// A guest's vsock stream read until `deadline`: each read waits the time left, so the reads of
+/// several frames share the one deadline.
+struct Until {
+    stream: std::os::unix::net::UnixStream,
+    deadline: Instant,
+}
+
+impl std::io::Read for Until {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let left = left(self.deadline);
+        if left.is_zero() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the test's deadline has passed",
+            ));
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buffer)
+    }
 }
 
 #[test]

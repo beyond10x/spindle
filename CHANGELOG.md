@@ -6,6 +6,37 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- `spindle_admission_duration_seconds`, a gauge at level `admission` labelled `component`: how
+  long each component's admission took when `run --observe` started, one sample per component, in
+  whole microseconds rounded up. It does not move after the start. `GET /__spindle/metrics/families`
+  lists it, and the `spindle.observe.MetricLabel` description counts 22 families. A host opened
+  through `Host::new`, `Host::supplied` or `Host::admitted` times no admission and writes no
+  sample; `spindle_host::Reader::admission_durations` reads the durations
+  (`story:admission-durations`).
+
+### Fixed
+
+- The QEMU case `a_console_byte_that_is_not_utf8_does_not_lose_the_exit_report` no longer
+  compiles a guest helper with `rustc` in its body: its guest runs the new subcommand
+  `spindle-qemu-probe rawbyte`, which writes `guest log: caf\xe9` and exits 0, from the probe that
+  `task vm:guest-binaries` builds once for every VM test (`story:qemu-console-helper-built-once`).
+- The QEMU case `no_process_outside_the_launcher_receives_the_vm_network` takes about 6 s instead
+  of about 34 s: its guest tries to connect for 3 s (`call --within 3`) instead of 30 s, and the
+  sniffer listens until the microVM exits or 15 s have passed, instead of 40 s. A QEMU started
+  outside the launcher's namespace still fails it (`story:qemu-network-isolation-case-fast`).
+- `task check:vm` runs the VM tests of `spindle-qemu` and `spindle-firecracker` with
+  `cargo nextest run --run-ignored all` on the default profile instead of `cargo test`, which
+  killed no test and stopped at the first failing test binary: a VM test that hangs is killed at
+  60 s and counted as failed, every test runs whatever fails before it, the run after its
+  `--no-run` build ends within 120 s, and the ten slowest tests are printed. The waits of each VM
+  test add up to at most 55 s: `BOOT` and `BOOT_TIMEOUT` 45 s instead of 90 s, the rally's
+  `MATCH_WITHIN` 45 s instead of 180 s with `PLAYER_ENDS_WITHIN` 10 s instead of 60 s under it,
+  the QEMU orphan case's pid wait 40 s instead of 180 s and the Firecracker killed-launcher case's
+  helper wait 40 s instead of 60 s; a test that waits for several microVMs, frames or matches in
+  turn gives them one deadline (`story:vm-tests-under-the-runner-budget`).
+
 ## [0.34.0] - 2026-11-29
 
 ### Changed

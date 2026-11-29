@@ -17,6 +17,14 @@
       "unit": "seconds"
     },
     {
+      "name": "spindle_admission_duration_seconds",
+      "kind": "gauge",
+      "labels": ["component"],
+      "summary": "How long each component's admission took when the run started, one sample per component admitted, in whole microseconds rounded up; it does not move after the start, and a host opened without timing its admission writes none.",
+      "level": "admission",
+      "unit": "seconds"
+    },
+    {
       "name": "spindle_commands_total",
       "kind": "counter",
       "labels": ["command", "outcome"],

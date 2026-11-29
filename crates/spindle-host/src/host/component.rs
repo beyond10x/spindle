@@ -482,6 +482,7 @@ impl Host {
                 decider: None,
                 retries: Retries::Retried,
                 stores: Stores::new(),
+                durations: BTreeMap::new(),
             },
         )?;
         let expected = Router::from_shared(&host.ir)?

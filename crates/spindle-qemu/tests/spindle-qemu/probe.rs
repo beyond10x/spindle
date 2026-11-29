@@ -28,6 +28,28 @@ impl Drop for Probe {
     }
 }
 
+/// The guest helper of `adversary::a_console_byte_that_is_not_utf8_does_not_lose_the_exit_report`
+/// (`story:qemu-console-helper-built-once`): one line holding a byte that is not UTF-8.
+#[test]
+fn the_rawbyte_probe_writes_a_line_holding_a_byte_that_is_not_utf8() {
+    let output = Command::new(PROBE)
+        .arg("rawbyte")
+        .output()
+        .expect("the probe runs");
+    assert!(
+        output.status.success(),
+        "spindle-qemu-probe rawbyte exited {}; stderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        output.stdout,
+        b"guest log: caf\xe9\n",
+        "spindle-qemu-probe rawbyte wrote {:?}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
 #[test]
 fn a_serving_probe_exits_once_its_reply_is_sent() {
     let address = format!("127.0.0.1:{}", free_port());

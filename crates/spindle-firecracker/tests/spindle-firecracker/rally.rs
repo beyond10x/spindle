@@ -10,6 +10,7 @@
 //! and fails naming each one that is missing.
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use serde_json::json;
 use spindle_firecracker::{Artifact, Firecracker, Initramfs, Launcher, TargetKind};
@@ -161,6 +162,8 @@ fn the_same_rally_placement_runs_on_qemu_and_on_firecracker() {
     let mut qemu_launcher = qemu.launcher(&dir.path().join("qemu"));
     let mut firecracker_launcher = host.launcher(&dir.path().join("firecracker"));
     let mut links = Vec::new();
+    // Both matches, one after the other, under the one deadline of the test.
+    let deadline = Instant::now() + rally::MATCH_WITHIN;
     for (kind, launcher, artifact) in [
         (
             TargetKind::QemuMicrovm,
@@ -174,7 +177,7 @@ fn the_same_rally_placement_runs_on_qemu_and_on_firecracker() {
         ),
     ] {
         assert_eq!(launcher.kind(), kind);
-        let played = rally::play(launcher, &placement.plans(artifact));
+        let played = rally::play_by(launcher, &placement.plans(artifact), deadline);
         assert!(
             ["West", "East"].contains(&played.winner()),
             "{kind:?}: {:?}",

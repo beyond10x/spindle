@@ -1,8 +1,8 @@
 //! Adversary cases for the QEMU microVM launcher.
 //!
-//! The cases that boot a guest skip with their reason where `/dev/kvm`, QEMU, the host kernel or
-//! the musl target is missing, as `microvm.rs` does. The others run anywhere: they use the
-//! host's `true` as a stand-in QEMU that ignores its arguments and exits 0.
+//! The cases that boot a guest skip with their reason where the guest binaries of
+//! `task vm:guest-binaries`, `/dev/kvm`, QEMU or the host kernel is missing. The others run
+//! anywhere: they use the host's `true` as a stand-in QEMU that ignores its arguments and exits 0.
 
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
@@ -13,11 +13,20 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use spindle_qemu::{
-    Artifact, Exit, GUEST_TARGET, GuestImage, HostKernel, LaunchError, LaunchPlan, Network,
-    QemuLauncher, Resources, StaticBinaries, reported_exit,
+    Artifact, Exit, GuestImage, HostKernel, LaunchError, LaunchPlan, Network, QemuLauncher,
+    Resources, StaticBinaries, reported_exit,
 };
 
-const BOOT: Duration = Duration::from_secs(90);
+/// How long a case waits for its microVM to finish, under the runner's 60 s kill
+/// (`.config/nextest.toml`); a guest boots in about 3 s.
+const BOOT: Duration = Duration::from_secs(45);
+/// How long the orphan case waits for the launching process to report its QEMU pid; with the 2 s
+/// it gives that QEMU to end once the process is killed and the 10 s it waits for a QEMU it killed
+/// itself to go, 52 s in all.
+const PID_WITHIN: Duration = Duration::from_secs(40);
+/// How long the `Duration::MAX` case waits for its wait to return: the stand-in QEMU (`true`)
+/// exits at once.
+const STAND_IN_ENDS_WITHIN: Duration = Duration::from_secs(10);
 const ORPHAN_CHILD: &str = "SPINDLE_QEMU_ADVERSARY_ORPHAN_DIR";
 
 struct Host {
@@ -169,7 +178,21 @@ fn waiting_with_duration_max_waits_until_the_instance_ends() {
             guest_address(2, 7000),
         ))
         .expect("the stand-in QEMU starts");
-    let waited = vm.wait(Duration::MAX).expect("waiting works");
+    // The wait under test has no bound of its own: it runs on a thread, and the test waits for its
+    // answer `STAND_IN_ENDS_WITHIN` at most, so a wait that never returns fails the test then.
+    let (answer, waited) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = answer.send(vm.wait(Duration::MAX).map_err(|error| error.to_string()));
+    });
+    let waited = waited
+        .recv_timeout(STAND_IN_ENDS_WITHIN)
+        .unwrap_or_else(|_| {
+            panic!(
+                "waiting with Duration::MAX did not return within {STAND_IN_ENDS_WITHIN:?} of a \
+                 stand-in QEMU that exits at once"
+            )
+        })
+        .expect("waiting works");
     assert_eq!(
         waited,
         Some(Exit {
@@ -250,51 +273,14 @@ fn the_subnet_broadcast_address_is_not_a_guest_address() {
 fn a_console_byte_that_is_not_utf8_does_not_lose_the_exit_report() {
     let Some(host) = host() else { return };
     let dir = tempfile::tempdir_in(&host.work).expect("a work directory");
-    let source = dir.path().join("rawbyte.rs");
-    std::fs::write(
-        &source,
-        "use std::io::Write;\n\
-         fn main() {\n\
-         \x20   let mut out = std::io::stdout().lock();\n\
-         \x20   out.write_all(b\"guest log: caf\\xe9\\n\").unwrap();\n\
-         \x20   out.flush().unwrap();\n\
-         }\n",
-    )
-    .expect("the helper source");
-    let helper = dir.path().join("rawbyte");
-    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-    let built = Command::new(&rustc)
-        .current_dir(workspace())
-        .args([
-            "--edition",
-            "2021",
-            "--target",
-            GUEST_TARGET,
-            "-C",
-            "strip=symbols",
-            "-o",
-        ])
-        .arg(&helper)
-        .arg(&source)
-        .output()
-        .expect("rustc runs");
-    assert!(
-        built.status.success(),
-        "the helper did not build:\n{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-
-    let mut image = GuestImage::new(&host.binaries.init, &host.kernel).expect("a guest image");
-    image.binary("/bin/rawbyte", &helper).expect("the helper");
-    let initramfs = dir.path().join("rawbyte.cpio");
-    image.write(&initramfs).expect("the initramfs is written");
+    let initramfs = probe_image(host, dir.path());
 
     let mut launcher =
         QemuLauncher::new(dir.path().join("instances"), network()).with_qemu(host.qemu.clone());
     let mut vm = launcher
         .launch(&plan(
             "rawbyte",
-            guest(host, initramfs, "/bin/rawbyte"),
+            guest(host, initramfs, "/bin/spindle-qemu-probe rawbyte"),
             guest_address(2, 7000),
         ))
         .expect("the microVM starts");
@@ -303,6 +289,14 @@ fn a_console_byte_that_is_not_utf8_does_not_lose_the_exit_report() {
     if exit.is_none() {
         let _ = vm.stop();
     }
+    // This case is not ignored, so `task check` on a KVM host runs it against whatever probe an
+    // earlier build left in the guest binary directory.
+    assert!(
+        !text.contains("unrecognized subcommand 'rawbyte'"),
+        "the guest's spindle-qemu-probe ({}) has no `rawbyte` subcommand: it is older than this \
+         tree; run `task vm:guest-binaries` first, or `task check:vm`:\n{text}",
+        host.binaries.probe.display()
+    );
     assert!(
         text.contains("spindle-init: exit code=0"),
         "the guest did not report:\n{text}"
@@ -405,7 +399,7 @@ fn qemu_does_not_outlive_the_process_that_launched_it() {
         .expect("the launching process starts");
     let pid_file = dir.path().join("pid");
     let started = Instant::now();
-    while !pid_file.exists() && started.elapsed() < Duration::from_secs(180) {
+    while !pid_file.exists() && started.elapsed() < PID_WITHIN {
         std::thread::sleep(Duration::from_millis(100));
     }
     let qemu_pid: Option<u32> = std::fs::read_to_string(&pid_file)
@@ -435,6 +429,13 @@ fn qemu_does_not_outlive_the_process_that_launched_it() {
     );
 }
 
+/// How long the sniffer of the network-isolation case listens, from the launch, if the microVM
+/// has not exited before: its guest boots in about 3 s and tries to connect for 3 s.
+const SNIFF: Duration = Duration::from_secs(15);
+
+/// The guest calls an address nothing answers, for 3 s (`call --within 3`): each try sends frames
+/// onto the VM network (ARP for the address), so a socket outside the launcher that can receive
+/// that network sees them within the first try.
 #[test]
 fn no_process_outside_the_launcher_receives_the_vm_network() {
     let Some(host) = host() else { return };
@@ -487,7 +488,7 @@ fn no_process_outside_the_launcher_receives_the_vm_network() {
             guest(
                 host,
                 initramfs,
-                "/bin/spindle-qemu-probe call 10.77.0.9:7000 secret --within 30",
+                "/bin/spindle-qemu-probe call 10.77.0.9:7000 secret --within 3",
             ),
             guest_address(2, 7000),
         ))
@@ -496,7 +497,7 @@ fn no_process_outside_the_launcher_receives_the_vm_network() {
     let mut frame = [0u8; 2048];
     let mut received = None;
     let started = Instant::now();
-    while received.is_none() && started.elapsed() < Duration::from_secs(40) {
+    while received.is_none() && started.elapsed() < SNIFF {
         match sniffer.recv_from(&mut frame) {
             Ok((length, from)) => received = Some((length, from)),
             Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
