@@ -4,6 +4,7 @@
 
 mod adversary;
 mod adversary_sampling;
+mod adversary_w44_u1;
 mod sampling;
 mod target;
 mod telemetry;

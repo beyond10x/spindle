@@ -5,6 +5,7 @@
 mod adversary_control;
 mod adversary_w36_u1;
 mod adversary_w43_u1;
+mod adversary_w44_u1;
 mod control;
 mod deadline;
 mod unknown_component;
