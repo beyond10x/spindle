@@ -51,7 +51,7 @@ scope:
   path: ui/src/api/generated
 - confidence: inferred
   path: website/docs/concepts/observe.md
-revision: 6
+revision: 7
 ---
 # An observed run exposes what waits: outbox, unacknowledged envelopes, pending ticks
 
@@ -80,20 +80,31 @@ In one process the host stages, marks durable and flushes in one sequence (`host
 gauges are mostly 0. What waits builds up across processes: these gauges are the source a later
 story carries to a deployed run.
 
+No run that serves `/__spindle/metrics` starts a periodic binding today (`crates/spindle-cli/src/cli.rs:669-670`, and `run --component` under wave 45's `story:run-one-component` D1), so `spindle_timer_pending_ticks` is written only once `story:periodic-bindings-in-run` starts them. A deployed run's gauges are `story:deployed-queue-gauges` (D7).
+
 ## Decisions
 
-- D1: the host keeps a queue snapshot behind an `Arc`, as it keeps `emitted`, and updates it after
-  each publish, flush, settle, `advance`, `start` and `stop`; `Reader` exposes it, and the scrape
-  computes age and pending against the reader's clock. No lock is taken on the host thread by a
-  scrape.
+- D1: the host builds a queue snapshot, an immutable value, and publishes it by replacing one
+  `Arc` behind a `Mutex` that both sides hold only to clone or replace that `Arc`: the host builds
+  the next snapshot before it takes the lock, and the scrape reads the snapshot after it released
+  the lock. The host publishes after each publish and flush (`host.rs:2729-2747`, `:3053-3064`),
+  after `settle` (`:3120-3129`), at the end of `settle_remote`
+  (`crates/spindle-host/src/host/component.rs:779-885`, which `Host::deliver` calls), and after
+  `advance`, `start` and `stop`. `Reader` (`crates/spindle-host/src/host/reader.rs:36-50`) holds
+  the `Arc` and hands the snapshot to the scrape.
 - D2: `Sender::publish` takes the staging instant (`staged_at: SystemTime`), as wave 44's D2 gave
   the channel no clock of its own; the outbox (`crates/spindle-channel/src/outbox.rs:12`) and the
   retry entries keep it, and the host passes `clock.wall()` at `host.rs:2729` and `:3053`. The
   test callers in `crates/spindle-channel/tests/spindle-channel` change with it.
-- D3: the age is that of the oldest staged envelope (outbox and retry), on `clock.wall()`;
-  unacknowledged envelopes do not count toward it.
-- D4: `Timer::pending(&self, now)` (read-only) answers 1 for an active binding whose pending tick
-  is set or whose next grid deadline is at or before `now`, and 0 for a stopping binding.
+- D3: per component the snapshot holds the number of staged envelopes (outbox and retry) and the
+  staging instant of the oldest; the scrape writes the age as the reader's `clock.wall()` minus
+  that instant. Unacknowledged envelopes do not count toward the age.
+- D4: per periodic binding the snapshot holds `pending_from`, read from the timer by a read-only
+  `Timer::pending_from(&self, binding) -> Option<Instant>`: the binding's pending tick's deadline
+  when one is set, else its next grid deadline, and none while its tick is open or the binding is
+  stopping (the rule of `next_deadline`, `crates/spindle-timer/src/lib.rs:308-318`, per binding).
+  The scrape is the one comparison: it writes 1 when `pending_from` is at or before the reader's
+  clock, else 0.
 - D5: a series is written from the first scrape that finds it non-zero, then on every scrape,
   at 0 too, remembered by the `Recorder` as `observed_rows` is (`crates/spindle-ingress/src/observe.rs:1001`).
 - D6: the families, all kind gauge at level `queue`:
@@ -108,26 +119,32 @@ story carries to a deployed run.
 - D7: a deployed run does not carry the gauges: the control process writes none, and telemetry
   frames (`crates/spindle-telemetry/src/frame.rs:105-125`) do not change. Nothing in
   `spindle-control`, `spindle-target` or `crates/spindle-cli/src/component.rs` changes.
-- D8: the non-zero states are reached at the source and through the host: a `Sender` whose far
-  end does not acknowledge, a `Timer` on a `ManualClock`, and a host whose hand-written TCP peer
-  answers `settled` without acknowledging (`crates/spindle-host/tests/spindle-host/adversary_links.rs`),
-  read through `Reader`.
+  `story:deployed-queue-gauges` carries them to `deploy`.
+- D8: the snapshot is built by one host function from a component's `Sender`s and the `Timer` and
+  the clock; the gauges are checked where the scrape writes them: the exposition written from a
+  snapshot. Staged envelopes are reached by publishing without flushing, a pending tick by a
+  `ManualClock` moved past a deadline without `advance`; the unacknowledged envelopes through a
+  host: a one-component host of `notice-source` (`crates/spindle-host/tests/fixtures/adversary/notice`,
+  binding `pin-post`, `at_least_once`) whose TCP peer, written by the test, answers `settled`
+  without acknowledging.
 
 ## Acceptance
 
-- `the_outbox_depth_is_what_waits`: an `at_least_once` binding whose receiver does not
-  acknowledge, after three events, shows outbox depth plus unacknowledged gauge equal to three for
-  that binding.
-- `acknowledged_envelopes_leave_the_gauges`: once the receiver acknowledges, both series for that
-  binding are present at 0 (D5).
-- `the_oldest_envelope_ages_on_the_clock`: the age gauge equals the injected clock's distance to
-  the staging instant of the oldest staged envelope.
-- `a_pending_tick_is_shown`: with a binding's next deadline passed and `advance` not yet called,
-  `spindle_timer_pending_ticks` for that binding is 1, and 0 after `advance`.
-- `a_peer_that_does_not_acknowledge_is_seen_by_the_scrape`: through `Reader`, the host case of D8
-  shows the unacknowledged gauge at the number of envelopes sent.
-- `/__spindle/metrics/families` lists the four gauges at level `queue`; the family count is 32;
-  `task generate:observe` leaves no diff.
+- `the_outbox_depth_is_what_waits`: the exposition written from the snapshot of a component with
+  three envelopes published and not flushed has `spindle_outbox_envelopes` 3 for that component.
+- `the_oldest_envelope_ages_on_the_clock`: in the same exposition, after the `ManualClock` moves
+  by 7 s, `spindle_outbox_oldest_age_seconds` is 7.
+- `a_pending_tick_is_shown`: the exposition written from the snapshot of a host whose periodic
+  binding's deadline has passed on its `ManualClock`, before `advance`, has
+  `spindle_timer_pending_ticks` 1 for that binding, and 0 after `advance`.
+- `a_peer_that_does_not_acknowledge_is_seen_by_the_scrape`: on the D8 host, after three `Post`
+  commands, the exposition written from `Reader` has `spindle_binding_unacknowledged_envelopes` 3
+  for `pin-post`.
+- `acknowledged_envelopes_leave_the_gauges`: once the D8 peer acknowledges, the
+  `pin-post` series is present at 0 (D5).
+- `/__spindle/metrics/families` lists the four gauges at level `queue`.
+- The family count is 32 (`metrics.rs` count test, `adversary_w35_u2.rs`).
+- `task generate:observe` leaves no diff.
 - Each new test ends within 60 s; a peer that withholds `settled` (10 s, `component.rs:62`) is not
   used.
 

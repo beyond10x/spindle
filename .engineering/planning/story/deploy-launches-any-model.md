@@ -8,6 +8,7 @@ relations:
 - serves: vision:spindle
 - decomposes: epic:split-run
 - depends_on: story:run-one-component
+- depends_on: story:periodic-bindings-in-run
 scope:
 - confidence: cited
   path: crates/spindle-cli/src/component.rs

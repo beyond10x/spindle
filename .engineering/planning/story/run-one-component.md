@@ -7,6 +7,7 @@ title: run --component runs one component of any specification in its own proces
 relations:
 - serves: vision:spindle
 - decomposes: epic:split-run
+- depends_on: story:control-binds-instance-listeners
 scope:
 - confidence: inferred
   path: CHANGELOG.md
@@ -26,7 +27,7 @@ scope:
   path: website/docs/examples/rally.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 6
+revision: 7
 ---
 # run --component runs one component of any specification in its own process
 
@@ -78,8 +79,10 @@ Lines are read at 44615f339 (`unit/w44-listeners`, wave 44's `story:control-bind
   `run --component` processes with `laptop-processes.toml`, are sent the same `OpenMatch` and the
   same N `Tick` commands through the table's ingress; the `MatchState` JSON of both is equal after
   each command.
-- `a_second_specification_runs_split`: the `notes` fixture run as two `run --component`
-  processes carries `shelve-note` over TCP, and `shelf` counts the bound command.
+- `a_second_specification_runs_split`: the `notes` fixture
+  (`crates/spindle-control/tests/fixtures/notes`) run as two `run --component` processes, `pad`
+  sent one `notes.pad.WriteNote` on its ingress: the telemetry frame the `shelf` process sends
+  to `SPINDLE_TELEMETRY` (a collector bound by the test) counts `notes.shelf.ShelveNote` 1.
 - `run_component_serves_on_the_inherited_listeners`: with listeners bound by the test and handed
   at `SPINDLE_LISTEN_FD` and `SPINDLE_INGRESS_FD`, a command sent to the handed ingress before the
   peer links is answered once the peer links, on those sockets.
@@ -87,8 +90,12 @@ Lines are read at 44615f339 (`unit/w44-listeners`, wave 44's `story:control-bind
   `SPINDLE_PEER_<COMPONENT>` exits 1 naming the peer and the variable, before anything runs.
 - `a_served_flag_with_component_is_refused`: `run --component` with `--port`, with `--state` and
   with `--scenario` each exits 2 naming the conflict.
-- `play --component` keeps its behaviour and tests; `website/docs/reference/cli.md` is regenerated
-  and `task docs-check` passes.
+- `run_component_accepts_the_launcher_environment`: with every variable `deploy` sets for an
+  instance (`crates/spindle-cli/src/deploy.rs:56-62`, `crates/spindle-control/src/control.rs:603-604`)
+  in its environment, `run --component` is not refused by D3 and links.
+- The existing `play --component` cases in `crates/spindle-cli/tests/spindle-cli/processes.rs` pass
+  unchanged.
+- `task docs-check` passes with `website/docs/reference/cli.md` regenerated.
 - Each new case has a bound under 60 s, asserted as `processes.rs:41-59` does.
 
 ## Scope
