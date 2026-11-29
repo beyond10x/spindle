@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:view-read-families
 kind: story
-status: draft
+status: active
 title: An observed run counts and times every view read, with the rows it returned
 relations:
 - serves: vision:spindle
@@ -60,7 +60,10 @@ scope:
   path: ui/src/api/generated
 - confidence: inferred
   path: website/docs/concepts/observe.md
-revision: 9
+revision: 11
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T08:20:30Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":6}}}
+- {from: "proposed", to: "active", at: "2026-11-29T08:20:30Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":6}}}
 ---
 # An observed run counts and times every view read, with the rows it returned
 
