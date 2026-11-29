@@ -49,6 +49,12 @@ pub struct Envelope {
     pub attempt: u32,
     /// The command to invoke.
     pub command: Command,
+    /// When the sending host first sent it: the civil time [`Sender::flush`](crate::Sender::flush)
+    /// was given, in microseconds since the Unix epoch, the same on every redelivery. `None`
+    /// before its first send, and from a peer that does not send it: such an envelope is delivered
+    /// and not timed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at_us: Option<u64>,
 }
 
 /// What travels on a [`Channel`](crate::Channel): an envelope toward the receiver, or an

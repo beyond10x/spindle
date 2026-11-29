@@ -941,6 +941,9 @@ pub struct Host {
     /// The clock this host steps forward between commands, the one it reads
     /// ([`Host::stepping`]); `None` where it steps none.
     stepping: Option<Arc<ManualClock>>,
+    /// The civil time of the clock it reads when it was built, or given that clock
+    /// ([`Host::stepping`]): an envelope sent before it is not timed (`Host::time_delivery`).
+    started: SystemTime,
     placements: Arc<Placements>,
     /// How long each component's admission took when the host opened, by component: kept by
     /// [`Host::with_stores`] only ([`Reader::admission_durations`]).
@@ -1401,6 +1404,7 @@ impl Host {
         });
         let host = Self {
             ir,
+            started: clock.wall(),
             clock,
             stepping: None,
             placements,
@@ -1446,10 +1450,12 @@ impl Host {
 
     /// This host, reading `clock` and stepping it forward between commands
     /// ([`Host::step_clock`], a world's [`World::clock`]): every guard and view that reads `now`,
-    /// every generated `Timestamp` and every command's time read it from then on. A
+    /// every generated `Timestamp` and every command's time read it from then on, and the host
+    /// starts at its civil time, before which an envelope's sending instant is not timed. A
     /// [`Reader`] taken before this call reads the clock the host was opened with.
     #[must_use]
     pub fn stepping(mut self, clock: Arc<ManualClock>) -> Self {
+        self.started = clock.wall();
         self.clock = Arc::clone(&clock) as Arc<dyn Clock>;
         self.stepping = Some(clock);
         self
@@ -2354,6 +2360,11 @@ impl Host {
                 .collect::<Map<_, _>>();
             let component = periodic.component.clone();
             let command = periodic.command.clone();
+            // The command starts now, on the host's clock: the tick's lag behind its deadline.
+            if let Some(held) = self.components.get(&component) {
+                let lag = self.clock.now().saturating_duration_since(tick.deadline);
+                held.sink.tick_lag(&binding, tick.deadline, lag);
+            }
             let settled = self
                 .run(
                     &component,
@@ -2733,7 +2744,7 @@ impl Host {
                 }
             }
             held.sender.mark_durable(held.position);
-            held.sender.flush()?;
+            held.sender.flush(clock.wall())?;
         }
         Ok(Ok(executed))
     }
@@ -2763,7 +2774,7 @@ impl Host {
     fn invoke(&mut self, envelope: &Envelope, report: &mut Report) -> Result<(), HostError> {
         let route = self.answering.get(&envelope.binding).cloned();
         let staged = self.staged_by.remove(&(envelope.from.clone(), envelope.id));
-        self.attempt(
+        let invoked = self.attempt(
             &envelope.to,
             &envelope.command.name,
             &envelope.command.fields,
@@ -2773,7 +2784,42 @@ impl Host {
             staged,
             route.as_deref(),
             report,
-        )
+        );
+        self.time_delivery(envelope);
+        invoked
+    }
+
+    /// Records, on the component `envelope` is addressed to, how long it took from its sending
+    /// instant ([`Envelope::sent_at_us`]) to its command having run: this host's clock's civil
+    /// time less that instant, 0 where the instant is later (the sender's clock ahead). An
+    /// envelope without one, or with one before this host started (its `started` instant), is not
+    /// timed, so no instant a peer sends records more than this host's uptime. The start is
+    /// compared in whole microseconds, as the instant travels: an envelope this host sent in the
+    /// microsecond it started is timed.
+    fn time_delivery(&self, envelope: &Envelope) {
+        let Some(held) = self.components.get(&envelope.to) else {
+            return;
+        };
+        let started_us = self
+            .started
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |since| {
+                u64::try_from(since.as_micros()).unwrap_or(u64::MAX)
+            });
+        let Some(sent) = envelope
+            .sent_at_us
+            .filter(|micros| *micros >= started_us)
+            .and_then(|micros| SystemTime::UNIX_EPOCH.checked_add(Duration::from_micros(micros)))
+        else {
+            return;
+        };
+        let elapsed = self.clock.wall().duration_since(sent).unwrap_or_default();
+        let now = self.clock.now();
+        held.sink.delivery(
+            &envelope.binding,
+            now.checked_sub(elapsed).unwrap_or(now),
+            elapsed,
+        );
     }
 
     /// Runs `command` once, or, when `route` is the binding's route and retries, again after each
@@ -3015,7 +3061,7 @@ impl Host {
             }
         }
         held.sender.mark_durable(held.position);
-        held.sender.flush()?;
+        held.sender.flush(self.clock.wall())?;
         Ok(())
     }
 

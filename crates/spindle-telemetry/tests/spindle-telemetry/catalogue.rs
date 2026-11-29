@@ -105,25 +105,32 @@ fn every_binding_and_timer_of_a_component_has_its_counters() {
         "binding.west-moves.delivered",
         "binding.west-moves.dropped",
         "binding.east-moves.delivered",
+        // story:binding-external-timer-durations D4.
+        "binding.west-moves.delivery.duration_us",
+        "binding.east-moves.delivery.duration_us",
+        "binding.tick.tick_lag_us",
         "store.rows_written",
         "store.bytes_written",
     ] {
         assert!(table.contains(name), "rally-table lacks {name}: {table:?}");
     }
     assert!(
-        !table.contains("binding.west-watches.delivered"),
+        !table.contains("binding.west-watches.delivered")
+            && !table.contains("binding.west-watches.delivery.duration_us"),
         "the table sends west-watches and never receives it"
     );
     let west = names(&loaded.ir, "rally-player-west");
     for name in [
         "binding.west-watches.delivered",
+        "binding.west-watches.delivery.duration_us",
         "binding.west-moves.sent",
         "binding.west-moves.redelivered",
     ] {
         assert!(west.contains(name), "rally-player-west lacks {name}");
     }
     assert!(
-        west.iter().all(|name| !name.starts_with("timer.")),
+        west.iter()
+            .all(|name| !name.starts_with("timer.") && !name.ends_with(".tick_lag_us")),
         "the west player accepts no periodic command: {west:?}"
     );
     assert!(west.iter().all(|name| !name.contains("east-")));
@@ -134,6 +141,10 @@ fn every_binding_and_timer_of_a_component_has_its_counters() {
             Source::Kernel
         } else if counter.name.starts_with("event.") || counter.name.starts_with("store.") {
             Source::Store
+        } else if counter.name.starts_with("binding.") && counter.name.ends_with(".tick_lag_us") {
+            // story:binding-external-timer-durations D4: a periodic binding's tick lag is named
+            // under its binding and measured by the timer.
+            Source::Timer
         } else if counter.name.starts_with("binding.") {
             Source::Channel
         } else if counter.name.starts_with("view.") {
@@ -143,7 +154,9 @@ fn every_binding_and_timer_of_a_component_has_its_counters() {
             Source::Timer
         };
         assert_eq!(counter.source, expected, "{}", counter.name);
-        let histogram = counter.name.ends_with(".duration_us");
+        // A duration histogram ends in `.duration_us`, the tick lag in `.tick_lag_us` (D4).
+        let histogram =
+            counter.name.ends_with(".duration_us") || counter.name.ends_with(".tick_lag_us");
         assert_eq!(
             counter.kind,
             if histogram {

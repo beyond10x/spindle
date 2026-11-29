@@ -68,6 +68,10 @@ component owns, and `event.<EventName>.append.duration_us`, each event appended 
 without a row (`Record::Stored`, timed in `CountingStore`). Each view whose source entity the
 component owns has `view.<ViewName>.<answered|refused>`, `view.<ViewName>.rows_returned` and the
 histogram `view.<ViewName>.duration_us`, measured by the source `view` (`Record::Viewed`).
+Each event binding whose command the component accepts has the histogram
+`binding.<binding>.delivery.duration_us` (`Record::Delivered`, source `channel`), and each
+periodic binding whose command it accepts `binding.<binding>.tick_lag_us` (`Record::TickLag`,
+source `timer`).
 
 ## 3. Telemetry: from instance to control
 
@@ -98,7 +102,7 @@ histogram `view.<ViewName>.duration_us`, measured by the source `view` (`Record:
   accepted, until its buffer is full. The sequence number and the cumulative counters let the
   control process see what it missed.
 - **The collector is bounded too.** A frame is at most `FRAME_LIMIT` (1 MiB) of JSON, sized for
-  16 answers and a catalogue of 600 commands and 4,000 counters; the sender drops a longer one
+  16 answers and a catalogue of 720 histograms and 3,500 counters; the sender drops a longer one
   and the collector ends a connection that sends one, after reading at most one byte past the
   limit. A connection without a complete frame for five send periods (at least 5 s, at most
   5 minutes) is closed; at most one reader per instance and eight more run, and a connection over
@@ -316,7 +320,7 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   vocabulary has its cardinality bounded by the model. The series of a request to the console
   (their `kind` is `console` where the family has that label) hold values Spindle defines in two
   labels whose values otherwise come from the specification: `route` holds the console's own path
-  and `operation` holds `<METHOD> <path>`. The 25 families specified with the vocabulary
+  and `operation` holds `<METHOD> <path>`. The 28 families specified with the vocabulary
   (`story:observe-label-vocabulary`) keep their own labels, and
   `spindle_http_request_duration_seconds` carries `domain`, `kind` and `name` beside its own
   `method` and `route` (`story:request-histogram-operation-labels`). Some of their labels hold
@@ -363,6 +367,27 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   `Host::view_uncounted`, which counts nothing. The rows are a counter, not a histogram: every histogram holds
   microseconds, and a rows histogram would change what `HistogramValue.sum_us` means on the wire.
   Each view adds one histogram and three counters to a frame, within `FRAME_LIMIT`'s derivation.
+- **A delivery, a tick and an external answer are timed** (`story:binding-external-timer-durations`).
+  `spindle_binding_delivery_duration_seconds` (level `binding`) exposes the catalogue's
+  `binding.<binding>.delivery.duration_us`, and `spindle_timer_tick_lag_seconds` (level `timer`)
+  its `binding.<binding>.tick_lag_us`, both labelled `component`, `domain`, `kind` (`binding`)
+  and `name`, the binding id. ESS declares bindings above the domains, so `domain` is the domain
+  of the command the binding invokes. A delivery runs from the envelope leaving the sender's
+  outbox to its command having run at the receiving component: `Sender::flush` takes the sending
+  host's civil time and puts it in each envelope as `sent_at_us` (microseconds since the Unix
+  epoch, optional on the wire, kept by a redelivery), and the receiving host records its own
+  civil time less that, after the command and its retries ran. An envelope without the field, or
+  with an instant before the receiving host's start (its clock's civil time when it was built),
+  is delivered and counted but not timed; one after the receiver's clock records 0, so a skewed
+  or forged instant never records more than the receiver's uptime. A tick's lag runs from its
+  deadline to the instant on the host's clock its command starts. Both are catalogue
+  histograms, fed only by their records, so the control process of `deploy` writes them too.
+  `spindle_external_answer_duration_seconds` (level `external`) is labelled `component`,
+  `domain` and `name` of the command, `kind` (`external`) and `source`: the served run's
+  observed decider times its whole answer, an HTTP call included, and notes it on the recorder
+  beside `spindle_external_causes_total`. It is no catalogue entry and no record, so a frame
+  does not carry it and the control process does not write it. Each binding and timer adds one
+  histogram to a frame: `FRAME_LIMIT`'s derivation counts 720 histograms and 3,500 counters.
 - **The topology is derived, never authored**: from the loaded specifications and the routes the
   ingress serves. A `contains` edge carries no traffic. Node ids are unique within one
   specification's topology: `ingress`; the specification by its system identifier prefixed by

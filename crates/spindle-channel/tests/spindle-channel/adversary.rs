@@ -1,7 +1,7 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use ess_compiler::ir::ResolvedMappingValue;
 use serde_json::{Map, Value, json};
@@ -163,7 +163,7 @@ fn an_acknowledgement_is_collected_while_another_destination_is_closed() {
 
     assert_eq!(source.publish(1, shouted("hi")).expect("staged"), 2);
     source.mark_durable(1);
-    assert_eq!(source.flush().expect("sent"), 2);
+    assert_eq!(source.flush(SystemTime::now()).expect("sent"), 2);
 
     let to_a = alpha
         .receive(PATIENCE)
@@ -229,7 +229,7 @@ fn redelivery_under_an_unbounded_acknowledgement_timeout_waits_instead_of_panick
 
     source.publish(1, shouted("hi")).expect("staged");
     source.mark_durable(1);
-    source.flush().expect("sent");
+    source.flush(SystemTime::now()).expect("sent");
     assert_eq!(
         source.redeliver(Instant::now()).expect("open"),
         0,
@@ -360,12 +360,12 @@ fn at_most_once_with_on_failure_retry_attempts_again_after_a_failed_send() {
         .expect("staged");
     source.mark_durable(1);
     assert!(
-        source.flush().is_err(),
+        source.flush(SystemTime::now()).is_err(),
         "the first attempt does not land, and says so"
     );
 
     let later = Instant::now() + Duration::from_secs(60);
-    let _ = source.flush();
+    let _ = source.flush(SystemTime::now());
     let _ = source.redeliver(later);
     let arrived: Option<Envelope> = sink.receive(QUIET).expect("open");
     assert!(
@@ -396,6 +396,7 @@ fn a_tcp_send_to_a_peer_that_stopped_reading_returns() {
                     name: "c".to_owned(),
                     fields: object(json!({ "body": big })),
                 },
+                sent_at_us: None,
             });
             if near.send(frame).is_err() {
                 break;
@@ -469,7 +470,7 @@ fn probe_an_acknowledgement_for_another_id_or_a_second_one_settles_nothing_extra
 
     source.publish(1, shouted("hi")).expect("staged");
     source.mark_durable(1);
-    source.flush().expect("sent");
+    source.flush(SystemTime::now()).expect("sent");
     let first = alpha.receive(PATIENCE).expect("open").expect("arrives");
 
     let mut forged = first.clone();
@@ -509,7 +510,7 @@ fn probe_out_of_order_and_repeated_durable_marks_release_nothing_early() {
     source.mark_durable(1);
     source.mark_durable(1);
     source.mark_durable(0);
-    assert_eq!(source.flush().expect("sent"), 2);
+    assert_eq!(source.flush(SystemTime::now()).expect("sent"), 2);
     let heard = alpha.receive(PATIENCE).expect("open").expect("one arrives");
     assert_eq!(heard.command.fields["word"], json!("one"));
     assert!(alpha.receive(QUIET).expect("open").is_none());

@@ -579,3 +579,119 @@ fn every_view_read_is_timed() {
         assert_eq!(observed(&host, component, &name), reads, "{view}");
     }
 }
+
+/// story:binding-external-timer-durations: once the match is opened and ticked in one host,
+/// each event binding's delivery histogram, on the component whose command it invokes, counts
+/// exactly the envelopes it delivered (`spindle_bindings_total{carried="delivered"}`).
+#[test]
+fn binding_delivery_is_timed_per_binding() {
+    let (host, _state) = rally_played();
+    let ir = spindle_spec::load(&root().join("examples/rally/ess"))
+        .expect("rally compiles")
+        .ir;
+    let mut delivered_in_all = 0;
+    let mut bindings = 0;
+    for binding in ir.bindings().values() {
+        if binding.cause.event().is_none() {
+            continue;
+        }
+        let command = binding.command.to_string();
+        let receiver = ir
+            .components()
+            .values()
+            .find(|component| {
+                component
+                    .accepts
+                    .iter()
+                    .any(|accepted| accepted.to_string() == command)
+            })
+            .expect("a component accepts the command")
+            .name
+            .to_string();
+        let name = binding.name.as_str();
+        let delivered = counted(&host, &receiver, &format!("binding.{name}.delivered"));
+        let histogram = format!("binding.{name}.delivery.duration_us");
+        assert_eq!(
+            observed(&host, &receiver, &histogram),
+            delivered,
+            "{receiver}: the deliveries of {name}"
+        );
+        // Its series carry `domain` (the invoked command's: ESS declares bindings above the
+        // domains), `kind="binding"` and `name`, the binding id.
+        let counters = host.counters(&receiver).expect("it runs");
+        let key = &counters
+            .catalogue()
+            .counters
+            .iter()
+            .find(|counter| counter.name == histogram)
+            .expect("catalogued")
+            .key;
+        assert_eq!(
+            *key,
+            spindle_telemetry::Key::Delivery {
+                domain: ir.command(&binding.command).domain.name().to_string(),
+                binding: name.to_owned(),
+            }
+        );
+        delivered_in_all += delivered;
+        bindings += 1;
+    }
+    assert_eq!(bindings, 4, "rally's four event bindings");
+    assert!(delivered_in_all > 0, "the ticks led to deliveries");
+    for (component, _) in RALLY_VIEWS {
+        assert_eq!(
+            host.counters(component).expect("it runs").uncatalogued(),
+            0,
+            "{component}"
+        );
+    }
+}
+
+/// story:binding-external-timer-durations: the tick lag is read from the injected clock, from
+/// the tick's deadline to its command starting.
+#[test]
+fn tick_lag_reads_the_injected_clock() {
+    let loaded = spindle_spec::load(&root().join("examples/rally/ess")).expect("rally compiles");
+    let text = std::fs::read_to_string(root().join("examples/environments/laptop.toml"))
+        .expect("laptop.toml reads");
+    let environment = Environment::parse(&text).expect("an environment");
+    let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state directory");
+    let clock = Arc::new(ManualClock::new());
+    let mut host = Host::new(loaded.ir, &environment, clock.clone(), state.path())
+        .expect("laptop admits rally");
+    host.submit(
+        "rally.table.OpenMatch",
+        object(json!({"match_id": "m1", "target_score": 99})),
+    )
+    .expect("the match opens");
+    host.start("tick", object(json!({"match_id": "m1"})))
+        .expect("the tick starts");
+    // The first deadline is one period, 1 s, after the start: the clock passes it by 250 ms.
+    clock.advance(Duration::from_millis(1_250));
+    let report = host.advance().expect("the host advances");
+    assert_eq!(
+        report
+            .ran
+            .iter()
+            .filter(|ran| matches!(ran.cause, Cause::Tick { .. }))
+            .count(),
+        1,
+        "one tick ran: {report:?}"
+    );
+    let lag = host
+        .counters("rally-table")
+        .expect("the table runs")
+        .histogram("binding.tick.tick_lag_us")
+        .expect("the table catalogues the tick lag of tick");
+    let at = spindle_telemetry::DURATION_BOUNDS_US
+        .iter()
+        .position(|bound| *bound == 250_000)
+        .expect("a bound at 0.25 s");
+    let mut expected = vec![0; lag.counts.len()];
+    expected[at] = 1;
+    assert_eq!(
+        lag.counts, expected,
+        "one sample in the bucket holding 0.25 s"
+    );
+    assert_eq!(lag.sum_us, 250_000);
+}

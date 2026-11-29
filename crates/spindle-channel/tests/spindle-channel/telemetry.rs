@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Map, Value, json};
 use spindle_channel::{Channel, ChannelError, Event, Frame, Receiver, Router, Sender, in_process};
@@ -102,7 +102,7 @@ fn sending_and_delivering_are_counted_by_binding() {
     table.publish(1, ball_moved()).expect("staged");
     table.publish(1, ball_moved()).expect("staged");
     table.mark_durable(1);
-    assert_eq!(table.flush().expect("sent"), 4);
+    assert_eq!(table.flush(SystemTime::now()).expect("sent"), 4);
     assert_eq!(
         sent.counts(),
         counts(&[
@@ -152,7 +152,7 @@ fn a_redelivery_is_counted_as_redelivered_not_sent() {
 
     source.publish(1, pulsed()).expect("staged");
     source.mark_durable(1);
-    assert_eq!(source.flush().expect("sent"), 1);
+    assert_eq!(source.flush(SystemTime::now()).expect("sent"), 1);
     let first = sink.receive(PATIENCE).expect("open").expect("delivered");
     sink.acknowledge(&first).expect("lost silently");
     let overdue = Instant::now() + Duration::from_secs(5);
@@ -183,7 +183,7 @@ fn an_at_most_once_envelope_lost_on_send_is_counted_dropped() {
 
     table.publish(1, ball_moved()).expect("staged");
     table.mark_durable(1);
-    assert!(table.flush().is_err(), "west is gone");
+    assert!(table.flush(SystemTime::now()).is_err(), "west is gone");
     assert_eq!(
         recorded.counts(),
         counts(&[
@@ -213,7 +213,7 @@ fn a_discarded_envelope_is_counted_dropped_not_delivered() {
         table.publish(1, ball_moved()).expect("staged");
     }
     table.mark_durable(1);
-    table.flush().expect("sent");
+    table.flush(SystemTime::now()).expect("sent");
     assert_eq!(west.discard().expect("open"), 3);
     assert_eq!(
         recorded.counts(),

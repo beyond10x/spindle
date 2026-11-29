@@ -74,10 +74,11 @@ fn the_families_fixture_validates_against_the_generated_schema() {
         // story:store-and-kernel-durations adds the decision, store read and store append
         // families to the 18 the vocabulary story specified; story:admission-durations the
         // admission gauge; story:view-read-families the view reads, their durations and the
-        // rows they returned.
-        Some(25),
-        "the 18 existing families, the 3 duration families, the admission gauge and the 3 view \
-         families"
+        // rows they returned; story:binding-external-timer-durations the binding delivery,
+        // external answer and tick lag histograms.
+        Some(28),
+        "the 18 existing families, the 3 duration families, the admission gauge, the 3 view \
+         families and the binding delivery, external answer and tick lag histograms"
     );
 }
 

@@ -70,7 +70,7 @@ pub(crate) struct Family {
 
 /// Every family the metrics expose, in the order `ess/fixtures/observe/metrics/families.json`
 /// lists them; a unit test holds the two equal.
-pub(crate) const FAMILIES: [Family; 25] = [
+pub(crate) const FAMILIES: [Family; 28] = [
     Family {
         name: "spindle_http_requests_total",
         kind: "counter",
@@ -170,12 +170,35 @@ pub(crate) const FAMILIES: [Family; 25] = [
         summary: "Invocations of a retrying binding's command, attempted or exhausted.",
     },
     Family {
+        name: "spindle_binding_delivery_duration_seconds",
+        kind: "histogram",
+        level: "binding",
+        unit: "seconds",
+        labels: &["component", "domain", "kind", "name"],
+        summary: "From an envelope of an event binding leaving its sender's outbox to its command \
+                  having run at the component that accepts it, one sample per envelope that \
+                  carries its sending instant, by component, domain of the invoked command, kind \
+                  binding and name, the binding id; an envelope without the instant, or with one \
+                  before the receiving run started, is not timed, and one after the receiver's \
+                  clock counts as 0.",
+    },
+    Family {
         name: "spindle_timer_ticks_total",
         kind: "counter",
         level: "timer",
         unit: "ticks",
         labels: &["binding", "timed"],
         summary: "Ticks of a periodic binding, fired, late or dropped.",
+    },
+    Family {
+        name: "spindle_timer_tick_lag_seconds",
+        kind: "histogram",
+        level: "timer",
+        unit: "seconds",
+        labels: &["component", "domain", "kind", "name"],
+        summary: "From a periodic tick's deadline to its command starting, on the run's clock, one \
+                  sample per tick, by component, domain of the invoked command, kind binding and \
+                  name, the binding id.",
     },
     Family {
         name: "spindle_store_rows_written_total",
@@ -272,6 +295,17 @@ pub(crate) const FAMILIES: [Family; 25] = [
                   file, default, call or unanswered.",
     },
     Family {
+        name: "spindle_external_answer_duration_seconds",
+        kind: "histogram",
+        level: "external",
+        unit: "seconds",
+        labels: &["component", "domain", "kind", "name", "source"],
+        summary: "How long the run took to answer an external cause a served command asked about, \
+                  an HTTP call included, one sample per cause counted by \
+                  spindle_external_causes_total, by component, domain, kind external and name of \
+                  the command, and source: world, file, default, call or unanswered.",
+    },
+    Family {
         name: "spindle_bound_refusals_total",
         kind: "counter",
         level: "binding",
@@ -355,7 +389,7 @@ pub const PLACEMENT_LABEL: &str = "placement";
 /// The families a `spindle-telemetry/1` frame feeds, those [`counted`] writes: the only ones the
 /// control process of `deploy` can write (`story:control-process-metrics` D2). The others a
 /// served run writes are read from its recorder or its host, which a frame does not carry (D12).
-pub(crate) const FRAMED: [&str; 15] = [
+pub(crate) const FRAMED: [&str; 17] = [
     "spindle_commands_total",
     "spindle_command_failures_total",
     "spindle_command_duration_seconds",
@@ -363,7 +397,9 @@ pub(crate) const FRAMED: [&str; 15] = [
     "spindle_events_appended_total",
     "spindle_bindings_total",
     "spindle_binding_retries_total",
+    "spindle_binding_delivery_duration_seconds",
     "spindle_timer_ticks_total",
+    "spindle_timer_tick_lag_seconds",
     "spindle_store_rows_written_total",
     "spindle_store_bytes_written_total",
     "spindle_store_read_duration_seconds",
@@ -721,6 +757,7 @@ pub(crate) fn exposition(recorder: &Recorder, host: &Reader, rows: Vec<(String, 
         scraped_us,
         resets,
         externals,
+        answers,
         refusals,
         seed,
     } = recorder.traffic();
@@ -768,6 +805,26 @@ pub(crate) fn exposition(recorder: &Recorder, host: &Reader, rows: Vec<(String, 
             &labels,
             Value::Number(count),
         );
+    }
+    if !answers.is_empty() {
+        let accepted = accepting(host, &components);
+        for ([command, source], timed) in answers {
+            let (component, domain) = accepted.get(command.as_str()).copied().unwrap_or_default();
+            samples.add(
+                "spindle_external_answer_duration_seconds",
+                &[
+                    component,
+                    domain,
+                    "external",
+                    command.as_str(),
+                    source.as_str(),
+                ],
+                Value::Buckets {
+                    counts: timed.counts,
+                    sum_us: Some(timed.sum_us),
+                },
+            );
+        }
     }
     let declared = match mode {
         SeriesMode::PerCommand => HashSet::new(),
@@ -833,6 +890,31 @@ fn declared_outcomes<'a>(host: &'a Reader, components: &[String]) -> HashSet<(&'
         .filter_map(|counter| match &counter.key {
             Key::Outcome { command, outcome } => Some((command.as_str(), outcome.as_str())),
             _ => None,
+        })
+        .collect()
+}
+
+/// The component that accepts each command and the command's domain, by the command's qualified
+/// name, as the catalogue of each of `components` lists its decisions: the labels an external
+/// answer is written with.
+fn accepting<'a>(
+    host: &'a Reader,
+    components: &'a [String],
+) -> HashMap<&'a str, (&'a str, &'a str)> {
+    components
+        .iter()
+        .filter_map(|component| Some((component, host.counters(component)?)))
+        .flat_map(|(component, counters)| {
+            counters
+                .catalogue()
+                .counters
+                .iter()
+                .filter_map(move |counter| match &counter.key {
+                    Key::Decision { domain, command } => {
+                        Some((command.as_str(), (component.as_str(), domain.as_str())))
+                    }
+                    _ => None,
+                })
         })
         .collect()
 }
@@ -994,6 +1076,14 @@ fn framed(
                 "spindle_view_rows_returned_total",
                 vec![component, domain.as_str(), "view", view.as_str()],
             ),
+            Key::Delivery { domain, binding } => (
+                "spindle_binding_delivery_duration_seconds",
+                vec![component, domain.as_str(), "binding", binding.as_str()],
+            ),
+            Key::TickLag { domain, binding } => (
+                "spindle_timer_tick_lag_seconds",
+                vec![component, domain.as_str(), "binding", binding.as_str()],
+            ),
         };
         samples.add(family, &labels, value);
     }
@@ -1019,6 +1109,41 @@ mod tests {
     #[test]
     fn the_families_are_the_specified_families() {
         assert_eq!(families(), specified());
+    }
+
+    /// story:binding-external-timer-durations D4, D5, D6: the families answer lists 28 families,
+    /// the three duration histograms among them at their levels, labelled with the vocabulary.
+    #[test]
+    fn the_binding_external_and_timer_durations_are_listed() {
+        let answer = families();
+        let listed = answer["families"].as_array().expect("a list");
+        assert_eq!(listed.len(), 28);
+        for (name, level, labels) in [
+            (
+                "spindle_binding_delivery_duration_seconds",
+                "binding",
+                &["component", "domain", "kind", "name"][..],
+            ),
+            (
+                "spindle_external_answer_duration_seconds",
+                "external",
+                &["component", "domain", "kind", "name", "source"][..],
+            ),
+            (
+                "spindle_timer_tick_lag_seconds",
+                "timer",
+                &["component", "domain", "kind", "name"][..],
+            ),
+        ] {
+            let family = listed
+                .iter()
+                .find(|family| family["name"] == name)
+                .unwrap_or_else(|| panic!("{name} is listed: {answer}"));
+            assert_eq!(family["kind"], "histogram", "{name}");
+            assert_eq!(family["level"], level, "{name}");
+            assert_eq!(family["unit"], "seconds", "{name}");
+            assert_eq!(family["labels"], serde_json::json!(labels), "{name}");
+        }
     }
 
     /// The type `name` of the observe model, read from its generated schema.
@@ -1470,6 +1595,16 @@ mod tests {
                     started,
                     elapsed,
                 }),
+                Key::Delivery { binding, .. } => counters.record(Record::Delivered {
+                    binding,
+                    started,
+                    elapsed,
+                }),
+                Key::TickLag { binding, .. } => counters.record(Record::TickLag {
+                    binding,
+                    deadline: started,
+                    lag: elapsed,
+                }),
                 Key::Duration { .. }
                 | Key::BytesWritten
                 | Key::ViewDuration { .. }
@@ -1532,6 +1667,8 @@ mod tests {
             "spindle_view_reads_total",
             "spindle_view_read_duration_seconds_count",
             "spindle_view_rows_returned_total",
+            "spindle_binding_delivery_duration_seconds_count",
+            "spindle_timer_tick_lag_seconds_count",
         ] {
             assert!(
                 served.iter().any(|line| line.starts_with(family)),

@@ -834,8 +834,8 @@ fn samples_older_than_fifteen_minutes_are_dropped() {
 }
 
 /// The families the control process writes, `story:control-process-metrics` D2: those a frame
-/// feeds.
-const FRAMED_FAMILIES: [&str; 15] = [
+/// feeds; `story:binding-external-timer-durations` D4 adds the delivery and tick lag histograms.
+const FRAMED_FAMILIES: [&str; 17] = [
     "spindle_commands_total",
     "spindle_command_failures_total",
     "spindle_command_duration_seconds",
@@ -843,7 +843,9 @@ const FRAMED_FAMILIES: [&str; 15] = [
     "spindle_events_appended_total",
     "spindle_bindings_total",
     "spindle_binding_retries_total",
+    "spindle_binding_delivery_duration_seconds",
     "spindle_timer_ticks_total",
+    "spindle_timer_tick_lag_seconds",
     "spindle_store_rows_written_total",
     "spindle_store_bytes_written_total",
     "spindle_store_read_duration_seconds",

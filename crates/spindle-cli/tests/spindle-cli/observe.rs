@@ -1344,6 +1344,27 @@ fn every_counted_catalogue_counter_is_exposed() {
                             ("name", view),
                         ],
                     ),
+                    // story:binding-external-timer-durations.
+                    Key::Delivery { domain, binding } => series(
+                        "spindle_binding_delivery_duration_seconds_bucket",
+                        &[
+                            ("component", component),
+                            ("domain", domain),
+                            ("kind", "binding"),
+                            ("name", binding),
+                            ("le", "+Inf"),
+                        ],
+                    ),
+                    Key::TickLag { domain, binding } => series(
+                        "spindle_timer_tick_lag_seconds_bucket",
+                        &[
+                            ("component", component),
+                            ("domain", domain),
+                            ("kind", "binding"),
+                            ("name", binding),
+                            ("le", "+Inf"),
+                        ],
+                    ),
                 };
                 kinds.insert(std::mem::discriminant(&counter.key));
                 assert!(
@@ -1370,6 +1391,8 @@ fn every_counted_catalogue_counter_is_exposed() {
             "spindle_view_reads_total{",
             "spindle_view_read_duration_seconds_bucket{",
             "spindle_view_rows_returned_total{",
+            "spindle_binding_delivery_duration_seconds_bucket{",
+            "spindle_timer_tick_lag_seconds_bucket{",
         ];
         let exposed = samples
             .keys()
@@ -1388,8 +1411,9 @@ fn every_counted_catalogue_counter_is_exposed() {
         counted_any |= !exposed.is_empty();
     }
     assert!(counted_any, "the scripted requests are counted");
-    // story:view-read-families: 14 with the view reads, their durations and rows returned.
-    assert_eq!(kinds.len(), 14, "the fixtures hold every kind of counter");
+    // story:view-read-families: 14 with the view reads, their durations and rows returned;
+    // story:binding-external-timer-durations: 16 with the delivery and tick lag histograms.
+    assert_eq!(kinds.len(), 16, "the fixtures hold every kind of counter");
 }
 
 #[test]
@@ -1745,6 +1769,72 @@ fn external_causes_are_counted_per_command_outcome_and_source() {
         recorded, counted,
         "the metric matches the records: {logged}"
     );
+}
+
+/// story:binding-external-timer-durations: how long the run took to answer each external cause
+/// is one histogram series per command and source, labelled with the vocabulary, counting what
+/// `spindle_external_causes_total` counts for that command and source.
+#[test]
+fn external_answers_are_timed_by_source() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let file = decisions_file(&directory, "[\"probe.review.Submit\"]\nflagged = false\n");
+    let served = serve(
+        REVIEW,
+        &["--decisions", &file, "--answer-default", "--observe"],
+    );
+    for id in ["s1", "s2"] {
+        let (status, answer) =
+            call_review(&served, SUBMIT, &json!({"submission_id": id, "amount": 5}));
+        assert_eq!(answer["outcome"], "submitted", "{status} {answer}");
+    }
+    let samples = samples(&scrape(&served));
+    let mut causes = BTreeMap::<(String, String), f64>::new();
+    for (key, count) in &samples {
+        if let Some(labels) = key.strip_prefix("spindle_external_causes_total{") {
+            let label = |name: &str| {
+                labels
+                    .split(',')
+                    .find_map(|pair| pair.strip_prefix(&format!("{name}=\"")))
+                    .and_then(|value| value.split('"').next())
+                    .expect("the label")
+                    .to_owned()
+            };
+            *causes
+                .entry((label("command"), label("source")))
+                .or_default() += count;
+        }
+    }
+    let timed = samples
+        .iter()
+        .filter(|(key, _)| key.starts_with("spindle_external_answer_duration_seconds_count{"))
+        .map(|(key, count)| (key.clone(), *count))
+        .collect::<BTreeMap<_, _>>();
+    let expected = causes
+        .iter()
+        .map(|((command, source), count)| {
+            let labels = [
+                ("component", "probe"),
+                ("domain", "probe.review"),
+                ("kind", "external"),
+                ("name", command.as_str()),
+                ("source", source.as_str()),
+            ];
+            (
+                series("spindle_external_answer_duration_seconds_count", &labels),
+                *count,
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        causes
+            .keys()
+            .map(|(_, source)| source.as_str())
+            .collect::<Vec<_>>(),
+        ["default", "file"],
+        "the file answers one cause and the default the other"
+    );
+    assert_eq!(timed, expected);
+    assert_eq!(timed.values().sum::<f64>(), 4.0, "{timed:?}");
 }
 
 // story:metrics-series-bounded: `--observe-series` bounds the series a scrape writes.

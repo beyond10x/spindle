@@ -161,6 +161,24 @@ pub enum Key {
         /// The view.
         view: String,
     },
+    /// `binding.<binding>.delivery.duration_us`: how long each envelope of an event binding took
+    /// from its sender to its command having run at the component that accepts the command
+    /// ([`Record::Delivered`](crate::Record::Delivered)), in microseconds.
+    Delivery {
+        /// The domain of the command the binding invokes: ESS declares bindings above the
+        /// domains.
+        domain: String,
+        /// The binding.
+        binding: String,
+    },
+    /// `binding.<binding>.tick_lag_us`: how long after its deadline each tick's command of a
+    /// periodic binding started ([`Record::TickLag`](crate::Record::TickLag)), in microseconds.
+    TickLag {
+        /// The domain of the command the binding invokes.
+        domain: String,
+        /// The binding.
+        binding: String,
+    },
 }
 
 impl fmt::Display for Kind {
@@ -190,7 +208,8 @@ impl fmt::Display for Source {
 /// and per way the kernel can fail to execute it, a duration and a decision histogram per
 /// command, one counter and one append histogram per event it publishes or its commands emit,
 /// the channel counters of each event binding that starts or ends at it, the retry counters of
-/// each `on_failure: retry` binding whose command it accepts, the timer counters of each periodic
+/// each `on_failure: retry` binding whose command it accepts, a delivery histogram per event
+/// binding whose command it accepts, the timer counters and a tick lag histogram of each periodic
 /// binding whose command it accepts, and the store counters where it owns an entity, with a read
 /// and an append histogram per entity it owns, and, per view whose source entity it owns, a
 /// counter of answered and one of refused reads, one of the rows they returned and a read
@@ -306,6 +325,12 @@ pub fn catalogue(ir: &EssIr, component: &str) -> Option<Catalogue> {
                 });
             }
         }
+        if receives {
+            add(Key::Delivery {
+                domain: ir.command(&binding.command).domain.name().to_string(),
+                binding: name.to_owned(),
+            });
+        }
     }
     for binding in ir.bindings().values() {
         if binding.cause.periodic().is_some() && accepts(&binding.command.to_string()) {
@@ -315,6 +340,10 @@ pub fn catalogue(ir: &EssIr, component: &str) -> Option<Catalogue> {
                     timed,
                 });
             }
+            add(Key::TickLag {
+                domain: ir.command(&binding.command).domain.name().to_string(),
+                binding: binding.name.as_str().to_owned(),
+            });
         }
     }
     let owned = ir
@@ -438,6 +467,16 @@ fn describe(key: &Key) -> (String, Kind, Source) {
             format!("view.{view}.rows_returned"),
             Kind::Counter,
             Source::View,
+        ),
+        Key::Delivery { binding, .. } => (
+            format!("binding.{binding}.delivery.duration_us"),
+            Kind::Histogram,
+            Source::Channel,
+        ),
+        Key::TickLag { binding, .. } => (
+            format!("binding.{binding}.tick_lag_us"),
+            Kind::Histogram,
+            Source::Timer,
         ),
     }
 }

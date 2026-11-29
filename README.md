@@ -145,13 +145,16 @@ how long each component's admission took when the run started
 (`spindle_admission_duration_seconds`), commands by outcome and failure, how long each command
 took, how long the kernel took to decide it with the store's time left out
 (`spindle_command_decision_duration_seconds`), events appended, binding envelopes and retries,
-timer ticks, the rows and bytes each store wrote, how long each store load or scan
+how long each envelope took from its sender to its command having run
+(`spindle_binding_delivery_duration_seconds`), timer ticks, how late each tick's command started
+after its deadline (`spindle_timer_tick_lag_seconds`), the rows and bytes each store wrote, how long each store load or scan
 (`spindle_store_read_duration_seconds`) and each write it landed
 (`spindle_store_append_duration_seconds`) took, the rows each entity holds, the resets, each
 view's reads, answered or refused (`spindle_view_reads_total`), how long each took
 (`spindle_view_read_duration_seconds`) and the rows they returned
 (`spindle_view_rows_returned_total`), the external causes answered, by command, outcome and
-source, the refused bound commands, by binding, command and refusal, in a run given a seed, its entries sent, applied, already there and refused,
+source, how long each answer took, by command and source
+(`spindle_external_answer_duration_seconds`), the refused bound commands, by binding, command and refusal, in a run given a seed, its entries sent, applied, already there and refused,
 how long the last scrape took (`spindle_metrics_scrape_duration_seconds`), and the series mode.
 `--observe-series aggregated` writes every route, operation, command, outcome, event, binding,
 entity, domain and name label empty, and every

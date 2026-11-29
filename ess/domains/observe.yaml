@@ -595,7 +595,7 @@ types:
         labels whose values otherwise come from the specification: `route` holds the console's
         own path and `operation` holds `<METHOD> <path>`. The control process of `deploy`
         appends one label, last, to every series it writes: the instance id the placement
-        document declares and bounds, never an entity identity. The 25 families specified with
+        document declares and bounds, never an entity identity. The 28 families specified with
         the vocabulary (`story:observe-label-vocabulary`) keep their own labels, and
         `spindle_http_request_duration_seconds` carries `domain`, `kind` and `name` beside its
         own `method` and `route` (`story:request-histogram-operation-labels`). Some of their

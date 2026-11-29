@@ -4,7 +4,7 @@
 //! Unknown invokes nothing and is the binding's unmet obligation (story:binding-where-condition).
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde_json::{Map, Value, json};
 use spindle_channel::{Command, Event, Receiver, Router, Sender, Unmet, in_process};
@@ -56,7 +56,7 @@ fn deliver(
 ) -> (usize, Vec<Command>, Vec<Unmet>) {
     let staged = sender.publish(1, event).expect("the event is published");
     sender.mark_durable(1);
-    sender.flush().expect("the flush succeeds");
+    sender.flush(SystemTime::now()).expect("the flush succeeds");
     let mut arrived = Vec::new();
     while let Some(envelope) = receiver
         .receive(Duration::from_millis(20))

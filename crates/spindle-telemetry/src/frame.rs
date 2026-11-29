@@ -33,16 +33,17 @@ pub const RECENT_LIMIT: usize = 16;
 /// | one histogram: 12 bounds, 13 counts and a sum of up to 20 digits each, and keys | 640 bytes and its name |
 /// | one counter: a value of up to 20 digits, and keys | 48 bytes and its name |
 ///
-/// 1 MiB holds that with 600 histograms and 4,000 counters whose names are up to 64 bytes each
+/// 1 MiB holds that with 720 histograms and 3,500 counters whose names are up to 64 bytes each
 /// (checked at compile time below, and against a built frame in this module's tests); a catalogue
-/// has two histograms per command it accepts, one per event, two per entity it owns and one per
+/// has two histograms per command it accepts, one per event, two per entity it owns, one per
 /// view whose source entity it owns, which also has three counters (its answered reads, its
-/// refused reads and the rows they returned), so that is, say, 180 commands with 100 events, 50
-/// entities and 40 views. Its counters are one per outcome of each command and one per way the
-/// kernel can fail to execute it, one per event, the two store counters, those of each binding
-/// (what it carried, and its retries) and each timer, and the three per view: with three
-/// outcomes per command, 100 bindings and 10 timers, 3,192 of the 4,000. Both counts of that
-/// catalogue are checked at compile time below. A frame of a larger catalogue is dropped and
+/// refused reads and the rows they returned), and one per binding and timer whose command it
+/// accepts (its deliveries, its tick lag), so that is, say, 180 commands with 100 events, 50
+/// entities, 40 views, 100 bindings and 10 timers: 710 of the 720. Its counters are one per
+/// outcome of each command and one per way the kernel can fail to execute it, one per event, the
+/// two store counters, those of each binding (what it carried, and its retries) and each timer,
+/// and the three per view: with three outcomes per command, 3,192 of the 3,500. Both counts of
+/// that catalogue are checked at compile time below. A frame of a larger catalogue is dropped and
 /// counted by its sender, never cut.
 pub const FRAME_LIMIT: usize = 1 << 20;
 
@@ -53,8 +54,8 @@ mod sizing {
     pub const NAME: usize = 64;
     pub const HISTOGRAM: usize = 640 + NAME;
     pub const COUNTER: usize = 48 + NAME;
-    pub const HISTOGRAMS: usize = 600;
-    pub const COUNTERS: usize = 4_000;
+    pub const HISTOGRAMS: usize = 720;
+    pub const COUNTERS: usize = 3_500;
     // The example catalogue of the note: its commands, events, entities and views, the outcomes
     // of each command, its bindings and its timers.
     pub const COMMANDS: usize = 180;
@@ -74,10 +75,15 @@ const _: () = assert!(
         <= FRAME_LIMIT
 );
 
-// The example catalogue's histograms: two per command, one per event, two per entity and one per
-// view.
+// The example catalogue's histograms: two per command, one per event, two per entity, one per
+// view, and one per binding and timer (`story:binding-external-timer-durations`).
 const _: () = assert!(
-    2 * sizing::COMMANDS + sizing::EVENTS + 2 * sizing::ENTITIES + sizing::VIEWS
+    2 * sizing::COMMANDS
+        + sizing::EVENTS
+        + 2 * sizing::ENTITIES
+        + sizing::VIEWS
+        + sizing::BINDINGS
+        + sizing::TIMERS
         <= sizing::HISTOGRAMS
 );
 
