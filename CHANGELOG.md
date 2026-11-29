@@ -21,6 +21,17 @@ are Spindle's releases.
 
 ### Changed
 
+- **Breaking:** a served `run` answers `GET /__spindle/live` and `GET /__spindle/ready` without a
+  caller in every caller mode, `--trusted-caller-header` included: without the proxy's secret,
+  off loopback too, so a Kubernetes `httpGet` probe works behind the trusted proxy instead of
+  falling back to `tcpSocket`. `GET /livez` and `GET /readyz`, the paths cloudspec's
+  `ess_runtime` contract names, answer as aliases of the two, unrecorded and uncounted.
+  `/__spindle/seed`, every other route under `/__spindle/`, the console routes and the model's
+  routes keep their guard; under `--tls-client-ca` the handshake still covers every path. A model
+  whose binding serves a route at `/livez` or `/readyz` is refused before listening from now on,
+  and a templated route such as `GET /{id}` no longer takes `livez` or `readyz` as a value. The
+  release's `image-answers` check asks `/__spindle/live` and `/livez` `200` without the secret and
+  `/__spindle/seed` `403` without it and `200` with it.
 - CI's `macOS` job runs its test lanes with `task check:macos` under cargo-nextest instead of four
   `cargo test` lines, which killed no test and bounded no step: the tests `.config/nextest.toml`'s
   `macos` profile selects (the eight in-process packages, `spindle-cli`'s `admit::`, `conform::`,

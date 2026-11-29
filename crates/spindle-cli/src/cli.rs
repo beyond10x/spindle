@@ -421,9 +421,10 @@ pub enum Command {
         /// `--fixed-actor` is not enough, since it proves nobody. With the header there every
         /// request without the proxy's secret is refused `403` `{"refused": "not granted",
         /// "actor": null}` before anything of it is read, on every route, the console routes and
-        /// `/__spindle/` included. Off loopback the console routes are off unless `--console on`
-        /// is given. On loopback `run` serves as without `--address`. Only where `run` serves
-        /// HTTP.
+        /// `/__spindle/` included, but the probes `/__spindle/live` and `/__spindle/ready` and
+        /// their aliases `/livez` and `/readyz`. Off loopback the console routes are off unless
+        /// `--console on` is given. On loopback `run` serves as without `--address`. Only where
+        /// `run` serves HTTP.
         #[arg(long, value_name = "IP", conflicts_with = "scenario")]
         address: Option<std::net::IpAddr>,
         #[command(flatten)]
@@ -484,9 +485,11 @@ pub enum Command {
         /// without the header, with it twice, with a value that proves no caller of the model, or
         /// without the right secret is refused `403` `{"refused": "not granted", "actor": null}`
         /// and writes nothing; no default caller is taken. A value naming any member twice proves
-        /// no caller. The console routes (`/api/*`) and `/__spindle/*` require the secret alone,
-        /// and without it are refused the same way, doing nothing. No value of either header is
-        /// printed.
+        /// no caller. The probes `/__spindle/live` and `/__spindle/ready`, and their aliases
+        /// `/livez` and `/readyz`, answer without the secret, as a platform's `httpGet` probe
+        /// asks them; the console routes (`/api/*`) and every other route under `/__spindle/`
+        /// require the secret alone, and without it are refused the same way, doing nothing. No
+        /// value of either header is printed.
         /// The headers are trusted only because the proxy sets them: the ingress must be
         /// reachable only through that proxy, and the proxy must remove both from every client
         /// request. Given with `--fixed-actor`, or without `--trusted-caller-secret`, `run` exits
@@ -518,7 +521,8 @@ pub enum Command {
         /// `401` with `WWW-Authenticate: Bearer` before anything of it is read, and is neither
         /// recorded nor counted; one whose claims map to no caller of the model is refused `403`
         /// `{"refused": "not granted", "actor": null}` and writes nothing. Only
-        /// `/__spindle/live`, `/__spindle/ready` and `/__spindle/seed` answer without a token;
+        /// `/__spindle/live`, `/__spindle/ready` and `/__spindle/seed`, and the aliases `/livez`
+        /// and `/readyz`, answer without a token;
         /// every other route under `/__spindle/` needs a token whose claims map to a caller of
         /// the model, and answers any other `403` the same way, unrecorded. The console routes
         /// are off, and `--console on` exits 2. A role mapped to an actor, or an attribute, the
@@ -1048,8 +1052,9 @@ pub struct ListenerTls {
     /// Require every client, the proxy in front, to present a certificate one of the PEM CA
     /// certificates in `FILE` signed (mTLS): a client without one, or with one another CA
     /// signed, fails the handshake and gets no answer. This holds on every route,
-    /// `/__spindle/live` and `/__spindle/ready` included: an `httpGet` probe cannot connect, so
-    /// the probes are `tcpSocket` probes on the port. Requires `--tls-cert` and `--tls-key`.
+    /// `/__spindle/live`, `/__spindle/ready`, `/livez` and `/readyz` included: an `httpGet` probe
+    /// cannot connect, so the probes are `tcpSocket` probes on the port. Requires `--tls-cert`
+    /// and `--tls-key`.
     /// Off loopback `--trusted-caller-header` and `--trusted-caller-secret`, or
     /// `--caller-token`, are still required. A file that cannot be read or holds no certificate
     /// exits 2 before listening.

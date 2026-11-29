@@ -171,14 +171,16 @@ refused in another process of a run split over processes, is in no record.
 
 ## A served run's seed, readiness and liveness
 
-Every served `run` answers three routes of its own, with or without `--observe`, so a container
-healthcheck or an orchestrator's probes need no view row:
+Every served `run` answers three routes of its own, and two aliases of them, with or without
+`--observe`, so a container healthcheck or an orchestrator's probes need no view row:
 
 | Route | Answers |
 |---|---|
 | `GET /__spindle/seed` | the state of the run's [seed](environment-and-admission.md#a-seed-submitted-at-start), `{"state": "none"}` on a run without one; otherwise `{"state", "entries", "left", "sent", "applied", "already_there", "refused", "rejected"}`, `state` being `running` or `ended` |
 | `GET /__spindle/ready` | `200` where the run has no seed or its seed has ended, no signal has arrived, the run is not standing by and, under `run --component`, every link to its peers is up; `503` otherwise. The body is `{"ready", "seed", "stopping"}`, `seed` being the `state` above, with `"standby": true` added while the run stands by for another process's lease of a PostgreSQL store ([several processes on one store](environment-and-admission.md#several-processes-on-one-store)), and `"linking": true` while a `run --component` waits for its links |
 | `GET /__spindle/live` | `200` while the run's thread answers a request it took, however long that takes (a reset seeding again, a delivery retried), or has asked for one within the last 60 s; `503` once it holds none and has asked for none for 60 s. The body is `{"live", "idle_ms", "bound_ms"}`, `idle_ms` counting from its last ask |
+| `GET /livez` | the same answer as `GET /__spindle/live`, at the path a platform's liveness probe asks |
+| `GET /readyz` | the same answer as `GET /__spindle/ready`, at the path a platform's readiness probe asks |
 
 ```console
 $ curl -s http://127.0.0.1:8080/__spindle/seed
@@ -193,11 +195,17 @@ On a `--state` whose `seed.json` records every entry done, the seed reads `ended
 request. A `POST /api/reset` with no world reads `running` and `503` from before it empties the
 stores until its seed run ends, with that run's counts.
 
-All three are answered by the listener's own threads, never waiting for a command, a seed entry or
-an external call. On a run with `--trusted-caller-header` they require the proxy's secret, as every
-`/__spindle/` route does: a probe sends the `Spindle-Proxy-Secret` header, such as Kubernetes'
-`httpGet.httpHeaders`. On a run serving TLS an `httpGet` probe sets `scheme: HTTPS`; with
-`--tls-client-ca` an `httpGet` probe cannot connect at all, since it presents no client
+All of them are answered by the listener's own threads, never waiting for a command, a seed entry
+or an external call. `/livez` and `/readyz` are the one segment each: `/livez/`, `/livez/x` and
+`/LIVEZ` are not aliases. They answer `GET` only, `405` otherwise, are neither recorded nor counted,
+and a binding that serves a route at either path is refused before listening, as one under
+`/__spindle/` is. On a run with `--trusted-caller-header` the probes, `/__spindle/live`,
+`/__spindle/ready`, `/livez` and `/readyz`, answer without the proxy's secret, off loopback too,
+so a Kubernetes `httpGet` probe needs no header, whose value a pod spec would hold in plain text;
+`/__spindle/seed`, which carries the seed's counts, requires the secret, as every other
+`/__spindle/` route does. On a `--caller-token` run the probes and the seed answer without a
+token. On a run serving TLS an `httpGet` probe sets `scheme: HTTPS`; with `--tls-client-ca` an
+`httpGet` probe cannot connect at all, on any of these paths, since it presents no client
 certificate, and the probes are `tcpSocket` probes
 ([serving TLS](capabilities.md#serving-ingressnetwork-over-http)). The answers are declared by `spindle.observe.SeedState`,
 `spindle.observe.Readiness` and `spindle.observe.Liveness` in `ess/domains/observe.yaml`.

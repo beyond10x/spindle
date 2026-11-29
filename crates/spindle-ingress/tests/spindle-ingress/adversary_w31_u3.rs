@@ -588,8 +588,9 @@ fn the_health_routes_answer_over_tls() {
     assert_eq!(status, 503, "{body}");
 }
 
-/// A surface requiring the proxy's secret refuses a TLS request without it `403`, and answers one
-/// with it.
+/// A surface requiring the proxy's secret, the form a run off loopback serves, refuses a TLS
+/// request without it `403` and answers one with it, but for the probes, which answer without it
+/// (`story:probes-answer-without-a-caller`).
 #[test]
 fn the_proxy_secret_is_required_over_tls() {
     let served = serve_on(IpAddr::V6(Ipv6Addr::LOCALHOST), |ir| {
@@ -599,12 +600,14 @@ fn the_proxy_secret_is_required_over_tls() {
             .requiring_secret()
     });
     let (status, body) = https(&served, "/__spindle/live", &[]);
+    assert_eq!(status, 200, "a probe without the secret: {body}");
+    let (status, body) = https(&served, "/__spindle/seed", &[]);
     assert_eq!(status, 403, "{body}");
     let (status, body) = https(&served, "/api/model", &[]);
     assert_eq!(status, 403, "{body}");
     let (status, body) = https(
         &served,
-        "/__spindle/live",
+        "/__spindle/seed",
         &[(Surface::SECRET_HEADER, SECRET)],
     );
     assert_eq!(status, 200, "{body}");

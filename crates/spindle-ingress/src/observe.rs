@@ -42,6 +42,21 @@ pub(crate) mod topology;
 /// The first path segment every route of spindle's own is under, and no specification route is.
 pub const RESERVED_SEGMENT: &str = "__spindle";
 
+/// The paths a platform's probes ask, each answered as the probe it aliases: the paths
+/// cloudspec's `ess_runtime` contract names (`story:probes-answer-without-a-caller`, D3). No
+/// specification route is served at either.
+pub(crate) const PROBE_ALIASES: [(&str, Reserved); 2] =
+    [("/livez", Reserved::Live), ("/readyz", Reserved::Ready)];
+
+/// Whether the first segment of `path`, percent-decoded, is [`RESERVED_SEGMENT`].
+pub(crate) fn under_prefix(path: &str) -> bool {
+    path.strip_prefix('/')
+        .and_then(|path| path.split('/').next())
+        .and_then(crate::surface::decoded)
+        .as_deref()
+        == Some(RESERVED_SEGMENT)
+}
+
 /// How many requests a recorder keeps by default.
 pub const REQUESTS_DEFAULT: usize = 256;
 
@@ -77,19 +92,21 @@ pub const PANEL_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; 
 const PANEL_BUILT: &str = "ui/dist-panel/panel.html";
 
 /// A route under the reserved prefix: the epic lays out four, the metrics' families add one and
-/// a served run's health adds three; every other path under it is [`Reserved::Other`].
+/// a served run's health adds three, two of them also at an alias outside it (`/livez`,
+/// `/readyz`); every other path under it is [`Reserved::Other`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reserved {
     /// `/__spindle/seed`: the state of the run's seed, a `spindle.observe.SeedState`, answered
     /// with or without a recorder ([`crate::SeedState`]).
     Seed,
-    /// `/__spindle/ready`: `200` once the run's seed has ended and until the run stops, `503`
-    /// otherwise, a `spindle.observe.Readiness`, answered with or without a recorder.
+    /// `/__spindle/ready`, and its alias `/readyz`: `200` once the run's seed has ended and until
+    /// the run stops, `503` otherwise, a `spindle.observe.Readiness`, answered with or without a
+    /// recorder.
     Ready,
-    /// `/__spindle/live`: `200` while the host's thread holds a request it took or asks for
-    /// requests within the listener's bound, `503` once it has done neither, a
-    /// `spindle.observe.Liveness`, answered with or without a
-    /// recorder ([`crate::Listener::live_within`]).
+    /// `/__spindle/live`, and its alias `/livez`: `200` while the host's thread holds a request it
+    /// took or asks for requests within the listener's bound, `503` once it has done neither, a
+    /// `spindle.observe.Liveness`, answered with or without a recorder
+    /// ([`crate::Listener::live_within`]).
     Live,
     /// `/__spindle/requests`: the request log.
     Requests,
@@ -109,14 +126,23 @@ pub enum Reserved {
 
 impl Reserved {
     /// The reserved route `path` (without its query string) is for, where its first segment,
-    /// percent-decoded, is [`RESERVED_SEGMENT`]; `None` for every other path.
+    /// percent-decoded, is [`RESERVED_SEGMENT`], or where its one segment, percent-decoded, is
+    /// a probe's alias: `/livez` is [`Reserved::Live`] and `/readyz` [`Reserved::Ready`], but
+    /// not `/livez/`, `/livez/x` or `/LIVEZ`; `None` for every other path.
     pub fn of(path: &str) -> Option<Self> {
         let mut segments = path.strip_prefix('/')?.split('/');
-        let first = segments.next()?;
-        if crate::surface::decoded(first).as_deref() != Some(RESERVED_SEGMENT) {
+        let first = crate::surface::decoded(segments.next()?);
+        let rest = segments.collect::<Vec<_>>();
+        if rest.is_empty()
+            && let Some((_, probe)) = PROBE_ALIASES
+                .iter()
+                .find(|(alias, _)| first.as_deref() == alias.strip_prefix('/'))
+        {
+            return Some(*probe);
+        }
+        if !under_prefix(path) {
             return None;
         }
-        let rest = segments.collect::<Vec<_>>();
         Some(match rest.as_slice() {
             ["requests"] => Self::Requests,
             ["metrics"] => Self::Metrics,
@@ -1656,6 +1682,20 @@ mod tests {
         assert_eq!(Reserved::of("/__spindle/requests/x"), Some(Reserved::Other));
         assert_eq!(Reserved::of("/x/__spindle"), None);
         assert_eq!(Reserved::of("/__spindles/requests"), None);
+    }
+
+    /// The probes' aliases are the one segment `livez` or `readyz`, decoded
+    /// (`story:probes-answer-without-a-caller`, D3).
+    #[test]
+    fn a_probe_alias_is_its_one_segment_decoded() {
+        assert_eq!(Reserved::of("/livez"), Some(Reserved::Live));
+        assert_eq!(Reserved::of("/readyz"), Some(Reserved::Ready));
+        assert_eq!(Reserved::of("/%6Civez"), Some(Reserved::Live));
+        for other in [
+            "/livez/", "/livez/x", "/LIVEZ", "/readyz/", "/x/livez", "/livez2", "/",
+        ] {
+            assert_eq!(Reserved::of(other), None, "{other}");
+        }
     }
 
     #[test]

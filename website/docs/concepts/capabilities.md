@@ -123,7 +123,10 @@ is not enough, since it proves nobody. On such an address every request that doe
 proxy's secret is refused `403` `{"refused": "not granted", "actor": null}` before anything of it
 is read: every command and view, `GET /api/model`, `GET /api/events`, `POST /api/reset`,
 `GET` and `POST /api/clock` and every route under `/__spindle/`, and also a path no route has, a
-method a route does not take and a body of any size. On a loopback address `run` answers exactly as without `--address`.
+method a route does not take and a body of any size. Only the probes answer without it:
+`/__spindle/live`, `/__spindle/ready` and their aliases `/livez` and `/readyz`, so a Kubernetes
+`httpGet` probe works behind the proxy without a header
+([readiness and liveness](observe.md#a-served-runs-seed-readiness-and-liveness)). On a loopback address `run` answers exactly as without `--address`.
 
 `--caller-token <FILE>` has the run verify each request's caller itself, from the signed token
 the request carries as `Authorization: Bearer <JWT>`. The TOML file names the token's `issuer` and
@@ -136,7 +139,8 @@ anything of it is read and is neither recorded nor counted; one whose claims map
 the model answers `403` "not granted". The key set is fetched before listening, and a run that
 cannot fetch it exits 1; it is fetched again every `refresh_seconds`, so a rotated key verifies
 without a restart. On such a run only `/__spindle/live`, `/__spindle/ready` and
-`/__spindle/seed` answer without a token; every other route under `/__spindle/` needs a token
+`/__spindle/seed`, and the aliases `/livez` and `/readyz`, answer without a token; every other
+route under `/__spindle/` needs a token
 whose claims map to a caller of the model and answers any other `403`. The console routes are
 off, and `--console on` exits 2. A mapping naming an actor or attribute the specification does
 not declare, or leaving a required attribute of a mapped actor unmapped, exits 1 before
@@ -150,8 +154,8 @@ the PEM certificate chain, the server's own certificate first, and its PEM priva
 and 1.3. Each requires the other. A plain HTTP request on that port gets no HTTP answer.
 `--tls-client-ca <FILE>`, given with both, requires every client, the proxy in front, to present
 a certificate the PEM CAs of that file signed (mTLS); a client without one, or with one another CA
-signed, fails the handshake. This holds on every route, `/__spindle/live` and `/__spindle/ready`
-included. A platform's `httpGet` probe presents no client certificate, so with a client CA it
+signed, fails the handshake. This holds on every route, `/__spindle/live`, `/__spindle/ready`,
+`/livez` and `/readyz` included. A platform's `httpGet` probe presents no client certificate, so with a client CA it
 cannot connect, and the probes are `tcpSocket` probes on the port, which show that the listener
 accepts but not what `/__spindle/live` or `/__spindle/ready` answer. The published image holds
 the binary alone, with no shell and no probe command, so an `exec` probe has nothing to run.

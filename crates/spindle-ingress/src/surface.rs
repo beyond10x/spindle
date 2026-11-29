@@ -1050,8 +1050,8 @@ pub enum SurfaceError {
         /// That route's path template.
         path: String,
     },
-    /// A route the binding or ESS publishes lies under the reserved prefix `/__spindle/`, which
-    /// the run's own routes hold.
+    /// A route the binding or ESS publishes lies under the reserved prefix `/__spindle/`, or at a
+    /// probe's alias `/livez` or `/readyz`, which the run's own routes hold.
     Reserved {
         /// The command or view.
         operation: String,
@@ -1098,6 +1098,17 @@ impl fmt::Display for SurfaceError {
                 "the console route {console} would shadow {operation}, which is served at {} {path}; the console's paths are fixed, so the binding must serve it at another path",
                 method.as_str().to_uppercase()
             ),
+            Self::Reserved {
+                operation,
+                method,
+                path,
+            } if !crate::observe::under_prefix(path) => {
+                write!(
+                    formatter,
+                    "{operation} is served at {} {path}, which this run reserves for its own probe; the binding must serve it at another path",
+                    method.as_str().to_uppercase()
+                )
+            }
             Self::Reserved {
                 operation,
                 method,
@@ -1270,6 +1281,15 @@ pub(crate) fn probe(reserved: Option<Reserved>) -> bool {
         reserved,
         Some(Reserved::Live | Reserved::Ready | Reserved::Seed)
     )
+}
+
+/// Whether `reserved` is one of the probes a surface [`Surface::proving_callers`] answers without
+/// the proxy's secret: `/__spindle/live` and `/__spindle/ready`, and their aliases `/livez` and
+/// `/readyz`. The seed's state, which carries its counts, is not one
+/// (`story:probes-answer-without-a-caller`, D1).
+#[cfg_attr(not(feature = "listener"), allow(dead_code))]
+pub(crate) fn health(reserved: Option<Reserved>) -> bool {
+    matches!(reserved, Some(Reserved::Live | Reserved::Ready))
 }
 
 /// The constructors of a [`Surface`] whose commands run on a store reaching the stores of a set of
