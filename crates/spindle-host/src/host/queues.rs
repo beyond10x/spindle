@@ -14,10 +14,11 @@ use super::accepting;
 /// outbox and retry queue hold; per `at_least_once` binding, its envelopes sent and not yet
 /// acknowledged; per periodic binding, the instant from which it has a tick pending.
 ///
-/// The host publishes a new one after each publish and flush, each settle, each
-/// [`super::Host::advance`], [`super::Host::start`] and [`super::Host::stop`]; a
-/// [`super::Reader`] hands the last one published to a scrape ([`super::Reader::queues`]), which
-/// compares its instants with the reader's clock.
+/// While a [`super::Reader`] holds it, the host publishes a new one after each publish and flush,
+/// each settle, each [`super::Host::advance`], [`super::Host::start`] and [`super::Host::stop`],
+/// and when it hands out a reader; with no reader holding it the host builds none. A reader hands
+/// the last one published to a scrape ([`super::Reader::queues`]), which compares its instants
+/// with the reader's clock.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Queues {
     /// One per component, in component order.

@@ -1001,6 +1001,8 @@ pub struct Host {
     /// The last queue snapshot published ([`Queues`]), shared with its readers: the lock is held
     /// only to clone or replace the `Arc`, never while a snapshot is built or read.
     queues: Arc<Mutex<Arc<Queues>>>,
+    /// How many queue snapshots this host has built ([`Host::queue_snapshots`]).
+    snapshots: AtomicU64,
 }
 
 impl std::fmt::Debug for Host {
@@ -1433,6 +1435,7 @@ impl Host {
             unkept: Vec::new(),
             reset_rows: false,
             queues: Arc::default(),
+            snapshots: AtomicU64::new(0),
         };
         host.publish_queues();
         if seeded { host.seeded(0) } else { Ok(host) }
@@ -1841,7 +1844,7 @@ impl Host {
     /// rows, counters and events appended. Every reader of a host reads the same state, through
     /// every reset.
     pub fn reader(&self) -> Reader {
-        Reader {
+        let reader = Reader {
             ir: Arc::clone(&self.ir),
             clock: Arc::clone(&self.clock),
             placements: Arc::clone(&self.placements),
@@ -1865,13 +1868,31 @@ impl Host {
             run: self.run,
             sequence: Arc::clone(&self.sequence),
             stop: None,
-            queues: Arc::clone(&self.queues),
-        }
+            queues: Some(Arc::clone(&self.queues)),
+        };
+        // The snapshot it hands out is current, whether or not one was built since the host's
+        // last call.
+        self.publish_queues();
+        reader
+    }
+
+    /// How many queue snapshots this host has built ([`queues`]): one after each call that
+    /// publishes one while a reader holds it, and one each time it hands out a reader
+    /// ([`Host::reader`]).
+    pub fn queue_snapshots(&self) -> u64 {
+        self.snapshots.load(Ordering::Relaxed)
     }
 
     /// Builds the queue snapshot of every component of this host and its timer ([`queues`]),
     /// then publishes it to its readers in place of the last one ([`Reader::queues`]).
+    ///
+    /// Builds nothing while no reader holds the snapshot: none was handed out, each one handed
+    /// out was dropped or made [`Reader::without_queues`]. Only [`Host::reader`] hands out a new
+    /// holder, and it publishes as it does, so no reader sees a snapshot older than its own.
     fn publish_queues(&self) {
+        if Arc::strong_count(&self.queues) == 1 {
+            return;
+        }
         let next = Arc::new(queues(
             &self.ir,
             self.components
@@ -1879,6 +1900,7 @@ impl Host {
                 .map(|(name, component)| (name.as_str(), &component.sender)),
             &self.timer,
         ));
+        self.snapshots.fetch_add(1, Ordering::Relaxed);
         let mut held = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
         let last = std::mem::replace(&mut *held, next);
         drop(held);

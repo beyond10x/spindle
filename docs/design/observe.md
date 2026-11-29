@@ -402,7 +402,12 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   component's `Sender` and the `Timer`) after each publish and flush, each settle (in one process,
   and at the end of `settle_remote`, which `Host::deliver` runs), and after `advance`, `start` and
   `stop`, and replaces one `Arc` behind a `Mutex` with it; `Reader::queues` clones that `Arc`, so
-  either side holds the lock only to clone or replace it. `Sender::publish` takes the staging
+  either side holds the lock only to clone or replace it. The host builds one only while a reader
+  holds that `Arc`, and once more as `Host::reader` hands one out: a component run on its own,
+  which hands out none and calls `Host::deliver` every millisecond, and a run without `--observe`,
+  whose listener's reader is made `Reader::without_queues`, build none (`Host::queue_snapshots`
+  counts them). A snapshot counts each binding's unacknowledged envelopes in one pass over the
+  envelopes in flight. `Sender::publish` takes the staging
   instant, the host's `clock.wall()`, which the outbox and the retry queue keep
   (`Sender::oldest_staged`); the scrape writes the reader's civil time less the oldest, 0 when none
   waits. The snapshot holds each periodic binding's `Timer::pending_from` (its pending tick's

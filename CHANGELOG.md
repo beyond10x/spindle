@@ -73,7 +73,8 @@ are Spindle's releases.
   1 while a periodic binding has a tick pending; the last two labelled `component`, `domain`,
   `kind` (`binding`) and `name`. The scrape reads them beside the host's thread from a snapshot
   the host publishes after each publish and flush, settle, `advance`, `start` and `stop`
-  (`spindle_host::queues`, `Queues`, `Reader::queues`, `Reader::clock`), and writes a series from
+  (`spindle_host::queues`, `Queues`, `Reader::queues`, `Reader::clock`), only while a reader
+  holds it (`Reader::without_queues`, `Host::queue_snapshots`), and writes a series from
   the first scrape that finds it non-zero, then at 0 too. `spindle_channel::Sender::publish` takes
   the staging instant, which the outbox and retry queue keep (`Sender::oldest_staged`,
   `Sender::unacknowledged_by_binding`, `Outbox::oldest`); `spindle_timer::Timer::pending_from`

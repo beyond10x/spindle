@@ -349,19 +349,20 @@ impl Sender {
 
     /// Every `at_least_once` binding whose event this sender's component publishes, in the
     /// router's order, with how many of its envelopes were sent and not yet acknowledged, 0
-    /// included. Reads only.
+    /// included. Reads only, and each envelope in flight once: its cost grows with the envelopes
+    /// plus the bindings, not with their product.
     pub fn unacknowledged_by_binding(&self) -> Vec<(&Route, usize)> {
+        let mut waiting = BTreeMap::<&str, usize>::new();
+        for flight in self.in_flight.values() {
+            *waiting.entry(flight.envelope.binding.as_str()).or_default() += 1;
+        }
         self.router
             .routes()
             .iter()
             .filter(|route| route.from == self.component && route.delivery == Delivery::AtLeastOnce)
             .map(|route| {
-                let waiting = self
-                    .in_flight
-                    .values()
-                    .filter(|flight| flight.envelope.binding == route.binding)
-                    .count();
-                (route, waiting)
+                let count = waiting.get(route.binding.as_str()).copied().unwrap_or(0);
+                (route, count)
             })
             .collect()
     }
