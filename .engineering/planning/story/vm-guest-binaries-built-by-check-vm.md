@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:vm-guest-binaries-built-by-check-vm
 kind: story
-status: draft
+status: active
 title: task check:vm builds the guest binaries once
 relations:
 - serves: vision:spindle
@@ -31,7 +31,10 @@ scope:
   path: crates/spindle-qemu/tests/spindle-qemu/microvm.rs
 - confidence: cited
   path: crates/spindle-qemu/tests/support/rally.rs
-revision: 11
+revision: 13
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T04:50:14Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "proposed", to: "active", at: "2026-11-29T04:50:15Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"review_outcome":9}}}
 ---
 ## Outcome
 

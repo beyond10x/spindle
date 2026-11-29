@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:qemu-tcp-test-intermittent
 kind: story
-status: draft
+status: active
 title: Two QEMU instances reach each other over TCP every time
 relations:
 - serves: vision:spindle
@@ -18,7 +18,10 @@ scope:
   path: crates/spindle-qemu/tests/spindle-qemu/microvm.rs
 - confidence: inferred
   path: crates/spindle-qemu/tests/spindle-qemu/probe.rs
-revision: 6
+revision: 8
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T04:50:15Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "proposed", to: "active", at: "2026-11-29T04:50:15Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":9}}}
 ---
 ## Outcome
 

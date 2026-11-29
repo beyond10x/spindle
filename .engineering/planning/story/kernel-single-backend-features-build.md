@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:kernel-single-backend-features-build
 kind: story
-status: draft
+status: active
 title: spindle-kernel builds with one storage backend feature alone
 relations:
 - serves: vision:spindle
@@ -15,7 +15,10 @@ scope:
   path: crates/spindle-kernel/src/sqlite.rs
 - confidence: cited
   path: crates/spindle-kernel/tests/spindle-kernel
-revision: 4
+revision: 6
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T04:50:15Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "proposed", to: "active", at: "2026-11-29T04:50:15Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":9}}}
 ---
 ## Outcome
 

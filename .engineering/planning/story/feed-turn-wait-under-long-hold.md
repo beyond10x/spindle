@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:feed-turn-wait-under-long-hold
 kind: story
-status: draft
+status: active
 title: A feed read waiting for its turn outlasts a read held back up to the ceiling
 relations:
 - serves: vision:spindle
@@ -16,7 +16,10 @@ scope:
   path: crates/spindle-kernel/src/sqlite.rs
 - confidence: inferred
   path: crates/spindle-kernel/tests/spindle-kernel/postgres.rs
-revision: 7
+revision: 9
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T04:50:14Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "proposed", to: "active", at: "2026-11-29T04:50:14Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":9}}}
 ---
 ## Outcome
 

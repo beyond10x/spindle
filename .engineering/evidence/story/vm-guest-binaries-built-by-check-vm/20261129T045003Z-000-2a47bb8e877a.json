@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-29T04:50:03Z",
+  "actor": "human:operator",
+  "artifact": "story:vm-guest-binaries-built-by-check-vm",
+  "kind": "story",
+  "revision": 11,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:wave40-acc-r1",
+    "review": "review-result:wave40-acc-r1",
+    "outcome": "fixed"
+  }
+}
