@@ -11,16 +11,19 @@
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use spindle_qemu::{GuestImage, HostKernel, Network, QemuLauncher, StaticBinaries};
 use spindle_target::{Artifact, LaunchPlan, Launcher, Peer, Resources, Running};
 
-/// How long the table's VM may take to boot, link and play the match to its end.
-pub const MATCH_WITHIN: Duration = Duration::from_secs(180);
-/// How long a player's VM may take to end once the table's has.
-pub const PLAYER_ENDS_WITHIN: Duration = Duration::from_secs(60);
+/// The one deadline of a test's matches, from its first launch: the table's VM boots, links and
+/// plays the match to its end, and each player's VM ends after it, under the runner's 60 s kill
+/// (`.config/nextest.toml`). A test that plays several matches plays them all under it. A match on
+/// three QEMU microVMs took about 4 s.
+pub const MATCH_WITHIN: Duration = Duration::from_secs(45);
+/// How long a player's VM may take to end once the table's has, within [`MATCH_WITHIN`].
+pub const PLAYER_ENDS_WITHIN: Duration = Duration::from_secs(10);
 /// The component that opens the match and ends it.
 pub const TABLE: &str = "rally-table";
 /// Where every guest finds the rally specification.
@@ -199,8 +202,16 @@ fn all(consoles: &[(String, String)]) -> String {
 
 /// Launches every plan on `launcher`, waits for the table to end the match and for each player
 /// to end after it, and checks that each VM exited 0 and that commands crossed between VMs:
-/// the table ran a delivered `MovePaddle`, each player a delivered `ObserveBall`.
+/// the table ran a delivered `MovePaddle`, each player a delivered `ObserveBall`. Every wait ends
+/// by [`MATCH_WITHIN`] from now.
 pub fn play(launcher: &mut dyn Launcher, plans: &[LaunchPlan]) -> Played {
+    play_by(launcher, plans, Instant::now() + MATCH_WITHIN)
+}
+
+/// [`play`], every wait ending by `deadline`: a test that plays several matches gives each the
+/// one deadline of them all.
+pub fn play_by(launcher: &mut dyn Launcher, plans: &[LaunchPlan], deadline: Instant) -> Played {
+    let left = || deadline.saturating_duration_since(Instant::now());
     let mut instances: Vec<Box<dyn Running>> = Vec::new();
     for plan in plans {
         match launcher.launch(plan) {
@@ -224,11 +235,11 @@ pub fn play(launcher: &mut dyn Launcher, plans: &[LaunchPlan]) -> Played {
         .position(|instance| instance.instance_id() == TABLE)
         .expect("the placement places the table");
     let exit = instances[table]
-        .wait(MATCH_WITHIN)
+        .wait(left())
         .expect("the table's VM is observable");
     let Some(exit) = exit else {
         panic!(
-            "the table did not end the match within {MATCH_WITHIN:?}:\n{}",
+            "the table did not end the match by its deadline (at most {MATCH_WITHIN:?}):\n{}",
             all(&snapshot(&instances))
         );
     };
@@ -240,7 +251,7 @@ pub fn play(launcher: &mut dyn Launcher, plans: &[LaunchPlan]) -> Played {
     );
     for index in (0..instances.len()).filter(|index| *index != table) {
         let ended = instances[index]
-            .wait(PLAYER_ENDS_WITHIN)
+            .wait(PLAYER_ENDS_WITHIN.min(left()))
             .expect("the player's VM is observable");
         assert_eq!(
             ended.and_then(|exit| exit.code),

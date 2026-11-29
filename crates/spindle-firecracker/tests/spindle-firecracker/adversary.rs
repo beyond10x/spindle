@@ -14,7 +14,12 @@ use spindle_firecracker::{
     Artifact, Firecracker, FirecrackerVm, Initramfs, LaunchError, LaunchPlan, Peer, Resources,
 };
 
-const BOOT_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long a case waits for its microVM, from its launch, under the runner's 60 s kill
+/// (`.config/nextest.toml`); the waits of a case that runs several share one deadline this long.
+const BOOT_TIMEOUT: Duration = Duration::from_secs(45);
+/// How long the killed-launcher case waits for its helper to launch a Firecracker; with the 2 s it
+/// lets that Firecracker run and the 3 s it gives it to end once the helper is killed, 45 s in all.
+const HELPER_LAUNCHES_WITHIN: Duration = Duration::from_secs(40);
 const NEEDS_A_VM: &str = "boots Firecracker: needs /dev/kvm, SPINDLE_FIRECRACKER, \
                           SPINDLE_FIRECRACKER_KERNEL and the musl guest binaries";
 
@@ -251,8 +256,11 @@ fn evidence(path: &Path) -> String {
         .join("\n")
 }
 
-fn finish(vm: &mut FirecrackerVm) -> String {
-    let exit = vm.wait(BOOT_TIMEOUT).expect("waiting succeeds");
+/// How a VM that should not have launched ended, waiting for it until `deadline` at most.
+fn finish(vm: &mut FirecrackerVm, deadline: Instant) -> String {
+    let exit = vm
+        .wait(deadline.saturating_duration_since(Instant::now()))
+        .expect("waiting succeeds");
     if exit.is_none() {
         let _ = vm.stop();
     }
@@ -316,7 +324,7 @@ fn a_guest_too_small_for_its_initramfs_is_refused_at_launch() {
         Err(other) => panic!("expected InvalidPlan, got {other}"),
         Ok(mut vm) => panic!(
             "a 64 MiB guest with a {size_mib} MiB initramfs was launched; {}",
-            finish(&mut vm)
+            finish(&mut vm, Instant::now() + BOOT_TIMEOUT)
         ),
     }
 }
@@ -387,11 +395,13 @@ fn plans_firecracker_rejects_are_refused_as_invalid_plans() {
         "voil\u{e0}SPINDLE_SETTING_INJECTED=yes".to_string(),
     )];
     let mut outcomes = Vec::new();
+    // A plan launched by mistake is waited for under the one deadline of both plans.
+    let deadline = Instant::now() + BOOT_TIMEOUT;
     for plan in [long, split] {
         let outcome = match launcher.launch(&plan) {
             Err(LaunchError::InvalidPlan(_)) => continue,
             Err(other) => format!("failed late: {other}"),
-            Ok(mut vm) => format!("launched: {}", finish(&mut vm)),
+            Ok(mut vm) => format!("launched: {}", finish(&mut vm, deadline)),
         };
         outcomes.push(format!("{}: {outcome}", plan.instance_id));
     }
@@ -476,7 +486,7 @@ fn a_killed_launcher_leaves_no_firecracker_running() {
             break pids;
         }
         assert!(
-            started.elapsed() < Duration::from_secs(60),
+            started.elapsed() < HELPER_LAUNCHES_WITHIN,
             "the helper launched no firecracker"
         );
         std::thread::sleep(Duration::from_millis(200));
