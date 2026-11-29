@@ -192,6 +192,51 @@ fn a_standby_reads_not_ready() {
     );
 }
 
+/// A guarded listener of a run that waits for its links (`story:run-one-component`): from its
+/// first request `GET /__spindle/ready` answers `503` with `linking: true`, while a request for a
+/// route is handed to the caller, not refused; once the links are up ([`Listener::linked`]) it
+/// answers `200` without `linking`.
+#[test]
+fn a_linking_listener_reads_not_ready_until_linked() {
+    const TOKEN: &str = "health-linking-token";
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+    let listener =
+        Listener::serve_guarded_linking(socket, surface(), TOKEN).expect("the listener serves");
+    let address = listener.local_addr();
+    let bearer = format!("Bearer {TOKEN}");
+    let headers = [("Authorization", bearer.as_str())];
+    let ready = |headers: &[(&str, &str)]| {
+        let (status, body) = get(address, "/__spindle/ready", headers);
+        let body: Value =
+            serde_json::from_str(&body).unwrap_or_else(|error| panic!("{error}: {body}"));
+        (status, body)
+    };
+    let (status, body) = ready(&headers);
+    assert_eq!(status, 503, "a run linking is not ready: {body}");
+    assert_eq!(
+        body,
+        serde_json::json!({"ready": false, "seed": "none", "stopping": false, "linking": true})
+    );
+    let mut stream = TcpStream::connect_timeout(&address, ANSWER).expect("the listener accepts");
+    write!(
+        stream,
+        "GET /api/model HTTP/1.1\r\nHost: {address}\r\nAuthorization: {bearer}\r\n\
+         Connection: close\r\n\r\n"
+    )
+    .expect("the request is written");
+    assert!(
+        listener.next(ANSWER).is_some(),
+        "a request reaches the caller while the run links"
+    );
+    listener.linked();
+    let (status, body) = ready(&headers);
+    assert_eq!(status, 200, "linked: {body}");
+    assert_eq!(
+        body,
+        serde_json::json!({"ready": true, "seed": "none", "stopping": false})
+    );
+}
+
 /// The route answers on a surface that records nothing, whose other `/__spindle/` paths answer
 /// `404`; on one whose requests prove their caller it answers `403` without the proxy's secret
 /// and `200` with it.

@@ -34,7 +34,7 @@ use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use spindle_capability::{
     Admission, Binding, Capability, DECISIONS_FILE, Environment, Requirements,
 };
-use spindle_cli::cli::{Cli, Command, LogFormat, StateCommand, StoreCommand};
+use spindle_cli::cli::{Cli, Command, LogFormat, PlayComponent, Split, StateCommand, StoreCommand};
 use spindle_host::{Host, HostError, rally};
 use spindle_kernel::{MemoryStore, SqliteStore, Store};
 
@@ -229,12 +229,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
             environment,
             split,
             ..
-        } if split.component.is_some() => component::run(&component::Linking {
+        } if split.flags.component.is_some() => component::run(&component::Linking {
             spec: &spec,
             environment: &environment,
-            component: split.component.as_deref().unwrap_or_default(),
-            listen: split.listen,
-            link_within: Duration::from_secs(split.link_within),
+            component: split.flags.component.as_deref().unwrap_or_default(),
+            listen: split.flags.listen,
+            link_within: split.link_within,
         }),
         Command::Run {
             spec,
@@ -328,16 +328,23 @@ fn run(cli: Cli) -> Result<ExitCode> {
             target_score,
             match_id,
             speed,
-            component: Some(component),
-            listen,
-            link_within,
+            split:
+                Split {
+                    flags:
+                        PlayComponent {
+                            component: Some(component),
+                            listen,
+                            ..
+                        },
+                    link_within,
+                },
         } => component::play(&component::Playing {
             linking: component::Linking {
                 spec: &spec,
                 environment: &environment,
                 component: &component,
                 listen,
-                link_within: Duration::from_secs(link_within),
+                link_within,
             },
             target_score,
             match_id: &match_id,
@@ -349,8 +356,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             target_score,
             match_id,
             speed,
-            component: None,
-            ..
+            split: _,
         } => play(&spec, &environment, target_score, &match_id, speed),
         Command::Deploy {
             spec,

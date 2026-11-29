@@ -67,10 +67,34 @@ struct Admitted {
     addresses: BTreeMap<String, SocketAddr>,
 }
 
+/// Refuses, naming each, the external causes `component` requires: a component run on its own
+/// answers none yet, from a call or otherwise (`story:run-component-answers-external-causes`).
+fn refuse_external_causes(ir: &spindle_spec::EssIr, component: &str, command: &str) -> Result<()> {
+    let causes = spindle_capability::derive(ir, Some(component))
+        .unwrap_or_default()
+        .into_keys()
+        .filter(|capability| {
+            capability
+                .as_str()
+                .starts_with(spindle_capability::Capability::EXTERNAL_PREFIX)
+        })
+        .map(|capability| capability.to_string())
+        .collect::<Vec<_>>();
+    if !causes.is_empty() {
+        bail!(
+            "{component} has external causes {}; {command} answers no external cause, from a \
+             call or otherwise: run the specification served by `run` instead",
+            causes.join(", ")
+        );
+    }
+    Ok(())
+}
+
 /// Admits `linking.component` on its own on `clock`, as `command` (`play --component`,
 /// `run --component`) names itself; `Break` with the exit status where admission refused it.
 /// The host gives up waiting once `signalled` is set. Refused before anything listens: no address
-/// to listen on, a `[seed]` or `[decisions]` table, and a peer without its address.
+/// to listen on, a `[seed]` or `[decisions]` table, an external cause, and a peer without its
+/// address.
 fn admit(
     linking: &Linking<'_>,
     clock: Arc<dyn Clock>,
@@ -88,6 +112,7 @@ fn admit(
         .with_context(|| format!("in {}", linking.environment.display()))?;
     crate::refuse_seed(&parsed, linking.environment, command)?;
     crate::refuse_decisions(&parsed, linking.environment, command)?;
+    refuse_external_causes(&loaded.ir, component, command)?;
     let state = tempfile::tempdir().context("creating the state directory")?;
     let mut host = match Host::component(loaded.ir, &parsed, clock, state.path(), component) {
         Ok(host) => host,
@@ -211,14 +236,40 @@ pub(crate) fn run(linking: &Linking<'_>) -> Result<ExitCode> {
 /// which sends while it is held.
 struct Linked {
     listener: TcpListener,
-    ingress: Option<spindle_ingress::Listener>,
+    ingress: Ingress,
     _telemetry: Option<spindle_telemetry::Sender>,
+}
+
+/// How long a component's ingress, closing, waits for its connections to take their answers, as
+/// a served run's does.
+const CLOSE_GRACE: Duration = Duration::from_secs(2);
+
+/// A component's ingress, if it has one, closed when dropped, whatever ends the run (the link
+/// bound, a link that closes, a signal, an error): it stops taking work, so the readiness reads
+/// `503`, and each request it holds or that waits in its backlog is answered `503` instead of
+/// being cut off with the process.
+struct Ingress(Option<spindle_ingress::Listener>);
+
+impl Ingress {
+    fn get(&self) -> Option<&spindle_ingress::Listener> {
+        self.0.as_ref()
+    }
+}
+
+impl Drop for Ingress {
+    fn drop(&mut self) {
+        if let Some(listener) = self.0.take() {
+            listener.stopping().store(true, Ordering::SeqCst);
+            listener.close(CLOSE_GRACE);
+        }
+    }
 }
 
 /// Listens, prints `{"component", "listening", "peers"}`, connects to every peer and waits for a
 /// link from each component whose events lead here, all within `link_within`; `Break` with the
 /// signal's exit status where one arrived. Where `serving` holds, the ingress is answered while
-/// the links are awaited; otherwise a request waits for every link.
+/// the links are awaited; otherwise a request waits for every link, and the ingress reads not
+/// ready (`linking: true`) until then.
 fn link(
     admitted: &mut Admitted,
     component: &str,
@@ -238,7 +289,7 @@ fn link(
         Some(listener) => listener,
         None => TcpListener::bind(listen).with_context(|| format!("listening on {listen}"))?,
     };
-    let ingress = ingress(host, component)?;
+    let ingress = Ingress(ingress(host, component, !serving)?);
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
     writeln!(
@@ -287,10 +338,13 @@ fn link(
         }
         host.accept(&listener)?;
         if serving {
-            serve(ingress.as_ref(), host);
+            serve(ingress.get(), host);
         }
         refused(host);
         std::thread::sleep(POLL);
+    }
+    if let Some(ingress) = ingress.get() {
+        ingress.linked();
     }
     Ok(ControlFlow::Continue(Linked {
         listener,
@@ -303,7 +357,7 @@ fn link(
 /// its ingress and delivers what its peers sent, printing what ran.
 fn step(host: &mut Host, linked: &Linked, out: &mut impl Write) -> Result<()> {
     host.accept(&linked.listener)?;
-    serve(linked.ingress.as_ref(), host);
+    serve(linked.ingress.get(), host);
     refused(host);
     let report = host.deliver()?;
     print(out, &report)
@@ -392,7 +446,13 @@ fn ingress_variable() -> String {
 /// The component's ingress, when the control process gave it an address as the setting
 /// `ingress` (`SPINDLE_SETTING_INGRESS`): its routes served there as `run` serves them, every request
 /// refused unless it carries the token in `ingress_token` and names that address as its `Host`.
-fn ingress(host: &Host, component: &str) -> Result<Option<spindle_ingress::Listener>> {
+/// Where `linking` holds, it reads not ready from its first request until
+/// [`spindle_ingress::Listener::linked`].
+fn ingress(
+    host: &Host,
+    component: &str,
+    linking: bool,
+) -> Result<Option<spindle_ingress::Listener>> {
     let variable = ingress_variable();
     let Ok(address) = std::env::var(&variable) else {
         return Ok(None);
@@ -413,11 +473,21 @@ fn ingress(host: &Host, component: &str) -> Result<Option<spindle_ingress::Liste
         .with_context(|| format!("{variable} is set but {token_variable} is not"))?;
     let surface = spindle_ingress::Surface::new(host.ir(), &[component.to_owned()], None)
         .map_err(|error| anyhow!("the ingress of {component}: {error}"))?;
-    let listener = match inherited_listener(ENV_INGRESS_FD, address)? {
-        Some(socket) => spindle_ingress::Listener::serve_guarded(socket, surface, &token),
-        None => spindle_ingress::Listener::bind_guarded(address.port(), surface, &token),
+    let serving = || format!("serving the ingress of {component} on {address}");
+    let listener = match (inherited_listener(ENV_INGRESS_FD, address)?, linking) {
+        (Some(socket), false) => spindle_ingress::Listener::serve_guarded(socket, surface, &token),
+        (None, false) => spindle_ingress::Listener::bind_guarded(address.port(), surface, &token),
+        (Some(socket), true) => {
+            spindle_ingress::Listener::serve_guarded_linking(socket, surface, &token)
+        }
+        // As `bind_guarded` binds: `127.0.0.1` at the address's port.
+        (None, true) => {
+            let socket = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, address.port()))
+                .with_context(serving)?;
+            spindle_ingress::Listener::serve_guarded_linking(socket, surface, &token)
+        }
     }
-    .with_context(|| format!("serving the ingress of {component} on {address}"))?;
+    .with_context(serving)?;
     Ok(Some(listener))
 }
 

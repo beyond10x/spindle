@@ -32,19 +32,51 @@ const START_WITHIN: Duration = Duration::from_secs(30);
 const NOT_YET: Duration = Duration::from_millis(500);
 /// How long a component takes to end once its peer has gone or it was told to stop.
 const END_WITHIN: Duration = Duration::from_secs(10);
+/// How long the case's launcher gives an instance it stops between `SIGTERM` and `SIGKILL`
+/// ([`ProcessLauncher::with_grace`]).
+const STOP_GRACE: Duration = Duration::from_secs(5);
+/// How long the launcher waits, at most, for each instance still running when it is dropped, as
+/// on a failed assertion (`spindle-target`'s own bound).
+const DROP_GRACE: Duration = Duration::from_secs(1);
+/// How long the link bound is where a case lets it run out.
+const LINK_WITHIN: Duration = Duration::from_secs(1);
 /// How many `Tick` commands the rally case sends after `OpenMatch`.
 const TICKS: usize = 16;
 const _: () = assert!(
-    START_WITHIN.as_secs() + 2 * END_WITHIN.as_secs() < KILL.as_secs(),
-    "rally_split_matches_one_process links and drives the match under one deadline, then waits \
-     for the table to stop and for the players to end, below the runner's kill"
+    START_WITHIN.as_secs() + STOP_GRACE.as_secs() + END_WITHIN.as_secs() + 3 * DROP_GRACE.as_secs()
+        < KILL.as_secs(),
+    "rally_split_matches_one_process starts the one process, links and drives the match under one \
+     deadline, stops the table within the launcher's grace, waits for both players under one \
+     deadline, and drops three instances, below the runner's kill"
 );
 const _: () = assert!(
-    START_WITHIN.as_secs() + 1 < KILL.as_secs(),
-    "a_second_specification_runs_split, run_component_serves_on_the_inherited_listeners, \
+    NOT_YET.as_millis()
+        + START_WITHIN.as_millis()
+        + END_WITHIN.as_millis()
+        + 2 * DROP_GRACE.as_millis()
+        < KILL.as_millis(),
+    "run_component_serves_on_the_inherited_listeners waits NOT_YET for the early request, \
+     START_WITHIN for its answer and END_WITHIN for shelf's line; \
+     a_request_held_when_the_link_bound_runs_out_is_answered waits END_WITHIN for the table to \
+     end and START_WITHIN for the answer; each drops at most two instances, below the runner's kill"
+);
+const _: () = assert!(
+    NOT_YET.as_millis()
+        + STOP_GRACE.as_millis()
+        + START_WITHIN.as_millis()
+        + DROP_GRACE.as_millis()
+        < KILL.as_millis(),
+    "a_request_held_on_sigterm_while_linking_is_answered waits NOT_YET, stops pad within the \
+     launcher's grace, waits START_WITHIN for the answer and drops one instance, below the \
+     runner's kill"
+);
+const _: () = assert!(
+    START_WITHIN.as_millis() + 2 * DROP_GRACE.as_millis() < KILL.as_millis(),
+    "run_component_reads_not_ready_until_linked, a_second_specification_runs_split, \
      run_component_accepts_the_launcher_environment, a_missing_peer_is_named, \
-     a_networked_component_without_an_ingress_is_named and a_served_flag_with_component_is_refused \
-     each wait under one deadline, plus NOT_YET, below the runner's kill"
+     a_networked_component_without_an_ingress_is_named, a_served_flag_with_component_is_refused \
+     and link_within_is_checked_only_with_component each wait under one deadline and drop at \
+     most two instances, below the runner's kill"
 );
 
 const RALLY: &str = "examples/rally/ess";
@@ -74,9 +106,12 @@ fn relative_to_the_crate(dir: &Path) -> PathBuf {
 
 /// Every case of this file that lets a child bind a link listener at an address the case names,
 /// in order: on Linux the `n`-th listens on `127.53.45.<n>`.
-const CASES: [&str; 2] = [
+const CASES: [&str; 5] = [
     "rally_split_matches_one_process",
     "run_component_serves_on_the_inherited_listeners",
+    "run_component_reads_not_ready_until_linked",
+    "a_request_held_when_the_link_bound_runs_out_is_answered",
+    "a_request_held_on_sigterm_while_linking_is_answered",
 ];
 
 /// The loopback host the processes of `case` listen on: its own on Linux, `127.0.0.1` elsewhere.
@@ -328,8 +363,8 @@ fn finished(mut command: Command, within: Duration) -> (Option<i32>, String, Str
 }
 
 /// The served `run` of rally on `laptop.toml`, every component in one process, and the address
-/// it prints once listening.
-fn served_rally() -> (Guard, SocketAddr) {
+/// it prints once listening, which must come within `within`.
+fn served_rally(within: Duration) -> (Guard, SocketAddr) {
     let mut child = Guard(
         spindle(&["run", RALLY, "--environment", LAPTOP], &[])
             .stdin(Stdio::null())
@@ -346,7 +381,7 @@ fn served_rally() -> (Guard, SocketAddr) {
         let _ = sender.send(line);
     });
     let line = receiver
-        .recv_timeout(START_WITHIN)
+        .recv_timeout(within)
         .unwrap_or_else(|error| panic!("the served run printed no line: {error}"));
     let ready: Value =
         serde_json::from_str(&line).unwrap_or_else(|error| panic!("{line:?} is not JSON: {error}"));
@@ -362,7 +397,8 @@ fn served_rally() -> (Guard, SocketAddr) {
 /// binding theirs, are sent the same `OpenMatch` and the same `Tick` commands through the table's
 /// ingress; the `MatchState` both answer is equal after each. No periodic binding fires in either
 /// (D1), so only the commands move the ball. Then the table is stopped with SIGTERM and exits 143,
-/// and each player exits 1 naming the table (D7).
+/// and each player exits 1 naming the table (D7). The one process's start, the links and the
+/// match share one deadline, and the players' ends another.
 #[test]
 fn rally_split_matches_one_process() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
@@ -370,9 +406,11 @@ fn rally_split_matches_one_process() {
     let [west, east] = ports.addresses[..] else {
         panic!("two addresses");
     };
+    let deadline = Instant::now() + START_WITHIN;
+    let left = || deadline.saturating_duration_since(Instant::now());
     let (link, link_address) = bound();
     let (ingress, ingress_address) = bound();
-    let mut launcher = ProcessLauncher::new(dir.path().join("consoles"));
+    let mut launcher = ProcessLauncher::new(dir.path().join("consoles")).with_grace(STOP_GRACE);
     let mut table_plan = plan(
         RALLY,
         "rally-table",
@@ -395,10 +433,8 @@ fn rally_split_matches_one_process() {
                 .expect("the player starts")
         })
         .collect::<Vec<_>>();
-    let (_served, served) = served_rally();
+    let (_served, served) = served_rally(left());
 
-    let deadline = Instant::now() + START_WITHIN;
-    let left = || deadline.saturating_duration_since(Instant::now());
     let open = json!({"match_id": "m1", "target_score": 2});
     let tick = json!({"match_id": "m1"});
     let commands = std::iter::once(("rally.table.OpenMatch", open))
@@ -441,8 +477,12 @@ fn rally_split_matches_one_process() {
         "SIGTERM ends the table with 143: {exit:?}\n{}",
         console(table.as_ref())
     );
+    let end = Instant::now() + END_WITHIN;
     for player in &mut players {
-        let exit = ended(player.as_mut(), END_WITHIN);
+        let exit = ended(
+            player.as_mut(),
+            end.saturating_duration_since(Instant::now()),
+        );
         let text = console(player.as_ref());
         assert_eq!(exit.code, Some(1), "{exit:?}:\n{text}");
         assert!(
@@ -482,7 +522,12 @@ fn a_second_specification_runs_split() {
     let deadline = Instant::now() + START_WITHIN;
     let input = json!({"note_id": "n1", "text": "split"});
     let write = route(NOTES, "pad", "notes.pad.WriteNote", &input);
-    let written = call(ingress_address, &write, Some(&input), START_WITHIN);
+    let written = call(
+        ingress_address,
+        &write,
+        Some(&input),
+        deadline.saturating_duration_since(Instant::now()),
+    );
     assert!(
         (200..300).contains(&written.0),
         "WriteNote: {written:?}\npad:\n{}\nshelf:\n{}",
@@ -621,6 +666,167 @@ fn run_component_serves_on_the_inherited_listeners() {
     );
 }
 
+/// The readiness a component's ingress answers while it waits for its links.
+fn linking() -> Value {
+    json!({"ready": false, "seed": "none", "stopping": false, "linking": true})
+}
+
+/// story:run-one-component: while `pad` waits for `shelf`, its ingress answers
+/// `GET /__spindle/ready` `503` with `linking: true`, as a served run reads not ready before it is;
+/// once `shelf` runs and the link is up, `200`. The probe is sent as soon as the ingress is handed
+/// over, so it is the first request `pad` reads.
+#[test]
+fn run_component_reads_not_ready_until_linked() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let ports = ports("run_component_reads_not_ready_until_linked", 1);
+    let shelf_address = ports.addresses[0];
+    let (pad_link, pad_address) = bound();
+    let (ingress, ingress_address) = bound();
+    let mut launcher = ProcessLauncher::new(dir.path().join("consoles"));
+    let mut pad_plan = plan(NOTES, "pad", pad_address, &[("shelf", shelf_address)]);
+    pad_plan.settings = ingress_settings(ingress_address);
+    launcher.hand(&pad_plan.instance_id, pad_link, Some(ingress));
+    let pad = launcher.launch(&pad_plan).expect("the pad starts");
+
+    let deadline = Instant::now() + START_WITHIN;
+    let ready = ("GET".to_owned(), "/__spindle/ready".to_owned());
+    let probe = || {
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !left.is_zero(),
+            "pad never read ready:\n{}",
+            console(pad.as_ref())
+        );
+        let (status, body) = call(ingress_address, &ready, None, left);
+        let body: Value = serde_json::from_str(&body).unwrap_or_else(|error| {
+            panic!(
+                "the readiness is not JSON ({error}): {status} {body:?}\n{}",
+                console(pad.as_ref())
+            )
+        });
+        (status, body)
+    };
+    let (status, body) = probe();
+    assert_eq!(
+        (status, &body),
+        (503, &linking()),
+        "pad reads not ready while shelf is missing:\n{}",
+        console(pad.as_ref())
+    );
+
+    let shelf_link = TcpListener::bind(shelf_address).expect("the shelf's link listener binds");
+    let shelf_plan = plan(NOTES, "shelf", shelf_address, &[]);
+    launcher.hand(&shelf_plan.instance_id, shelf_link, None);
+    let shelf = launcher.launch(&shelf_plan).expect("the shelf starts");
+    loop {
+        let (status, body) = probe();
+        if status == 200 {
+            assert_eq!(
+                body,
+                json!({"ready": true, "seed": "none", "stopping": false}),
+                "linked"
+            );
+            break;
+        }
+        assert_eq!(
+            (status, &body),
+            (503, &linking()),
+            "pad:\n{}\nshelf:\n{}",
+            console(pad.as_ref()),
+            console(shelf.as_ref())
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// story:run-one-component: a request the table holds while it waits for its players' links is
+/// answered `503` when the link bound runs out, before the table exits 1 naming the players it
+/// has no link from: it is not cut off with the process. The case listens at the players'
+/// addresses itself, so the table reaches them and then waits for links that never come.
+#[test]
+fn a_request_held_when_the_link_bound_runs_out_is_answered() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let ports = ports("a_request_held_when_the_link_bound_runs_out_is_answered", 2);
+    let [west, east] = ports.addresses[..] else {
+        panic!("two addresses");
+    };
+    let _players =
+        [west, east].map(|address| TcpListener::bind(address).expect("a player's address listens"));
+    let (link, link_address) = bound();
+    let (ingress, ingress_address) = bound();
+    let mut launcher = ProcessLauncher::new(dir.path().join("consoles"));
+    let mut table_plan = plan(
+        RALLY,
+        "rally-table",
+        link_address,
+        &[("rally-player-west", west), ("rally-player-east", east)],
+    );
+    table_plan.settings = ingress_settings(ingress_address);
+    table_plan
+        .settings
+        .push(("link_within".to_owned(), LINK_WITHIN.as_secs().to_string()));
+    launcher.hand(&table_plan.instance_id, link, Some(ingress));
+    let mut table = launcher.launch(&table_plan).expect("the table starts");
+
+    let open = json!({"match_id": "m1", "target_score": 2});
+    let sent = route(RALLY, "rally-table", "rally.table.OpenMatch", &open);
+    let mut held = TcpStream::connect(ingress_address).expect("the ingress takes a connection");
+    send(&mut held, &sent.0, &sent.1, Some(&open));
+    let exit = ended(table.as_mut(), END_WITHIN);
+    let text = console(table.as_ref());
+    assert_eq!(exit.code, Some(1), "{exit:?}:\n{text}");
+    assert!(
+        text.contains("has no link from") && text.contains("rally-player-west"),
+        "the table names the players it has no link from:\n{text}"
+    );
+    let (status, body) = answer(held, START_WITHIN);
+    assert_eq!(
+        status, 503,
+        "the request held while linking is answered, not cut off: {body:?}\n{text}"
+    );
+}
+
+/// story:run-one-component (D7): a request `pad` holds while it retries `shelf`, which never
+/// listens, is answered `503` when SIGTERM ends it with 143: it is not cut off with the process.
+#[test]
+fn a_request_held_on_sigterm_while_linking_is_answered() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let ports = ports("a_request_held_on_sigterm_while_linking_is_answered", 1);
+    let (pad_link, pad_address) = bound();
+    let (ingress, ingress_address) = bound();
+    let mut launcher = ProcessLauncher::new(dir.path().join("consoles")).with_grace(STOP_GRACE);
+    let mut pad_plan = plan(NOTES, "pad", pad_address, &[("shelf", ports.addresses[0])]);
+    pad_plan.settings = ingress_settings(ingress_address);
+    launcher.hand(&pad_plan.instance_id, pad_link, Some(ingress));
+    let mut pad = launcher.launch(&pad_plan).expect("the pad starts");
+
+    let input = json!({"note_id": "held", "text": "while linking"});
+    let write = route(NOTES, "pad", "notes.pad.WriteNote", &input);
+    let mut held = TcpStream::connect(ingress_address).expect("the ingress takes a connection");
+    send(&mut held, &write.0, &write.1, Some(&input));
+    held.set_read_timeout(Some(NOT_YET))
+        .expect("a read timeout");
+    let mut byte = [0_u8; 1];
+    let read = held.peek(&mut byte);
+    assert!(
+        matches!(&read, Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)),
+        "the command was answered, or its connection closed, while pad links: {read:?}\n{}",
+        console(pad.as_ref())
+    );
+    let exit = pad.stop().expect("the pad stops");
+    let text = console(pad.as_ref());
+    assert_eq!(
+        exit.code,
+        Some(143),
+        "SIGTERM ends pad with 143: {exit:?}\n{text}"
+    );
+    let (status, body) = answer(held, START_WITHIN);
+    assert_eq!(
+        status, 503,
+        "the request held while linking is answered, not cut off: {body:?}\n{text}"
+    );
+}
+
 /// story:run-one-component, acceptance 4: `pad`, whose `NoteWritten` leads to `shelf`, started
 /// without `SPINDLE_PEER_SHELF` exits 1 naming the peer and the variable, before it listens.
 #[test]
@@ -729,6 +935,7 @@ const REFUSED_WITH_COMPONENT: [&[&str]; 29] = [
 /// command line as a conflict with `--component`.
 #[test]
 fn a_served_flag_with_component_is_refused() {
+    let deadline = Instant::now() + START_WITHIN;
     for flag in &REFUSED_WITH_COMPONENT[..3] {
         let mut flagged = vec![
             "run",
@@ -748,7 +955,10 @@ fn a_served_flag_with_component_is_refused() {
                 vec![("SPINDLE_COMPONENT", "pad".to_owned())],
             ),
         ] {
-            let (code, stdout, stderr) = finished(spindle(&arguments, &variables), START_WITHIN);
+            let (code, stdout, stderr) = finished(
+                spindle(&arguments, &variables),
+                deadline.saturating_duration_since(Instant::now()),
+            );
             assert_eq!(
                 code,
                 Some(2),
@@ -784,6 +994,61 @@ fn a_served_flag_with_component_is_refused() {
                     .iter()
                     .any(|word| word.starts_with("--") && text.contains(word)),
             "{flag:?}: the error names --component and the flag: {text}"
+        );
+    }
+}
+
+/// `--link-within`, "only with `--component`; ignored otherwise", for `run` and for `play`: a
+/// value that is no bound (`0`, not a number) parses without `--component` and is refused with it,
+/// naming `--link-within`; a bound of 1 s parses with it.
+#[test]
+fn link_within_is_checked_only_with_component() {
+    for command in [
+        ["run", NOTES, "--environment", PROCESSES],
+        ["play", RALLY, "--environment", PROCESSES],
+    ] {
+        for bound in ["0", "soon"] {
+            let mut arguments = vec!["b10x-spindle"];
+            arguments.extend(command);
+            arguments.extend(["--link-within", bound]);
+            spindle_cli::cli::Cli::try_parse_from(&arguments).unwrap_or_else(|error| {
+                panic!("{arguments:?} is ignored without --component: {error}")
+            });
+            arguments.extend(["--component", "pad"]);
+            let error = spindle_cli::cli::Cli::try_parse_from(&arguments)
+                .err()
+                .unwrap_or_else(|| panic!("{arguments:?} is refused with --component"));
+            assert_eq!(
+                error.kind(),
+                clap::error::ErrorKind::ValueValidation,
+                "{arguments:?}: {error}"
+            );
+            assert!(
+                error.to_string().contains("--link-within"),
+                "{arguments:?}: {error}"
+            );
+        }
+        let mut arguments = vec!["b10x-spindle"];
+        arguments.extend(command);
+        arguments.extend(["--link-within", "1", "--component", "pad"]);
+        spindle_cli::cli::Cli::try_parse_from(&arguments)
+            .unwrap_or_else(|error| panic!("{arguments:?} parses: {error}"));
+    }
+    let (code, stdout, stderr) = finished(
+        spindle(
+            &["run", NOTES, "--environment", PROCESSES],
+            &[
+                ("SPINDLE_COMPONENT", "pad".to_owned()),
+                ("SPINDLE_SETTING_LINK_WITHIN", "0".to_owned()),
+            ],
+        ),
+        START_WITHIN,
+    );
+    assert_eq!(code, Some(2), "stdout: {stdout}\nstderr: {stderr}");
+    for named in ["--link-within", "SPINDLE_SETTING_LINK_WITHIN"] {
+        assert!(
+            stderr.contains(named),
+            "the refusal names {named}: {stderr}"
         );
     }
 }

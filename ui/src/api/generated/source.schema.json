@@ -742,8 +742,12 @@
     },
     "spindle.observe.Readiness": {
       "additionalProperties": false,
-      "description": "The answer of `GET /__spindle/ready`, with or without `--observe` and without the host's thread, beside its status: `200` where the run has no seed or its seed run has ended, a declared refusal among its entries included, and the run is not stopping; `503` while the seed runs, from the moment SIGINT or SIGTERM arrives, and while the run stands by for another process's lease of its PostgreSQL store. A probe reading `200` reads every view holding what the seed's last entry wrote.",
+      "description": "The answer of `GET /__spindle/ready`, with or without `--observe` and without the host's thread, beside its status: `200` where the run has no seed or its seed run has ended, a declared refusal among its entries included, and the run is not stopping; `503` while the seed runs, from the moment SIGINT or SIGTERM arrives, while the run stands by for another process's lease of its PostgreSQL store, and while a `run --component` waits for its links to its peers. A probe reading `200` reads every view holding what the seed's last entry wrote.",
       "properties": {
+        "linking": {
+          "description": "`true` while a `run --component` waits for its links: it has not yet reached every peer its events lead to or been linked by every peer whose events lead to it, and holds each request until they are up. Absent otherwise.",
+          "type": "boolean"
+        },
         "ready": {
           "description": "Whether the status is `200`.",
           "type": "boolean"
@@ -1643,8 +1647,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:0a820d868759667d6f7d99898ccc104e593dc847421cd0aae826ea843ff012ac",
-    "source_digest": "d2c046c43b0ce9c5c5d6ee8cffebc57f13200d483e39fdc18c709c73db11babb",
+    "contract_digest": "slice-sha256/2:42ef28d4dd231eeb53ef59355866ddea3b874a5b26c494abc1eb54509ef19ec7",
+    "source_digest": "e3190b74bdd8d4c6b0ea8cc84e8ce6bb762b18eb962c80913fbdb009cdeeead1",
     "specification_version": "v1",
     "system": "spindle"
   }

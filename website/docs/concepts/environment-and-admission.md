@@ -150,6 +150,10 @@ A served run whose every external cause is bound to a call needs neither `--deci
 `--answer-default`. With `--observe`, a cause a call answers is listed and counted with the source
 `call`, and one whose call failed as `unanswered`.
 
+A component run on its own process answers no external cause yet, from a call or otherwise:
+`run --component` and `play --component` stop with exit 1 before listening on a component that
+has one, naming each cause.
+
 ## Published events posted to a webhook
 
 The `[egress]` table binds a published event, by its qualified name, to an `[http.<name>]` call

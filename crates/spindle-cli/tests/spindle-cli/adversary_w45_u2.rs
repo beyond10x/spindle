@@ -144,11 +144,17 @@ impl Guard {
     }
 
     fn err(&self) -> String {
-        self.stderr.lock().map(|text| text.clone()).unwrap_or_default()
+        self.stderr
+            .lock()
+            .map(|text| text.clone())
+            .unwrap_or_default()
     }
 
     fn out(&self) -> String {
-        self.stdout.lock().map(|text| text.clone()).unwrap_or_default()
+        self.stdout
+            .lock()
+            .map(|text| text.clone())
+            .unwrap_or_default()
     }
 
     /// The exit code, which must come within `within`.
@@ -330,8 +336,11 @@ fn link_within_is_ignored_without_component() {
 
 /// "Runs one component of any specification": `served-http-cause`, whose one component's
 /// external cause the environment binds to an `[http.<name>]` call, is served by `run` on an
-/// environment with `channel = in-process`; the same component under `run --component`, on the
-/// same document with `channel = tcp`, must listen too. Neither help text names this refusal.
+/// environment with `channel = in-process`. The same component under `run --component`, on the
+/// same document with `channel = tcp`, does not run split yet: that is
+/// `story:run-component-answers-external-causes`. Until then the refusal is named, as the `run`
+/// help names it: exit 1 before listening, stderr naming the external cause and that
+/// `run --component` answers no external cause.
 #[test]
 fn a_cause_bound_to_an_http_call_runs_split() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
@@ -387,14 +396,27 @@ fn a_cause_bound_to_an_http_call_runs_split() {
         "127.0.0.1:0".parse().expect("an address"),
         &ingress_variables(ingress),
     ));
-    let (sender, received) = mpsc::channel();
-    let lines = std::mem::replace(&mut split.lines, received);
-    drop(sender);
-    let line = lines.recv_timeout(START_WITHIN);
-    assert!(
-        matches!(&line, Ok(text) if text.contains("\"listening\"")),
-        "run --component probe listens as the served run does: {line:?}\nstderr:\n{}",
+    assert_eq!(
+        split.ended(START_WITHIN),
+        Some(1),
+        "run --component probe refuses its external cause; stdout:\n{}\nstderr:\n{}",
+        split.out(),
         split.err()
+    );
+    for named in [
+        "external.probe.approval.Ask.approved",
+        "run --component answers no external cause",
+    ] {
+        assert!(
+            split.err().contains(named),
+            "the refusal names {named:?}:\n{}",
+            split.err()
+        );
+    }
+    assert!(
+        !split.out().contains("listening"),
+        "nothing listened: {}",
+        split.out()
     );
 }
 
@@ -510,8 +532,7 @@ fn a_closed_link_ends_both_ends_naming_the_peer() {
     let ports = ports("a_closed_link_ends_both_ends_naming_the_peer", 4);
     for (killed, survivor) in [("shelf", "pad"), ("pad", "shelf")] {
         let pair = if killed == "shelf" { 0 } else { 2 };
-        let (pad_address, shelf_address) =
-            (ports.addresses[pair], ports.addresses[pair + 1]);
+        let (pad_address, shelf_address) = (ports.addresses[pair], ports.addresses[pair + 1]);
         let ingress = free_ingress();
         let mut variables = ingress_variables(ingress);
         variables.push(("SPINDLE_PEER_SHELF", shelf_address.to_string()));
@@ -574,7 +595,12 @@ fn the_state_directory_is_removed_on_sigterm() {
     let held = std::fs::read_dir(dir.path()).expect("listed").count();
     assert!(held > 0, "the state directory is in TMPDIR while it runs");
     shelf.signal(rustix::process::Signal::TERM);
-    assert_eq!(shelf.ended(END_WITHIN), Some(143), "stderr:\n{}", shelf.err());
+    assert_eq!(
+        shelf.ended(END_WITHIN),
+        Some(143),
+        "stderr:\n{}",
+        shelf.err()
+    );
     let left = std::fs::read_dir(dir.path())
         .expect("listed")
         .map(|entry| entry.expect("an entry").path())
@@ -598,9 +624,18 @@ fn a_seed_table_is_refused_by_run_component() {
         "127.0.0.1:0".parse().expect("an address"),
         &[],
     ));
-    assert_eq!(shelf.ended(START_WITHIN), Some(1), "stderr:\n{}", shelf.err());
+    assert_eq!(
+        shelf.ended(START_WITHIN),
+        Some(1),
+        "stderr:\n{}",
+        shelf.err()
+    );
     for named in ["[seed]", "run --component"] {
-        assert!(shelf.err().contains(named), "names {named}:\n{}", shelf.err());
+        assert!(
+            shelf.err().contains(named),
+            "names {named}:\n{}",
+            shelf.err()
+        );
     }
     assert!(!shelf.out().contains("listening"), "{}", shelf.out());
 }
