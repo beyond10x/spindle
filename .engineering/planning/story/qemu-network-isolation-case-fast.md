@@ -10,12 +10,13 @@ relations:
 scope:
 - confidence: cited
   path: crates/spindle-qemu/tests/spindle-qemu/adversary.rs
-revision: 3
+revision: 4
 ---
 ## Outcome
 
-The QEMU test `no_process_outside_the_launcher_receives_the_vm_network` ends within 10 s of its
-guest's boot on an idle host. It no longer waits out the guest's whole `call --within 30` retry
+The QEMU test `no_process_outside_the_launcher_receives_the_vm_network` takes under 15 s, counted
+from the test's start (the time nextest reports, the guest's boot included; a QEMU guest boots in
+about 3.2 s, wave 40 U3's runs). It no longer waits out the guest's whole `call --within 30` retry
 window, and it still fails when a process outside the launcher receives the VM network.
 
 ## Why
@@ -40,7 +41,8 @@ All of it can be shown on a host with `/dev/kvm` and QEMU and without Firecracke
 
 - In 5 VM runs (`cargo nextest run -p spindle-qemu --run-ignored all -E
   'test(=adversary::no_process_outside_the_launcher_receives_the_vm_network)'` under `slot
-  --here`), the test passes each time in under 15 s, and its times are reported.
+  --here`), the test passes each time in under 15 s as nextest reports it (from the test's start,
+  the guest's boot included), and the five times are reported.
 - A mutant that lets a socket outside the launcher receive the VM network makes the test fail. An
   example is the launcher's network group joined on loopback without its namespace. The mutant is
   shown red once, then reverted, and its diff and output are reported.

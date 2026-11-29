@@ -30,6 +30,8 @@ scope:
 - confidence: cited
   path: crates/spindle-observe-api
 - confidence: cited
+  path: docs/design/observe.md
+- confidence: cited
   path: ess/domains/observe.yaml
 - confidence: cited
   path: ess/fixtures/observe/metrics/families.json
@@ -37,7 +39,9 @@ scope:
   path: ess/generated/jsonschema
 - confidence: cited
   path: ui/src/api/generated
-revision: 6
+- confidence: cited
+  path: website/docs/concepts/observe.md
+revision: 8
 ---
 # An observed run shows how long each component's admission took
 
@@ -54,6 +58,12 @@ Part of `story:store-and-kernel-durations` as filed, split off when wave 39 was 
 exposition, and reads nothing that the store and decision timing writes. It registers its family in
 `metrics.rs` `FAMILIES` and `families.json`, as that story and
 `story:request-histogram-operation-labels` (wave 40) did, so it runs after both.
+
+`epic:runtime-observability-depth` promises "a duration histogram at every level ... admission once
+per component at start" (`.engineering/planning/epic/runtime-observability-depth.md:24-26`). This
+story delivers that level as a gauge with one sample per component, not a histogram. Admission runs
+once per component, at start, so a histogram would hold one observation per series and never move;
+a gauge says the same with one sample and no buckets.
 
 ## Decided when scoped
 
@@ -82,8 +92,9 @@ Both decisions were proposed when the story was filed and are resolved here to l
 ## Acceptance
 
 - `admission_is_timed_once_per_component` (`crates/spindle-cli/tests/spindle-cli/observe.rs`,
-  `RALLY` `:695`): two scrapes give the admission gauge one sample per component, and the second
-  equals the first.
+  `RALLY` `:695`): two scrapes give the admission gauge one sample per component, every sample is
+  above 0 (a measured duration, not a constant), and the second scrape's samples equal the first's.
+  It fails while the gauge is missing or writes 0.
 - `observe::the_families_route_lists_what_the_metrics_expose` (`observe.rs:1109`) lists the gauge,
   and `metrics::tests::the_families_are_the_specified_families` (`metrics.rs:771`) holds it equal to
   `ess/fixtures/observe/metrics/families.json`.
@@ -96,6 +107,9 @@ Both decisions were proposed when the story was filed and are resolved here to l
   `task generate:observe`.
 - A host built through `Host::open` or `Host::supplied` reports no admission durations, and the
   exposition writes no gauge sample for it (a case in `crates/spindle-host/tests`).
+- The family is documented where the other families are: a row in the family table of
+  `website/docs/concepts/observe.md` (`:52-67`) and a mention beside the family sentence of
+  `docs/design/observe.md` (`:307`). `task docs-check` passes.
 - `CHANGELOG.md` names the gauge under `### Added`.
 
 ## Scope
@@ -122,7 +136,8 @@ story or the tree) or **inferred** (a reading that could be wrong).
   `crates/spindle-ingress/tests/spindle-ingress/adversary_w35_u2.rs:73-77` — cited
 - **Also likely:** `crates/spindle-host/src/lib.rs:29` re-exports `admit`; `admit_timed` needs no
   re-export if only `host.rs` calls it — inferred
-- **Documents:** `CHANGELOG.md` — inferred
+- **Documents:** `website/docs/concepts/observe.md` (family table `:52-67`),
+  `docs/design/observe.md` (`:307`) — cited (parallel-safety critic, round 1); `CHANGELOG.md` — inferred
 - **Would collide with:** any unit that adds or changes a metric family (`FAMILIES`,
   `families.json`, `observe.yaml:592`, `adversary_w35_u2.rs:76`, every regenerated observe file);
   any unit changing `Host` construction or `Reader` fields

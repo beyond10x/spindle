@@ -30,7 +30,7 @@ scope:
   path: crates/spindle-qemu/tests/spindle-qemu/rally.rs
 - confidence: cited
   path: crates/spindle-qemu/tests/support/rally.rs
-revision: 6
+revision: 7
 ---
 ## Outcome
 
@@ -81,6 +81,12 @@ The tcp pair `two_qemu_instances_reach_each_other_over_tcp` keeps its 50 s deadl
 - The child processes that sleep 300 s (`crates/spindle-qemu/tests/spindle-qemu/adversary.rs:388`)
   and 600 s (`crates/spindle-firecracker/tests/spindle-firecracker/adversary.rs:451`) are the bodies
   of processes the tests kill. They are not waits, and they stay.
+- The guest commands `exchange --timeout 600` of the Firecracker cases
+  `a_killed_launcher_leaves_no_firecracker_running` (`crates/spindle-firecracker/tests/spindle-firecracker/adversary.rs:444`)
+  and the `dropped` case (`:523`) run inside microVMs that the test kills or drops; the guest
+  waits, the test does not. The `from_secs` grep does not see them, because they are strings. They
+  are bounded by the test's own waits, which this story cuts to at most 55 s, and they stay at
+  600 s so that the guest is still running when the test kills it.
 
 ## Acceptance
 
@@ -95,10 +101,17 @@ Shown on a host with `/dev/kvm` and QEMU and without Firecracker:
   `BOOT`, `BOOT_TIMEOUT`, `MATCH_WITHIN` and `PLAYER_ENDS_WITHIN` and the wait at `adversary.rs:408`
   are each at most 55 s, and a test that runs several in sequence shares one deadline of at most
   55 s.
+- `git grep -n -E -- '--(timeout|within) [0-9]{3,}' crates/spindle-qemu/tests
+  crates/spindle-firecracker/tests` finds only the two guest commands `exchange --timeout 600`
+  (`crates/spindle-firecracker/tests/spindle-firecracker/adversary.rs:444`, `:523`), whose
+  microVMs the test kills.
 - In 5 QEMU VM runs (`cargo nextest run -p spindle-qemu --run-ignored all` under `slot --here`),
   every case passes, the slowest is under 60 s, and each run's ten slowest are reported.
-- A QEMU VM test made to hang (for example, a guest command of `sleep 600`) is killed at 60 s and
-  counted as failed. It is shown once, then reverted.
+- A QEMU VM test made to hang by a `std::thread::sleep` of 600 s in the test body, after its
+  microVM launched and before any of the test's own waits, is killed by the runner at 60 s and
+  counted as failed in `task check:vm`'s output, and no QEMU process of that test is left running
+  afterwards. The hang has no test-side wait, so only the runner's kill can end it. It is shown
+  once, its output reported, then reverted.
 - `AGENTS.md`'s VM tests paragraph (`:125-141`) names the runner and the 60 s kill.
 
 Shown only on CI or on a host with `SPINDLE_FIRECRACKER` and `SPINDLE_FIRECRACKER_KERNEL`, and not
