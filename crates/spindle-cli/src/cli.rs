@@ -794,11 +794,13 @@ pub enum Command {
     /// /api/catalogue?component=` a component's counters; `GET /api/stream` Server-Sent Events,
     /// one `sample` per instance per period and one `state` per state change, after the samples
     /// of the last 15 minutes; `GET /api/views/<component>/<view>` the view's answer from the
-    /// ingress of a running instance; `GET /` the observe UI, built into this binary. SIGINT,
-    /// SIGTERM or SIGHUP stops every instance and exits 130, 143 or 129. Each instance is also
-    /// sent SIGTERM by the system should `deploy` end without stopping it. An environment
-    /// document with a `[seed]` or a `[decisions]` table exits 1 before anything is launched: no
-    /// instance submits a seed or answers an external cause from a file.
+    /// ingress of a running instance; `GET /__spindle/metrics` the instances' samples as
+    /// Prometheus text, each series labelled with its `placement`, and `GET
+    /// /__spindle/metrics/families` those families; `GET /` the observe UI, built into this
+    /// binary. SIGINT, SIGTERM or SIGHUP stops every instance and exits 130, 143 or 129. Each
+    /// instance is also sent SIGTERM by the system should `deploy` end without stopping it. An
+    /// environment document with a `[seed]` or a `[decisions]` table exits 1 before anything is
+    /// launched: no instance submits a seed or answers an external cause from a file.
     Deploy {
         /// The specification directory.
         spec: PathBuf,

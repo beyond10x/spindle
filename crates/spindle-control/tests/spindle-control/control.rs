@@ -832,3 +832,292 @@ fn samples_older_than_fifteen_minutes_are_dropped() {
     assert_eq!(held(&history, "a-0"), [2, 3]);
     assert_eq!(held(&history, "b-0"), Vec::<u64>::new());
 }
+
+/// The families the control process writes, `story:control-process-metrics` D2: those a frame
+/// feeds.
+const FRAMED_FAMILIES: [&str; 15] = [
+    "spindle_commands_total",
+    "spindle_command_failures_total",
+    "spindle_command_duration_seconds",
+    "spindle_command_decision_duration_seconds",
+    "spindle_events_appended_total",
+    "spindle_bindings_total",
+    "spindle_binding_retries_total",
+    "spindle_timer_ticks_total",
+    "spindle_store_rows_written_total",
+    "spindle_store_bytes_written_total",
+    "spindle_store_read_duration_seconds",
+    "spindle_store_append_duration_seconds",
+    "spindle_view_reads_total",
+    "spindle_view_read_duration_seconds",
+    "spindle_view_rows_returned_total",
+];
+
+/// The two routes of the deployment's metrics.
+const METRICS_ROUTES: [&str; 2] = ["/__spindle/metrics", "/__spindle/metrics/families"];
+
+/// The value of the label `label` in the sample line `line`; `None` where it has none.
+fn label_value<'a>(line: &'a str, label: &str) -> Option<&'a str> {
+    let open = line.find('{')?;
+    let close = line.rfind('}')?;
+    let pairs = &line[open + 1..close];
+    let start = pairs
+        .match_indices(&format!("{label}=\""))
+        .map(|(at, _)| at)
+        .find(|at| *at == 0 || pairs.as_bytes()[at - 1] == b',')?;
+    let rest = &pairs[start + label.len() + 2..];
+    rest.find('"').map(|end| &rest[..end])
+}
+
+/// The sample lines of the exposition `text`: every line that is neither a comment nor blank.
+fn sample_lines(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect()
+}
+
+/// The family and kind each `# TYPE` line of the exposition `text` names, in order.
+fn typed_families(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("# TYPE "))
+        .map(|rest| {
+            let (name, kind) = rest.split_once(' ').expect("a # TYPE line names a kind");
+            (name.to_owned(), kind.to_owned())
+        })
+        .collect()
+}
+
+/// Whether `line` is a sample of the family `family`, not of another family it prefixes.
+fn of_family(line: &str, family: &str) -> bool {
+    line.strip_prefix(family)
+        .is_some_and(|rest| rest.starts_with(['{', ' ']))
+}
+
+/// Waits until the control process's `/__spindle/metrics` has a `spindle_commands_total` series
+/// of `pad-0`, at most [`STARTUP`] and never past `deadline`; that exposition. Every answer on the
+/// way must be `200`.
+fn until_pad_has_counted(deployed: &Deployed, deadline: &Deadline) -> String {
+    let control = &deployed.control;
+    let within = deadline.step(STARTUP);
+    loop {
+        let answered = get(
+            control,
+            &with_token(control, "/__spindle/metrics"),
+            &deadline.step(ANSWER),
+        );
+        assert_eq!(
+            answered.status, 200,
+            "GET /__spindle/metrics: {}",
+            answered.body
+        );
+        if sample_lines(&answered.body).iter().any(|line| {
+            of_family(line, "spindle_commands_total")
+                && label_value(line, "placement") == Some("pad-0")
+        }) {
+            return answered.body;
+        }
+        if within.passed() {
+            panic!(
+                "waiting for pad-0's spindle_commands_total series: none after {:?} in\n{}\n{}",
+                deadline.elapsed(),
+                answered.body,
+                diagnosis(deployed, "pad-0")
+            );
+        }
+        within.pause();
+    }
+}
+
+/// story:control-process-metrics: every series names a placed instance, pad-0's seed is counted,
+/// and the families are exactly those a frame feeds.
+#[test]
+fn the_control_process_has_a_series_per_instance() {
+    let deadline = Deadline::start();
+    let deployed = deploy(&placement("", ""));
+    let text = until_pad_has_counted(&deployed, &deadline);
+    let lines = sample_lines(&text);
+    assert!(!lines.is_empty(), "{text}");
+    for line in &lines {
+        let instance = label_value(line, "placement");
+        assert!(
+            matches!(instance, Some("pad-0" | "shelf-0")),
+            "{line} names no placed instance ({instance:?}):\n{text}"
+        );
+    }
+    assert!(
+        lines
+            .iter()
+            .any(|line| of_family(line, "spindle_commands_total")
+                && label_value(line, "placement") == Some("pad-0")),
+        "{text}"
+    );
+    let typed = typed_families(&text)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect::<BTreeSet<_>>();
+    let framed = FRAMED_FAMILIES
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(typed, framed, "{text}");
+    assert!(
+        !text.contains("spindle_metrics_series_mode") && !text.contains("spindle_http_"),
+        "{text}"
+    );
+}
+
+/// The `command="<c>",outcome="<o>"` values of a `spindle_commands_total` line, and its value.
+fn command_count(line: &str) -> Option<(String, String, u64)> {
+    let command = label_value(line, "command")?;
+    let outcome = label_value(line, "outcome")?;
+    let value = line.rsplit_once(' ')?.1.parse().ok()?;
+    Some((command.to_owned(), outcome.to_owned(), value))
+}
+
+/// story:control-process-metrics D4: once pad-0's samples hold still, each of its command counts
+/// in `/__spindle/metrics` is the counter its last sample carries.
+#[test]
+fn the_control_counts_equal_the_frames() {
+    let deadline = Deadline::start();
+    let deployed = deploy(&placement("", ""));
+    let control = &deployed.control;
+    until_pad_has_counted(&deployed, &deadline);
+    let mut stream = Stream::open(control, &deadline);
+    let within = deadline.step(STARTUP);
+    let mut last: Option<Value> = None;
+    let steady = loop {
+        let message = stream.next(&within).unwrap_or_else(|| {
+            panic!(
+                "waiting for two equal samples of pad-0: none after {:?}",
+                deadline.elapsed()
+            )
+        });
+        if message.event != "sample" || message.data["instance_id"] != "pad-0" {
+            continue;
+        }
+        let counters = message.data["counters"].clone();
+        let counted = counters.as_array().is_some_and(|counters| {
+            counters.iter().any(|counter| {
+                counter["name"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with("command."))
+                    && counter["value"].as_u64().unwrap_or(0) > 0
+            })
+        });
+        if counted && last.as_ref() == Some(&counters) {
+            break counters;
+        }
+        last = Some(counters);
+    };
+    let text = get(
+        control,
+        &with_token(control, "/__spindle/metrics"),
+        &deadline,
+    )
+    .body;
+    let counters = steady
+        .as_array()
+        .expect("a sample's counters are a list")
+        .iter()
+        .map(|counter| {
+            (
+                counter["name"].as_str().unwrap_or_default().to_owned(),
+                counter["value"].as_u64().unwrap_or_default(),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut compared = 0;
+    for line in sample_lines(&text) {
+        if !of_family(line, "spindle_commands_total")
+            || label_value(line, "placement") != Some("pad-0")
+        {
+            continue;
+        }
+        let (command, outcome, value) =
+            command_count(line).unwrap_or_else(|| panic!("{line} is a command count"));
+        let name = format!("command.{command}.{outcome}");
+        assert_eq!(
+            counters.get(&name),
+            Some(&value),
+            "{line}: the sample carries {name} = {:?}\n{counters:#?}",
+            counters.get(&name)
+        );
+        compared += 1;
+    }
+    assert!(compared > 0, "no command count of pad-0 in\n{text}");
+}
+
+/// story:control-process-metrics: both routes need the token, like the API.
+#[test]
+fn the_control_metrics_need_the_token() {
+    let deadline = Deadline::start();
+    let deployed = deploy(&placement("", ""));
+    let control = &deployed.control;
+    for route in METRICS_ROUTES {
+        let answered = get(control, route, &deadline);
+        assert_eq!(answered.status, 401, "{route}: {}", answered.body);
+        assert!(!answered.body.contains("pad-0"), "{}", answered.body);
+    }
+}
+
+/// story:control-process-metrics: both routes check the `Host` header, like the API.
+#[test]
+fn the_control_metrics_check_the_host() {
+    let deadline = Deadline::start();
+    let deployed = deploy(&placement("", ""));
+    let control = &deployed.control;
+    let address = control.local_addr();
+    let foreign = format!("example.test:{}", address.port());
+    for route in METRICS_ROUTES {
+        let path = with_token(control, route);
+        let answered = request(address, "GET", &path, &foreign, &[], "", &deadline);
+        assert_eq!(answered.status, 403, "{route}: {}", answered.body);
+        assert!(!answered.body.contains("pad-0"), "{}", answered.body);
+    }
+}
+
+/// story:control-process-metrics D9: the families answer validates and describes exactly the
+/// families of the exposition, with the same kind and `placement` last.
+#[test]
+fn the_control_families_match_its_exposition() {
+    let deadline = Deadline::start();
+    let deployed = deploy(&placement("", ""));
+    let control = &deployed.control;
+    let exposition = get(
+        control,
+        &with_token(control, "/__spindle/metrics"),
+        &deadline,
+    );
+    assert_eq!(exposition.status, 200, "{}", exposition.body);
+    let answered = get(
+        control,
+        &with_token(control, "/__spindle/metrics/families"),
+        &deadline,
+    );
+    assert_eq!(answered.status, 200, "{}", answered.body);
+    let families: Value = serde_json::from_str(&answered.body).expect("JSON");
+    let errors = validator("MetricFamilies").validate(&families);
+    assert!(errors.is_empty(), "{errors:?}\n{families:#}");
+    let listed = families["families"]
+        .as_array()
+        .expect("a list of families")
+        .iter()
+        .map(|family| {
+            let labels = family["labels"].as_array().expect("labels");
+            assert_eq!(
+                labels.last().and_then(Value::as_str),
+                Some("placement"),
+                "{family}"
+            );
+            (
+                family["name"].as_str().expect("a name").to_owned(),
+                family["kind"].as_str().expect("a kind").to_owned(),
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    let typed = typed_families(&exposition.body)
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    assert!(!typed.is_empty(), "{}", exposition.body);
+    assert_eq!(listed, typed, "{}", exposition.body);
+}

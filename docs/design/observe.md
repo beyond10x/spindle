@@ -242,7 +242,17 @@ first stories.
 
 A served run (`b10x-spindle run` over `http-loopback`, not `deploy`) gets its own Prometheus text,
 request log and topology under the reserved prefix `/__spindle/`; § 10 specifies their answers.
-Exposing the deployment's samples as Prometheus text stays a later story.
+The control process of `deploy` serves the deployment's samples as Prometheus text at
+`GET /__spindle/metrics`, behind its token and `Host` check (`story:control-process-metrics`):
+the families the instances' frames feed, the commands, failures, command and decision durations,
+events, bindings, retries, timer ticks, store rows, bytes, reads and appends, and the view reads,
+durations and rows returned, each series written per command with the placement's instance id as
+its last label, `placement` (Prometheus sets `instance` itself), and each instance at the counts
+of its frame of the highest sequence, kept past the 15-minute window.
+`GET /__spindle/metrics/families` describes those families as a
+`spindle.observe.MetricFamilies`. The families a frame does not carry (admission, external
+causes, entity rows, resets, bound refusals, seed commands, the scrape and the series mode, and
+the `spindle_http_*` families) stay with the served run.
 
 ## 8. Order
 

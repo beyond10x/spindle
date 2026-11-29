@@ -6,6 +6,37 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- The control process of `deploy` answers `GET /__spindle/metrics` with its instances' samples
+  as Prometheus text and `GET /__spindle/metrics/families` with their families, both behind its
+  token and `Host` check. It writes the 15 families a telemetry frame feeds (commands, failures,
+  command and decision durations, events, bindings, retries, timer ticks, store rows, bytes, reads
+  and appends, view reads, view read durations and rows returned), every series per command and
+  with `placement`, the placement's instance id, as its last label (not `instance`, which
+  Prometheus sets itself on every scraped series); an instance is written at the counts of its
+  frame of the highest sequence, which the control process keeps past the 15-minute window, so
+  an older frame read late lowers no count, and an instance without a frame has no series. A
+  frame's values are matched to the catalogue by name: one the catalogue lacks is skipped, as is
+  a histogram with other bounds, and a histogram with more counts than bounds is written as one
+  series, the counts past the last bound added to its `+Inf` bucket. The served run's
+  other families stay with it. `spindle_ingress::deployment_exposition` and
+  `deployment_families` write them from each instance's catalogue and frame; the
+  `MetricFamilies` and `MetricLabel` descriptions name the control process and `placement`
+  (`story:control-process-metrics`).
+
+### Fixed
+
+- The QEMU case `two_qemu_instances_reach_each_other_over_tcp` no longer fails when the calling
+  microVM powers off before the serving probe has the acknowledgement of its reply. The guest
+  test binary `spindle-qemu-probe call`, once it has the reply, reads to the server's end of
+  stream, sends its own and waits until the server acknowledges it (at most 5 s), then prints
+  `end of stream acknowledged` or the reason it was not, and ends OK either way; `serve` is
+  unchanged. No product crate changes (`story:qemu-pair-reply-acknowledged`).
+
+- The deadline case of the concurrent-reads tests checks when each block began, not the run's
+  total time, which a loaded runner overshoots (`story:concurrent-reads-deadline-case-steady`).
+
 ## [0.36.0] - 2026-11-29
 
 ### Added

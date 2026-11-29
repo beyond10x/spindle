@@ -34,13 +34,20 @@
 //! specification declares, and the series that then share every label summed, so the series
 //! no longer grow with the specification. It is applied here, when the scrape is written: the
 //! [`Recorder`] keeps every label, since the topology's `routes` edges read them.
+//!
+//! The control process of `deploy` writes the families its instances' frames feed (`FRAMED`)
+//! from each instance's last frame, every series with [`PLACEMENT_LABEL`] last
+//! ([`deployment_exposition`], [`deployment_families`]; `story:control-process-metrics`).
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use spindle_host::Reader;
-use spindle_telemetry::{Counters, DURATION_BOUNDS_US, Key, Kind, StoreOp};
+use spindle_telemetry::{
+    Catalogue, CounterValue, Counters, DURATION_BOUNDS_US, Frame, HistogramValue, Key, Kind,
+    StoreOp,
+};
 
 use super::{Recorder, Traffic};
 
@@ -312,13 +319,26 @@ pub(crate) const FAMILIES: [Family; 25] = [
 /// `spindle.observe.MetricFamilies`. It reads nothing of the run, so it is the same in every
 /// [`SeriesMode`].
 pub(crate) fn families() -> serde_json::Value {
-    let families = FAMILIES
-        .iter()
+    described(FAMILIES.iter(), &[])
+}
+
+/// `families` as a `spindle.observe.MetricFamilies`, each with `appended` after its own labels.
+fn described<'a>(
+    families: impl Iterator<Item = &'a Family>,
+    appended: &[&str],
+) -> serde_json::Value {
+    let families = families
         .map(|family| {
+            let labels = family
+                .labels
+                .iter()
+                .chain(appended)
+                .copied()
+                .collect::<Vec<_>>();
             serde_json::json!({
                 "name": family.name,
                 "kind": family.kind,
-                "labels": family.labels,
+                "labels": labels,
                 "summary": family.summary,
                 "level": family.level,
                 "unit": family.unit,
@@ -326,6 +346,67 @@ pub(crate) fn families() -> serde_json::Value {
         })
         .collect::<Vec<_>>();
     serde_json::json!({ "families": families })
+}
+
+/// The label the control process of `deploy` appends, last, to every series it writes: the id
+/// the placement document gives the instance whose frame the series was read from.
+pub const PLACEMENT_LABEL: &str = "placement";
+
+/// The families a `spindle-telemetry/1` frame feeds, those [`counted`] writes: the only ones the
+/// control process of `deploy` can write (`story:control-process-metrics` D2). The others a
+/// served run writes are read from its recorder or its host, which a frame does not carry (D12).
+pub(crate) const FRAMED: [&str; 15] = [
+    "spindle_commands_total",
+    "spindle_command_failures_total",
+    "spindle_command_duration_seconds",
+    "spindle_command_decision_duration_seconds",
+    "spindle_events_appended_total",
+    "spindle_bindings_total",
+    "spindle_binding_retries_total",
+    "spindle_timer_ticks_total",
+    "spindle_store_rows_written_total",
+    "spindle_store_bytes_written_total",
+    "spindle_store_read_duration_seconds",
+    "spindle_store_append_duration_seconds",
+    "spindle_view_reads_total",
+    "spindle_view_read_duration_seconds",
+    "spindle_view_rows_returned_total",
+];
+
+/// The families of [`FRAMED`], in the order of [`FAMILIES`].
+fn framed_families() -> impl Iterator<Item = &'static Family> {
+    FAMILIES
+        .iter()
+        .filter(|family| FRAMED.contains(&family.name))
+}
+
+/// What the control process of `deploy` answers at `GET /__spindle/metrics`: the families of a
+/// frame, each counted series of each instance, given as its id, its component's catalogue and
+/// its last frame, written per command ([`SeriesMode::PerCommand`]) with [`PLACEMENT_LABEL`]
+/// appended. A frame's counters are read as [`counted`] reads a served run's, so the two write
+/// the same lines for the same counts; an instance with no frame given has no series.
+pub fn deployment_exposition<'a>(
+    instances: impl IntoIterator<Item = (&'a str, &'a Catalogue, &'a Frame)>,
+) -> String {
+    let mut samples = Samples::of(SeriesMode::PerCommand);
+    for (instance, catalogue, frame) in instances {
+        samples.placement = Some(instance.to_owned());
+        framed(
+            &mut samples,
+            &catalogue.component,
+            catalogue,
+            &frame.counters,
+            &frame.histograms,
+        );
+    }
+    samples.text_of(framed_families())
+}
+
+/// What the control process of `deploy` answers at `GET /__spindle/metrics/families`: the
+/// families [`deployment_exposition`] writes, in its order, each with [`PLACEMENT_LABEL`] as its
+/// last label, as a `spindle.observe.MetricFamilies`.
+pub fn deployment_families() -> serde_json::Value {
+    described(framed_families(), &[PLACEMENT_LABEL])
 }
 
 /// How a scrape writes the labels whose values come from the specification
@@ -440,6 +521,9 @@ struct Samples {
     families: BTreeMap<&'static str, Series>,
     /// How the labels of [`SPECIFIED_LABELS`] are written.
     mode: SeriesMode,
+    /// The value of [`PLACEMENT_LABEL`], appended to each series added while it is set; a
+    /// served run's samples have none.
+    placement: Option<String>,
 }
 
 impl Samples {
@@ -448,6 +532,7 @@ impl Samples {
         Self {
             families: BTreeMap::new(),
             mode,
+            placement: None,
         }
     }
 
@@ -460,7 +545,7 @@ impl Samples {
             .iter()
             .find(|declared| declared.name == family)
             .map_or(&[][..], |declared| declared.labels);
-        let labels = match self.mode {
+        let mut labels = match self.mode {
             SeriesMode::PerCommand => pairs(names, values),
             SeriesMode::Aggregated => {
                 let kept = names
@@ -477,6 +562,12 @@ impl Samples {
                 pairs(names, &kept)
             }
         };
+        if let Some(placement) = &self.placement {
+            if !labels.is_empty() {
+                labels.push(',');
+            }
+            labels.push_str(&pairs(&[PLACEMENT_LABEL], &[placement]));
+        }
         let series = self.families.entry(family).or_default();
         let next = series.held.len();
         match series.at.entry(labels) {
@@ -491,12 +582,17 @@ impl Samples {
     /// The exposition: each family of [`FAMILIES`] in order, its `# HELP` and `# TYPE`, then its
     /// samples, each bucket bound written once.
     fn text(&self) -> String {
+        self.text_of(FAMILIES.iter())
+    }
+
+    /// The exposition of `families` alone, as [`Samples::text`] writes each.
+    fn text_of<'a>(&self, families: impl Iterator<Item = &'a Family>) -> String {
         let bounds = DURATION_BOUNDS_US
             .iter()
             .map(|bound| seconds(*bound))
             .collect::<Vec<_>>();
         let mut text = String::new();
-        for family in FAMILIES {
+        for family in families {
             let _ = writeln!(text, "# HELP {} {}", family.name, help(family.summary));
             let _ = writeln!(text, "# TYPE {} {}", family.name, family.kind);
             let held = self.families.get(family.name).map(|series| &series.held);
@@ -746,21 +842,96 @@ fn declared_outcomes<'a>(host: &'a Reader, components: &[String]) -> HashSet<(&'
 /// written.
 fn counted(samples: &mut Samples, component: &str, counters: &Counters) {
     let snapshot = counters.snapshot();
-    let mut values = snapshot.counters.into_iter();
-    let mut histograms = snapshot.histograms.into_iter();
-    for counter in &counters.catalogue().counters {
+    framed(
+        samples,
+        component,
+        counters.catalogue(),
+        &snapshot.counters,
+        &snapshot.histograms,
+    );
+}
+
+/// The values of a snapshot or a frame, each found by its name: at its catalogue position where
+/// the name there is the one asked for, as a snapshot of the same catalogue always has it, else
+/// through an index of every name, built on the first miss.
+struct Named<'a, T> {
+    values: &'a [T],
+    name: fn(&T) -> &str,
+    index: Option<HashMap<&'a str, &'a T>>,
+}
+
+impl<'a, T> Named<'a, T> {
+    fn of(values: &'a [T], name: fn(&T) -> &str) -> Self {
+        Self {
+            values,
+            name,
+            index: None,
+        }
+    }
+
+    /// The value named `wanted`, looked for first at `position`; `None` where none has that name.
+    fn find(&mut self, position: usize, wanted: &str) -> Option<&'a T> {
+        let values = self.values;
+        let name = self.name;
+        if let Some(value) = values.get(position).filter(|value| name(value) == wanted) {
+            return Some(value);
+        }
+        self.index
+            .get_or_insert_with(|| values.iter().map(|value| (name(value), value)).collect())
+            .get(wanted)
+            .copied()
+    }
+}
+
+/// `counts` as one count per bound of [`DURATION_BOUNDS_US`] and one above the last: a count
+/// past those is a value above the last bound, so it is added to the last; a missing one is 0.
+/// A snapshot of [`Counters`] has exactly that many; a frame from another sender may not, and
+/// one series is still written with one `+Inf` bucket.
+fn bucketed(counts: &[u64]) -> Vec<u64> {
+    let last = DURATION_BOUNDS_US.len();
+    let mut bucketed = vec![0u64; last + 1];
+    for (index, count) in counts.iter().enumerate() {
+        let at = index.min(last);
+        bucketed[at] = bucketed[at].saturating_add(*count);
+    }
+    bucketed
+}
+
+/// Adds every counter and histogram of `component` that counted anything to `samples`: the
+/// values `counters` and `histograms` hold, as a snapshot of the component's [`Counters`] or a
+/// frame of one of its instances carries them, each matched to its `catalogue` entry by name and
+/// written as one sample of the entry's family. A value the catalogue does not name is not
+/// written, nor is a histogram whose bounds are not [`DURATION_BOUNDS_US`] (its counts are read by
+/// [`bucketed`]), nor a value that counted nothing.
+fn framed(
+    samples: &mut Samples,
+    component: &str,
+    catalogue: &Catalogue,
+    counters: &[CounterValue],
+    histograms: &[HistogramValue],
+) {
+    let mut values = Named::of(counters, |value| value.name.as_str());
+    let mut histograms = Named::of(histograms, |histogram| histogram.name.as_str());
+    let (mut counter_at, mut histogram_at) = (0, 0);
+    for counter in &catalogue.counters {
         let value = match counter.kind {
-            Kind::Counter => match values.next() {
-                Some(value) => Value::Number(value.value),
-                None => continue,
-            },
-            Kind::Histogram => match histograms.next() {
-                Some(histogram) => Value::Buckets {
-                    counts: histogram.counts,
-                    sum_us: Some(histogram.sum_us),
-                },
-                None => continue,
-            },
+            Kind::Counter => {
+                counter_at += 1;
+                match values.find(counter_at - 1, &counter.name) {
+                    Some(value) => Value::Number(value.value),
+                    None => continue,
+                }
+            }
+            Kind::Histogram => {
+                histogram_at += 1;
+                match histograms.find(histogram_at - 1, &counter.name) {
+                    Some(histogram) if histogram.bounds == DURATION_BOUNDS_US => Value::Buckets {
+                        counts: bucketed(&histogram.counts),
+                        sum_us: Some(histogram.sum_us),
+                    },
+                    _ => continue,
+                }
+            }
         };
         if value.uncounted() {
             continue;
@@ -1229,5 +1400,191 @@ mod tests {
             text.contains(r#"outcome="a \"quoted\" \\ back\nline"} 4"#),
             "{text}"
         );
+    }
+
+    /// story:control-process-metrics D10: counters recorded on a `Counters` and written through
+    /// `counted`, as a served run writes them, and a frame of the same snapshot written as the
+    /// control process writes it give the same sample lines but for the `placement` label.
+    #[test]
+    fn a_frame_is_written_as_its_counters_are() {
+        use std::time::{Duration, Instant};
+
+        use spindle_telemetry::{
+            Counters, Frame, Key, Outcome, Record, ResourceReading, Telemetry as _,
+        };
+
+        use super::{Samples, SeriesMode, counted, deployment_exposition};
+
+        let rally = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/rally/ess");
+        let loaded = spindle_spec::load(std::path::Path::new(rally)).expect("rally compiles");
+        let catalogue =
+            spindle_telemetry::catalogue(&loaded.ir, "rally-table").expect("rally-table exists");
+        let counters = Counters::new(catalogue.clone());
+        let elapsed = Duration::from_micros(120);
+        let started = Instant::now();
+        for counter in &catalogue.counters {
+            match &counter.key {
+                Key::Outcome { command, outcome } => counters.record(Record::Command {
+                    command,
+                    outcome: Outcome::Declared(outcome),
+                    elapsed,
+                }),
+                Key::Failed { command, failure } => counters.record(Record::Command {
+                    command,
+                    outcome: Outcome::Failed(*failure),
+                    elapsed,
+                }),
+                Key::Appended { event } => counters.record(Record::Appended { event }),
+                Key::Carried { binding, carried } => counters.record(Record::Carried {
+                    binding,
+                    carried: *carried,
+                }),
+                Key::Retried { binding, retried } => counters.record(Record::Retried {
+                    binding,
+                    retried: *retried,
+                }),
+                Key::Timed { binding, timed } => counters.record(Record::Timed {
+                    binding,
+                    timed: *timed,
+                    count: 2,
+                }),
+                Key::RowsWritten => counters.record(Record::Written {
+                    rows: 2,
+                    bytes: 300,
+                }),
+                Key::Decision { command, .. } => counters.record(Record::Decided {
+                    command,
+                    started,
+                    elapsed,
+                }),
+                Key::Stored { name, op, .. } => counters.record(Record::Stored {
+                    name,
+                    op: *op,
+                    started,
+                    elapsed,
+                }),
+                Key::ViewReads { view, read, .. } => counters.record(Record::Viewed {
+                    view,
+                    read: *read,
+                    rows: 3,
+                    started,
+                    elapsed,
+                }),
+                Key::Duration { .. }
+                | Key::BytesWritten
+                | Key::ViewDuration { .. }
+                | Key::RowsReturned { .. } => {}
+            }
+        }
+
+        let mut served = Samples::of(SeriesMode::PerCommand);
+        counted(&mut served, "rally-table", &counters);
+        let served = served.text();
+        let snapshot = counters.snapshot();
+        let frame = Frame {
+            instance_id: "table-0".to_owned(),
+            sequence: 4,
+            at: "2026-11-29T10:00:00Z".to_owned(),
+            period_ms: 1000,
+            counters: snapshot.counters,
+            histograms: snapshot.histograms,
+            recent: Vec::new(),
+            resources: ResourceReading {
+                cpu_seconds: 0.0,
+                memory_bytes: 0,
+                cpu_share: None,
+                memory_share: None,
+            },
+            dropped_frames: 0,
+        };
+        let framed = deployment_exposition([("table-0", &catalogue, &frame)]);
+
+        let samples = |text: &str| {
+            text.lines()
+                .filter(|line| !line.starts_with('#'))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let served = samples(&served);
+        let framed = samples(&framed);
+        for line in &framed {
+            assert!(line.contains(r#"placement="table-0""#), "{line}");
+        }
+        let unlabelled = framed
+            .iter()
+            .map(|line| {
+                line.replace(r#",placement="table-0""#, "")
+                    .replace(r#"{placement="table-0"}"#, "")
+                    .replace(r#"{placement="table-0","#, "{")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(unlabelled, served);
+        for family in [
+            "spindle_commands_total",
+            "spindle_command_failures_total",
+            "spindle_command_duration_seconds_count",
+            "spindle_command_decision_duration_seconds_count",
+            "spindle_events_appended_total",
+            "spindle_store_rows_written_total",
+            "spindle_store_bytes_written_total",
+            "spindle_store_read_duration_seconds_count",
+            "spindle_store_append_duration_seconds_count",
+            "spindle_view_reads_total",
+            "spindle_view_read_duration_seconds_count",
+            "spindle_view_rows_returned_total",
+        ] {
+            assert!(
+                served.iter().any(|line| line.starts_with(family)),
+                "{family} is counted:\n{}",
+                served.join("\n")
+            );
+        }
+        assert!(
+            framed.contains(
+                &r#"spindle_commands_total{command="rally.table.OpenMatch",outcome="opened",placement="table-0"} 1"#
+                    .to_owned()
+            ),
+            "{}",
+            framed.join("\n")
+        );
+    }
+
+    /// story:control-process-metrics D2, D9: the families answer of the control process lists
+    /// exactly the families a frame feeds, each with `placement` as its last label, as the
+    /// exposition types them.
+    #[test]
+    fn the_deployment_families_are_those_a_frame_feeds() {
+        use super::{FRAMED, deployment_exposition, deployment_families};
+
+        let answer = deployment_families();
+        let listed = answer["families"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|family| {
+                assert_eq!(
+                    family["labels"].as_array().and_then(|labels| labels.last()),
+                    Some(&Value::from("placement")),
+                    "{family}"
+                );
+                (
+                    family["name"].as_str().expect("a name").to_owned(),
+                    family["kind"].as_str().expect("a kind").to_owned(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(listed.len(), FRAMED.len());
+        let typed = deployment_exposition([])
+            .lines()
+            .filter_map(|line| line.strip_prefix("# TYPE "))
+            .map(|rest| {
+                let (name, kind) = rest.split_once(' ').expect("a kind");
+                (name.to_owned(), kind.to_owned())
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(listed, typed);
+        for (name, _) in &listed {
+            assert!(FRAMED.contains(&name.as_str()), "{name}");
+        }
     }
 }

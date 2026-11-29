@@ -286,7 +286,7 @@ routes included; `notServed`, `reset(world)` and `dispose` complete it
 | `crates/spindle-embed` | a host opened in-process from texts and answered one request at a time, which the Service Worker host and the Node export share |
 | `crates/spindle-node` | the Node export: an ES module (`wasm-bindgen --target web`) that serves a specification in-process in a Node program, every store in memory |
 | `crates/spindle-conformance` | runs an ESS conformance suite against every component in one process |
-| `crates/spindle-control` | the control process `deploy` runs: launch, collect, and the observe API and UI on 127.0.0.1 |
+| `crates/spindle-control` | the control process `deploy` runs: launch, collect, and the observe API, the deployment's samples as Prometheus text and the UI on 127.0.0.1 |
 | `crates/spindle-cli` | the `b10x-spindle` binary |
 | `crates/spindle-docs` | generates the site's CLI reference and status page |
 | `examples/` | environments and the `rally` example system |
