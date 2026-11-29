@@ -1453,7 +1453,9 @@ impl Log for PostgresEventStore {
     /// a read holds no lock and never the writer, and the store opens no connection beyond its
     /// pool's `database_pool`. At most `database_pool` - 1 reads run at once (1 with a pool of
     /// 1), so a connection is always left for the writer and the pool's queue never fills; a
-    /// read beyond that waits its turn ([`SharedReading`]).
+    /// read beyond that waits its turn ([`SharedReading`]). A read waiting for the feed to answer
+    /// the store's own writes holds no turn while it waits: each question it asks the server
+    /// takes one, and the read after it another.
     fn reading(store: &LogStore<Self>) -> Option<Arc<dyn Reading>> {
         let pool = store.log().pool_status().max_connections;
         Some(Arc::new(SharedReading::new(

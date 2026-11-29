@@ -6,6 +6,15 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- A read of a PostgreSQL store's reading handle that waits for the feed to answer the store's own
+  writes holds no turn while it waits: each question it asks the server takes a turn of its own,
+  and the read after the wait another. A read, scan or position check in line behind a read an
+  older write transaction holds back, up to the 120 s ceiling, so no longer fails at the 30 s wait
+  for its turn; with `database_pool = 1` one held-back read no longer blocks every other read of
+  the handle (`story:feed-turn-wait-under-long-hold`).
+
 ## [0.33.0] - 2026-11-29
 
 ### Added
