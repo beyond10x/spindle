@@ -1,6 +1,6 @@
 # Wave 47
 
-**In progress.** Planned by the coordinator on 2026-11-29 on the owner's order that day: "make sure
+**Delivered.** Planned by the coordinator on 2026-11-29 on the owner's order that day: "make sure
 we have kpis on our spec where it makes sense ... Then make sure we never go below it - not only
 runtime, also CI, build-time, etc". All three stories decompose `epic:kpi-ratchet` and serve
 vision:spindle.
