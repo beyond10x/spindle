@@ -9,7 +9,7 @@ relations:
 scope:
 - confidence: cited
   path: crates/spindle-ingress/tests/spindle-ingress/adversary_w31_u3.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T23:53:28Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":6}}}
 - {from: "proposed", to: "active", at: "2026-11-28T23:53:29Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":6}}}
@@ -59,3 +59,12 @@ Derived 2026-11-29 by the coordinator at af30c3db. Every line is **cited** (read
   `ConnectionReset` to "closed"), so `send` keeps failing loudly for them — cited
 - **Product code:** none; the listener's closing is the behaviour under test — cited
 - **Would collide with:** any change to `adversary_w31_u3.rs`; no other story of the wave
+
+## Delivered
+
+Wave 37, unit U1, merged into wave/37 at 78eac55c (unit 94a9bffb, round 2 1e473b5e); adversary round 1 found no red case and two notes, both fixed in round 2.
+
+Changed from the plan, during the wave:
+
+- The test now writes its plain request in one write; by the adversary's count that write met the closed socket 0 of 200 times, where the old piecewise write did 10 of 200. Counting `BrokenPipe` and `ConnectionReset` on that write as closed is the guard if it still does; only the reset cases reach that branch.
+- `send` keeps its piecewise write and its panics for its other three callers; a new case, `send_still_fails_on_a_reset_connection`, holds that.
