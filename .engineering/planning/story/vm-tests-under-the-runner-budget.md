@@ -8,32 +8,129 @@ relations:
 - serves: vision:spindle
 - depends_on: story:vm-guest-binaries-built-by-check-vm
 - depends_on: story:qemu-tcp-test-intermittent
-revision: 3
+- depends_on: story:qemu-network-isolation-case-fast
+scope:
+- confidence: inferred
+  path: AGENTS.md
+- confidence: inferred
+  path: CHANGELOG.md
+- confidence: cited
+  path: Taskfile.yml
+- confidence: cited
+  path: crates/spindle-firecracker/tests/spindle-firecracker/adversary.rs
+- confidence: cited
+  path: crates/spindle-firecracker/tests/spindle-firecracker/firecracker.rs
+- confidence: cited
+  path: crates/spindle-firecracker/tests/spindle-firecracker/rally.rs
+- confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/adversary.rs
+- confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/microvm.rs
+- confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/rally.rs
+- confidence: cited
+  path: crates/spindle-qemu/tests/support/rally.rs
+revision: 6
 ---
 ## Outcome
 
-`task check:vm` runs the VM tests of `spindle-qemu` and `spindle-firecracker` under a runner that
-kills a test at 60 s and counts it as failed, and the step prints its ten slowest tests. No VM test
-waits longer than 60 s in all.
+`task check:vm` runs the VM tests of `spindle-qemu` and `spindle-firecracker` through
+`cargo nextest run` on the default profile. That profile kills a test at 60 s and counts it as
+failed, and the step prints its ten slowest tests. Every VM test's waits, added up in the order
+the test runs them, stay under 60 s.
 
 ## Why
 
-Found by wave 40's scoper of `story:qemu-tcp-test-intermittent`. `check:vm` runs `cargo test`
-(`Taskfile.yml:237`), which kills no test, so the 60 s bound per test does not hold there.
-`microvm.rs` waits `BOOT` (90 s, `crates/spindle-qemu/tests/spindle-qemu/microvm.rs:21`) for each
-microVM in turn (`finished` `:158-171`).
+Found by wave 40's scoper of `story:qemu-tcp-test-intermittent`. `check:vm` runs `cargo test
+--locked -p spindle-qemu -p spindle-firecracker -- --include-ignored` (`Taskfile.yml:250`). That
+runner kills no test, so the 60 s bound per test does not hold there. It also runs without
+`--no-fail-fast`, so on a host without Firecracker the failing Firecracker binary can hide the QEMU
+results (wave 40, U2's report).
 
-The tcp pair `two_qemu_instances_reach_each_other_over_tcp` is not this story's: U3 of wave 40
-(`story:qemu-tcp-test-intermittent`) gives that test its own deadline of at most 50 s. This story
-covers the step's runner and every other VM test of `spindle-qemu` and `spindle-firecracker`,
-which still wait up to `BOOT` and run under a runner with no kill.
+Waits over 60 s, read at 9d9bfe85d:
+
+- `BOOT` 90 s: `crates/spindle-qemu/tests/spindle-qemu/microvm.rs:21` (used by `finished`
+  `:154-166`, `:552`, `:820`, `:828`) and `adversary.rs:20` (`:301`)
+- `BOOT_TIMEOUT` 90 s: `crates/spindle-firecracker/tests/spindle-firecracker/firecracker.rs:25` and
+  `adversary.rs:17`
+- `MATCH_WITHIN` 180 s and `PLAYER_ENDS_WITHIN` 60 s, in sequence (`:227`, `:243`):
+  `crates/spindle-qemu/tests/support/rally.rs:21`, `:23`. Both crates' rally tests include it
+  through `#[path]`.
+- the pid-file wait of 180 s: `crates/spindle-qemu/tests/spindle-qemu/adversary.rs:408`
+- the helper-launch wait of 60 s:
+  `crates/spindle-firecracker/tests/spindle-firecracker/adversary.rs:479`
+
+The tcp pair `two_qemu_instances_reach_each_other_over_tcp` keeps its 50 s deadline from wave 40
+(`microvm.rs` `PAIR` `:315`) and is not changed here.
+
+## Decided when planned
+
+- `check:vm` runs `cargo nextest run --locked -p spindle-qemu -p spindle-firecracker --run-ignored
+  all` on the **default** profile, after `vm:guest-binaries`, with `SPINDLE_GUEST_BIN_DIR` on the
+  command as now. It prints the slowest tests through `test:slowest` (`Taskfile.yml:83-88`), as
+  `check:the_tests_pass_within_the_budget` does (`:77-81`). No `vm` profile is added:
+  `scripts/gate-scripts.adversary-test.sh:217-219` fails unless the default profile holds the only
+  `slow-timeout` in `.config/nextest.toml`. The default profile has `fail-fast = false`, so every
+  VM test runs and reports.
+- Each VM test's waits are cut so that they add up to at most 55 s in the order the test runs
+  them. A wait for several microVMs in turn shares one deadline.
+- The bound stays 60 s. If the QEMU rally (`crates/spindle-qemu/tests/spindle-qemu/rally.rs:11`,
+  three microVMs) does not finish within it, that is reported as a measured finding with its
+  times, and the rally is split into cases that each fit. The bound is not raised and no test gets
+  a longer timeout.
+- The child processes that sleep 300 s (`crates/spindle-qemu/tests/spindle-qemu/adversary.rs:388`)
+  and 600 s (`crates/spindle-firecracker/tests/spindle-firecracker/adversary.rs:451`) are the bodies
+  of processes the tests kill. They are not waits, and they stay.
 
 ## Acceptance
 
-- `check:vm` runs the VM tests through `cargo nextest run`, or a runner that does the same, with
-  the 60 s kill of the default profile (`.config/nextest.toml`), including the ignored tests, and
-  prints the ten slowest.
-- `git grep -n 'from_secs(90)'` under `crates/spindle-qemu/tests` and
-  `crates/spindle-firecracker/tests` finds no wait over 60 s. The tcp pair's deadline is U3's of
-  wave 40 and is not changed here.
-- A VM test made to hang is killed at 60 s and counted as failed (shown once, then reverted).
+Shown on a host with `/dev/kvm` and QEMU and without Firecracker:
+
+- `task check:vm` runs the QEMU VM tests through `cargo nextest run` with the default profile's
+  60 s kill, and prints the ten slowest. Every QEMU case passes, and each Firecracker case fails
+  naming the missing binary and is listed. The task exits non-zero because of those failures, and
+  its output is reported.
+- `git grep -n -E 'from_secs\((6[1-9]|[7-9][0-9]|[1-9][0-9]{2,})\)' crates/spindle-qemu/tests
+  crates/spindle-firecracker/tests` finds only the two child sleeps named above. The constants
+  `BOOT`, `BOOT_TIMEOUT`, `MATCH_WITHIN` and `PLAYER_ENDS_WITHIN` and the wait at `adversary.rs:408`
+  are each at most 55 s, and a test that runs several in sequence shares one deadline of at most
+  55 s.
+- In 5 QEMU VM runs (`cargo nextest run -p spindle-qemu --run-ignored all` under `slot --here`),
+  every case passes, the slowest is under 60 s, and each run's ten slowest are reported.
+- A QEMU VM test made to hang (for example, a guest command of `sleep 600`) is killed at 60 s and
+  counted as failed. It is shown once, then reverted.
+- `AGENTS.md`'s VM tests paragraph (`:125-141`) names the runner and the 60 s kill.
+
+Shown only on CI or on a host with `SPINDLE_FIRECRACKER` and `SPINDLE_FIRECRACKER_KERNEL`, and not
+in this wave: that the Firecracker cases pass with the shortened waits. The Firecracker waits are
+changed in the same way as the QEMU ones, and the grep above covers them.
+
+## Scope
+
+Derived 2026-11-29 by `story-scoper` at 9d9bfe85d. Every line is **cited** (read from the story or
+the tree) or **inferred** (a reading that could be wrong).
+
+- **Primary surface:** `Taskfile.yml` `check:vm` and the wait constants of the `spindle-qemu` and
+  `spindle-firecracker` VM tests — cited
+- **Files:** `Taskfile.yml:246-250` `check:vm`; `:250` runs `cargo test` with no kill and without
+  `--no-fail-fast` — cited
+- **Files:** `Taskfile.yml:77-81` `check:the_tests_pass_within_the_budget` and `:83-88`
+  `test:slowest`, the pattern `check:vm` reuses — cited
+- **Files:** `.config/nextest.toml:1-5` `[profile.default]`, `slow-timeout = { period = "30s",
+  terminate-after = 2 }`, `fail-fast = false` — cited, read only
+- **Files:** `scripts/gate-scripts.adversary-test.sh:217-219`, read only — cited
+- **Files:** `crates/spindle-qemu/tests/spindle-qemu/microvm.rs` (`BOOT` `:21`, `finished`
+  `:154-166`, callers `:200`, `:229`, `:506`, `:848`, `:552`, `:820`, `:828`) — cited
+- **Files:** `crates/spindle-qemu/tests/spindle-qemu/adversary.rs` (`BOOT` `:20`, `:301`, `:408`) — cited
+- **Files:** `crates/spindle-qemu/tests/support/rally.rs` (`:21`, `:23`, `:227`, `:243`),
+  `crates/spindle-qemu/tests/spindle-qemu/rally.rs:11`,
+  `crates/spindle-firecracker/tests/spindle-firecracker/rally.rs:129`, `:147` — cited
+- **Files:** `crates/spindle-firecracker/tests/spindle-firecracker/firecracker.rs` (`BOOT_TIMEOUT`
+  `:25`, `:156`, `:327`, `:544`, `:556`) and `adversary.rs` (`:17`, `:255`, `:282`, `:479`) — cited
+- **Documents:** `AGENTS.md:125-141`, `CHANGELOG.md` — inferred
+- **Would collide with:** `story:qemu-console-helper-built-once` and
+  `story:qemu-network-isolation-case-fast` (`adversary.rs`); all three are one unit, and this story
+  comes last
+- **Safety fact:** the default nextest profile already kills a test at 60 s, and the budget step
+  already reads its JUnit report for the ten slowest (`.config/nextest.toml:3`,
+  `Taskfile.yml:79-88`), so `check:vm` needs a runner swap and no new profile — step 2, unproven
