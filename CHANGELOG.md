@@ -6,6 +6,13 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- `spindle-kernel` and its tests build without a warning with the `postgres` feature alone and
+  with the `sqlite` feature alone; with `postgres` alone the library failed on a constant gated on
+  `sqlite`. `task check` runs `check:the_kernel_builds_on_one_backend`, a clippy run of each
+  feature set, so a break of either shows in the gate (`story:kernel-single-backend-features-build`).
+
 ## [0.33.0] - 2026-11-29
 
 ### Added

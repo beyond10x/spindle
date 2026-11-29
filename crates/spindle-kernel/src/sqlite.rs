@@ -42,6 +42,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(feature = "sqlite")]
 use std::sync::{Condvar, Mutex, PoisonError};
 
+#[cfg(feature = "sqlite")]
 use eventlog_core::EventStore;
 use eventlog_core::{
     AppendGroup, AppendGroupResult, CommandMeta, EventLogError, Expected, Guard, MAX_READ_LIMIT,
@@ -149,8 +150,7 @@ const FIRST_READ_BATCH: usize = 64;
 /// About how many bytes of rows one call reads, by the largest row read so far ([`weight`]): a
 /// statement reading rows of a mebibyte 1,000 at a time outlasts the store's deadline.
 const READ_BYTES: usize = 32 << 20;
-/// How many feed events one read of a SQLite scan asks for.
-#[cfg(feature = "sqlite")]
+/// How many feed events one read of a scan asks for.
 const FEED_PAGE: usize = 500;
 
 /// What a scan reads the log through: every event of the tenant, in commit order.

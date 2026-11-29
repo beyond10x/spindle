@@ -36,7 +36,14 @@ tasks:
       - sh scripts/within.sh 120 {{.TASK_EXE}} check:node_serves_a_specification
       - cargo fmt -- --check
       - cargo clippy --workspace --all-targets --locked -- -D warnings
+      - task: check:the_kernel_builds_on_one_backend
       - task: check:the_tests_pass_within_the_budget
+
+  check:the_kernel_builds_on_one_backend:
+    desc: spindle-kernel and its tests build without a warning with the postgres feature alone and with the sqlite feature alone, which the workspace build never selects
+    cmds:
+      - cargo clippy -p spindle-kernel --no-default-features --features postgres --all-targets --locked -- -D warnings
+      - cargo clippy -p spindle-kernel --no-default-features --features sqlite --all-targets --locked -- -D warnings
 
   check:the_ess_pin_is_one_release:
     desc: ess/ess-inputs.yaml requires one exact ESS release, and ESS_TOOLCHAIN in Taskfile.yml and .cargo/config.toml and ESS_VERSION in the CI workflow name the same one
