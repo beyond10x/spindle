@@ -122,12 +122,28 @@ run only on the forge, in headless Firefox with geckodriver from the `ubuntu-24.
 Until the node has geckodriver (pinned 0.37.1; the node has Firefox 159, the forge 160), a pull
 request's node gate cites the forge run of the same head for those two lanes.
 
-VM tests, and tests that start a user namespace, are `#[ignore]`d: CI runners refuse
+VM tests, and tests that start a user namespace, are `#[ignore]`d: the Gate's runner refuses
 unprivileged user namespaces. `task check:vm` runs them on a host with `/dev/kvm`,
 `qemu-system-x86_64`, `unshare`, `nsenter`, `ip` and, for the QEMU telemetry case,
 `/dev/vhost-vsock`; the Firecracker cases also need
 `SPINDLE_FIRECRACKER` (the binary) and `SPINDLE_FIRECRACKER_KERNEL` (an uncompressed guest
-`vmlinux`). Before the tests, `task check:vm` runs `task vm:guest-binaries`, which builds the
+`vmlinux`). CI's `Firecracker VM` job (`.github/workflows/ci.yml`, `ubuntu-24.04`, not a required
+check) runs `task check:vm` alone as its last step, after it opens `/dev/kvm` and
+`/dev/vhost-vsock` to the runner user (a udev rule for `/dev/kvm`), sets
+`kernel.apparmor_restrict_unprivileged_userns=0`, makes `/boot/vmlinuz-*` readable and installs
+`musl-tools` and `qemu-system-x86`; it sets neither Firecracker variable. Before the tests,
+`task check:vm` runs `task vm:firecracker`: `scripts/firecracker-fetch.sh` fetches the
+Firecracker release and the guest `vmlinux` that `scripts/firecracker-pins` names (one URL and one
+sha256 each, the only place they live) into `target/firecracker/`, checks both with
+`sha256sum --check`, and downloads nothing when both are there with their pinned digests. The test
+command sets `SPINDLE_FIRECRACKER` to `target/firecracker/firecracker` and
+`SPINDLE_FIRECRACKER_KERNEL` to `target/firecracker/vmlinux`, over any value of the caller, so a
+local run and the job run the same Firecracker and kernel and the test step makes no network
+call. A failed fetch does not stop the test step: the QEMU cases still run and the Firecracker
+cases fail naming what is missing; after the test step `scripts/firecracker-fetch.sh --check`,
+which downloads and writes nothing, fails `task check:vm`. To move a pin, change its line in
+`scripts/firecracker-pins`, URL and digest together.
+`task check:vm` also runs `task vm:guest-binaries`, which builds the
 static guest binaries of both launchers once (`b10x-spindle`, `spindle-qemu-init`,
 `spindle-qemu-probe`, `spindle-guest-init`; release, stripped, `x86_64-unknown-linux-musl`) into
 `target/x86_64-unknown-linux-musl/release`, and sets `SPINDLE_GUEST_BIN_DIR` to that directory

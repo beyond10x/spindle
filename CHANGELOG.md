@@ -31,9 +31,27 @@ are Spindle's releases.
   `GET /__spindle/metrics/families` lists 25 families, and the `spindle.observe.MetricLabel`
   description counts 25 and names `result` among the labels whose values Spindle defines
   (`story:view-read-families`).
+- A CI job, `Firecracker VM`, on `ubuntu-24.04`, runs `task check:vm` and prints every VM case's
+  result and time and the ten slowest tests. It is not a required check. `task check:vm` runs the
+  new `task vm:firecracker` first: it fetches Firecracker 1.18.0 and a guest `vmlinux` 6.18.62
+  from Firecracker's CI files into `target/firecracker/`, checked against the sha256 values in
+  `scripts/firecracker-pins`, and the test command sets `SPINDLE_FIRECRACKER` and
+  `SPINDLE_FIRECRACKER_KERNEL` to them over any value of the caller. A failed fetch does not stop
+  the test step, so the QEMU cases still run; `firecracker-fetch.sh --check` after it fails
+  `task check:vm` (`story:firecracker-vm-cases-measured`).
 
 ### Fixed
 
+- The Firecracker case `a_rally_component_placed_on_a_firecracker_target_runs_within_its_ceiling`
+  places its guest on a 384 MiB ceiling instead of 192 MiB: its 44.8 MiB guest root needs 199 MiB
+  (3 × the initramfs + 64 MiB), and the launcher refused it before it booted. The case
+  `a_dropped_vm_in_a_deep_state_path_leaves_no_process_and_no_api_socket` holds the launcher's
+  network namespace open while it looks for processes left in it, so the namespace's inode number
+  is not reused by a namespace another VM test makes meanwhile, and the failure names each
+  process's command line (`story:firecracker-vm-cases-measured`).
+- The cases that run `task check:vm` with a `cargo` stub stub `sh` for
+  `scripts/firecracker-fetch.sh` too, so they fetch nothing over the network
+  (`story:firecracker-vm-cases-measured`).
 - The QEMU case `a_console_byte_that_is_not_utf8_does_not_lose_the_exit_report` no longer
   compiles a guest helper with `rustc` in its body: its guest runs the new subcommand
   `spindle-qemu-probe rawbyte`, which writes `guest log: caf\xe9` and exits 0, from the probe that
