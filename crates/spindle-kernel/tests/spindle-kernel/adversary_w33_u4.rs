@@ -573,6 +573,7 @@ fn adv2_invariant_field_and_state_misfits_of_one_entity_each_take_a_line() {
 
 /// Kept, on PostgreSQL: the same books give the same misfit lines as on SQLite, and `fit`
 /// records nothing.
+#[cfg(feature = "postgres")]
 #[test]
 #[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
 fn adv2_invariant_field_and_state_misfits_match_sqlite_on_postgres() {

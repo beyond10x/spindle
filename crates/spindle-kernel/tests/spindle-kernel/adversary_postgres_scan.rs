@@ -13,13 +13,16 @@ use std::sync::{Arc, Barrier, Once};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use spindle_kernel::{Change, Database, PostgresStore, Row, SqliteStore, Store, Write};
+#[cfg(feature = "sqlite")]
+use spindle_kernel::SqliteStore;
+use spindle_kernel::{Change, Database, PostgresStore, Row, Store, Write};
 
 use crate::postgres_reads;
 
 const SCHEMA: &str = "adv2_w19";
 const ENTITY: &str = "adv.match.Match";
 /// The log sizes a scan is measured at, in events.
+#[cfg(feature = "sqlite")]
 const SIZES: [usize; 3] = [100_000, 200_000, 500_000];
 
 fn url() -> String {
@@ -157,6 +160,7 @@ fn noise(component: &str, from: usize, to: usize) {
 }
 
 /// The same events `from + 1 ..= to` in the SQLite store's file at `path`.
+#[cfg(feature = "sqlite")]
 fn sqlite_noise(path: &std::path::Path, from: usize, to: usize) {
     let statement = format!(
         "WITH RECURSIVE g(n) AS (SELECT {} UNION ALL SELECT n + 1 FROM g WHERE n < {to}) \
@@ -315,6 +319,7 @@ fn adv2_a_scans_memory_does_not_grow_with_the_log() {
 }
 
 /// What the SQLite store answers at the same log sizes, measured.
+#[cfg(feature = "sqlite")]
 #[test]
 #[ignore = "measures logs of up to 500,000 events, with the sqlite3 command: run it by name"]
 fn adv2_sqlite_scans_the_same_long_logs() {
