@@ -59,3 +59,14 @@ The two units run side by side. Shared files:
 `crates/spindle-cli` is touched by both in different source files (U1 `component.rs`, U2
 `decisions.rs`, `calls.rs`); `crates/spindle-ingress` too (U1 `listener.rs`, U2
 `observe/metrics.rs`). U1 merges first; U2 merges the wave branch with U1 in it before its gate.
+
+## Added during the wave
+
+- U3, `story:qemu-exit-report-interleaved`, on the operator's order of 2026-11-29 after the
+  Firecracker VM job of PR 129 failed one QEMU case: a kernel message landed inside the guest
+  init's exit report, and the launcher read no exit from a guest that exited 0. It is the day's
+  third VM failure. The fix is in the two launchers' parse of the console (`crates/spindle-qemu`,
+  `crates/spindle-firecracker`) and one pure function in `crates/spindle-target`; no unit of wave
+  44 or wave 45 touches those crates' files, and U1's change to `crates/spindle-target/src/lib.rs`
+  is merged. U3 branches from `wave/44` with U1 and U2 merged (aaa03cb45). Release 0.38.0 carries
+  it.
