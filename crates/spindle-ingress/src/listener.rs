@@ -1094,10 +1094,13 @@ async fn answer(served: &Served, request: Request<Incoming>) -> (Reply, Option<N
     }
     // On a surface whose requests prove their caller, the run's own routes are operator tooling
     // behind the proxy: they answer the proxy's secret alone.
-    let unproxied = served
-        .surface
-        .caller_secret()
-        .is_some_and(|secret| !presents(request.headers(), secret.expose()));
+    let unproxied = served.surface.caller_secret().is_some_and(|secret| {
+        !presents(
+            request.headers(),
+            served.surface.proxy_secret_header(),
+            secret.expose(),
+        )
+    });
     // The probes answer without the secret, off loopback too, as a platform's `httpGet` probe
     // sends no header it could keep secret; their answer holds nothing of the request
     // (`story:probes-answer-without-a-caller`).
@@ -1209,9 +1212,12 @@ async fn answer(served: &Served, request: Request<Incoming>) -> (Reply, Option<N
         served.surface.caller_secret(),
     ) {
         (Asked::Route(_), _, _) if verified.is_some() => verified.flatten(),
-        (Asked::Route(_), Some(header), Some(secret)) => {
-            proven(request.headers(), header, secret.expose())
-        }
+        (Asked::Route(_), Some(header), Some(secret)) => proven(
+            request.headers(),
+            header,
+            served.surface.proxy_secret_header(),
+            secret.expose(),
+        ),
         _ => None,
     };
     let path = request.uri().path().to_owned();
@@ -1315,20 +1321,20 @@ where
 }
 
 /// The caller `headers` prove in `header` ([`Caller::proven`]), where they also carry `secret` in
-/// [`Surface::SECRET_HEADER`], compared in time that depends only on the secret's length
-/// ([`same`]); `None` where either header is absent or given more than once, or the secret is
-/// another. No value is printed.
-fn proven(headers: &HeaderMap, header: &str, secret: &str) -> Option<Caller> {
-    if !presents(headers, secret) {
+/// `secret_header` ([`Surface::proxy_secret_header`]), compared in time that depends only on the
+/// secret's length ([`same`]); `None` where either header is absent or given more than once, or
+/// the secret is another. No value is printed.
+fn proven(headers: &HeaderMap, header: &str, secret_header: &str, secret: &str) -> Option<Caller> {
+    if !presents(headers, secret_header, secret) {
         return None;
     }
     Caller::proven(once(headers, header)?.as_bytes())
 }
 
-/// Whether `headers` carry `secret` once in [`Surface::SECRET_HEADER`], compared in time that
-/// depends only on the secret's length ([`same`]).
-fn presents(headers: &HeaderMap, secret: &str) -> bool {
-    once(headers, Surface::SECRET_HEADER)
+/// Whether `headers` carry `secret` once in `secret_header` ([`Surface::proxy_secret_header`]),
+/// compared in time that depends only on the secret's length ([`same`]).
+fn presents(headers: &HeaderMap, secret_header: &str, secret: &str) -> bool {
+    once(headers, secret_header)
         .and_then(|presented| presented.to_str().ok())
         .is_some_and(|presented| same(presented, secret))
 }

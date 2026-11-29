@@ -1,6 +1,7 @@
 //! `b10x-spindle`: load an ESS specification, derive what it needs, admit it, and run or play it.
 
 mod calls;
+mod cloudspec;
 mod component;
 mod conform;
 mod database;
@@ -95,6 +96,40 @@ fn main() -> ExitCode {
                  serving HTTP writes its log as JSON lines",
             )
             .exit();
+    }
+    // The token variable stands for `--trusted-caller-secret`, which `--stdin`, `--scenario` and
+    // `--component` refuse in clap; clap does not read the variable, so it is refused here as clap
+    // refuses the flag (`story:run-reads-cloudspec-environment`, D1).
+    if let Command::Run {
+        stdin,
+        scenario,
+        split,
+        ..
+    } = &cli.command
+        && cloudspec::Variables::read().token_set()
+    {
+        let mode = if *stdin {
+            Some("--stdin")
+        } else if scenario.is_some() {
+            Some("--scenario")
+        } else if split.flags.component.is_some() {
+            Some("--component")
+        } else {
+            None
+        };
+        if let Some(mode) = mode {
+            <Cli as clap::CommandFactory>::command()
+                .error(
+                    clap::error::ErrorKind::ArgumentConflict,
+                    format!(
+                        "the variable '{}' cannot be used with '{mode}': it is the proxy's \
+                         secret of '--trusted-caller-secret', which only a run serving HTTP of \
+                         the whole specification reads",
+                        cloudspec::TOKEN
+                    ),
+                )
+                .exit();
+        }
     }
     if let Command::Run { log_format, .. } = &cli.command {
         log::set(*log_format);
@@ -280,7 +315,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             fixed_actor,
             fixed_caller,
             trusted_caller_header,
-            trusted_caller_secret,
+            proxy_secret,
             caller_token,
             observe,
             observe_requests,
@@ -320,7 +355,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
             observe: observe.then_some(usize::from(observe_requests)),
             observe_series,
             caller_header: trusted_caller_header.as_deref(),
-            caller_secret: trusted_caller_secret.as_deref(),
+            caller_secret: proxy_secret.trusted_caller_secret.as_deref(),
+            secret_header: proxy_secret.trusted_caller_secret_header.as_deref(),
+            cloudspec: &cloudspec::Variables::read(),
             caller_token: caller_token.as_deref(),
             seed: seed.as_deref(),
             drain: Duration::from_secs(drain),
@@ -702,6 +739,12 @@ struct Execute<'a> {
     caller_header: Option<&'a str>,
     /// `--trusted-caller-secret`: the file holding the secret the proxy presents.
     caller_secret: Option<&'a Path>,
+    /// `--trusted-caller-secret-header` (`CLOUDSPEC_ESS_SECRET_HEADER`): the header the proxy
+    /// presents its secret in, [`spindle_ingress::Surface::SECRET_HEADER`] without it.
+    secret_header: Option<&'a str>,
+    /// The `CLOUDSPEC_ESS_*` variables clap does not read: the token, the retired single header
+    /// and those `run` does not act on.
+    cloudspec: &'a cloudspec::Variables,
     /// `--caller-token`: the mapping file each request's bearer token is verified and mapped by.
     caller_token: Option<&'a Path>,
     /// `--seed`: the seed file to submit at every start, in place of the environment's.
@@ -739,6 +782,8 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
         observe_series,
         caller_header,
         caller_secret,
+        secret_header,
+        cloudspec,
         caller_token,
         seed,
         drain,
@@ -747,6 +792,18 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
         mint_seed,
         log_format,
     } = *arguments;
+    // The retired single-header variable stops the run where no caller header is given; every
+    // variable `run` does not act on is named in one line (`story:run-reads-cloudspec-environment`,
+    // D3, D6).
+    if let Some(line) = cloudspec.unacted(caller_header.is_some())? {
+        log::warn(line).write();
+    }
+    // The proxy's secret: the file given, else the token variable.
+    let secret_source = match (caller_secret, cloudspec.token_set()) {
+        (Some(path), _) => Some(serve::SecretSource::File(path)),
+        (None, true) => Some(serve::SecretSource::Variable),
+        (None, false) => None,
+    };
     // Off loopback a verified token takes the place of the proxy's header and secret, and is
     // carried only over the listener's TLS (`story:verified-caller-token`, D3 B).
     if let (Some(address), Some(mapping)) = (
@@ -777,12 +834,13 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
     }
     if let Some(address) = address.filter(|address| spindle_ingress::exposed(*address))
         && caller_token.is_none()
-        && (caller_header.is_none() || caller_secret.is_none())
+        && (caller_header.is_none() || secret_source.is_none())
     {
         log::error(format!(
             "--address {address} is not loopback, so every request must come through an \
              authenticating proxy: give --trusted-caller-header <NAME> with \
-             --trusted-caller-secret <FILE> (--fixed-actor proves nobody)"
+             --trusted-caller-secret <FILE> or {} (--fixed-actor proves nobody)",
+            cloudspec::TOKEN
         ))
         .write();
         return Ok(ExitCode::from(USAGE));
@@ -822,19 +880,37 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
             );
         }
     }
-    let proxy_secret = match (caller_header, caller_secret) {
-        (Some(_), Some(path)) => Some((path, serve::proxy_secret(path)?)),
+    let proxy_secret = match (caller_header, secret_source) {
+        (Some(_), Some(source @ serve::SecretSource::File(path))) => {
+            Some((source, serve::proxy_secret(path)?))
+        }
+        (Some(_), Some(source @ serve::SecretSource::Variable)) => cloudspec
+            .token()
+            .transpose()?
+            .map(|secret| (source, secret)),
         (Some(header), None) => bail!(
-            "--trusted-caller-header {header} needs --trusted-caller-secret <FILE>: the proxy is \
-             trusted only by the secret it presents on every request"
+            "--trusted-caller-header {header} needs --trusted-caller-secret <FILE> or {}: the \
+             proxy is trusted only by the secret it presents on every request",
+            cloudspec::TOKEN
         ),
-        (None, Some(path)) => bail!(
+        (None, Some(serve::SecretSource::File(path))) => bail!(
             "--trusted-caller-secret {} is given without --trusted-caller-header, so it would be \
              ignored",
             path.display()
         ),
+        (None, Some(serve::SecretSource::Variable)) => bail!(
+            "{} is set without --trusted-caller-header (or {}), so it would be ignored",
+            cloudspec::TOKEN,
+            cloudspec::CALLER_HEADER
+        ),
         (None, None) => None,
     };
+    if let (None, Some(name)) = (caller_header, secret_header) {
+        bail!(
+            "--trusted-caller-secret-header {name} is given without --trusted-caller-header, so \
+             it would be ignored"
+        );
+    }
     let loaded = spindle_spec::load(spec)?;
     let requirements = spindle_capability::derive(&loaded.ir, None)
         .with_context(|| format!("deriving the capabilities of {}", spec.display()))?;
@@ -949,6 +1025,7 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
                 observe_series,
                 caller_header,
                 proxy_secret,
+                secret_header,
                 tokens,
                 tls: listening_tls,
                 seed,

@@ -130,9 +130,14 @@ pub(crate) struct Serving<'a> {
     /// `--trusted-caller-header`: each request proves its caller in this header, which a proxy in
     /// front of the listener sets ([`Surface::proving_callers`]); never with `callers`.
     pub caller_header: Option<&'a str>,
-    /// `--trusted-caller-secret`: the file, and the secret read from it ([`proxy_secret`]), that
-    /// the proxy presents in [`Surface::SECRET_HEADER`]; given exactly when `caller_header` is.
-    pub proxy_secret: Option<(&'a Path, String)>,
+    /// `--trusted-caller-secret`, or `CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN` where it is not given:
+    /// where the secret was read, and the secret ([`proxy_secret`], [`secret`]), that the proxy
+    /// presents in its secret header; given exactly when `caller_header` is.
+    pub proxy_secret: Option<(SecretSource<'a>, String)>,
+    /// `--trusted-caller-secret-header` (`CLOUDSPEC_ESS_SECRET_HEADER`): the header the proxy
+    /// presents its secret in ([`Surface::secret_header`]), [`Surface::SECRET_HEADER`] without
+    /// it; only with `caller_header`.
+    pub secret_header: Option<&'a str>,
     /// `--caller-token`: the mapping file, and the verifier of each request's bearer token its
     /// key set was fetched for ([`crate::token::Verifier::start`], [`Surface::verifying_tokens`]);
     /// never with `callers` or `caller_header`.
@@ -176,23 +181,47 @@ pub(crate) struct Serving<'a> {
 pub(crate) fn proxy_secret(path: &Path) -> Result<String> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("reading --trusted-caller-secret {}", path.display()))?;
-    let secret = text.strip_suffix('\n').map_or(text.as_str(), |line| {
-        line.strip_suffix('\r').unwrap_or(line)
-    });
+    secret(
+        &text,
+        &format!("--trusted-caller-secret {}", path.display()),
+    )
+}
+
+/// The proxy's secret in `text`, one trailing newline (`\n` or `\r\n`) dropped, as `source` (the
+/// flag and its file, or the variable) holds it. No message names the secret or any of `text`.
+///
+/// # Errors
+/// A `text` that is empty once the newline is dropped, or holds a byte that is no visible ASCII
+/// character, which no header could carry; the message names `source`.
+pub(crate) fn secret(text: &str, source: &str) -> Result<String> {
+    let secret = text
+        .strip_suffix('\n')
+        .map_or(text, |line| line.strip_suffix('\r').unwrap_or(line));
     if secret.is_empty() {
-        bail!(
-            "--trusted-caller-secret {} is empty: the proxy must present a secret",
-            path.display()
-        );
+        bail!("{source} is empty: the proxy must present a secret");
     }
     if !secret.bytes().all(|byte| byte.is_ascii_graphic()) {
-        bail!(
-            "--trusted-caller-secret {} holds a byte that is no visible ASCII character, which no \
-             header carries",
-            path.display()
-        );
+        bail!("{source} holds a byte that is no visible ASCII character, which no header carries");
     }
     Ok(secret.to_owned())
+}
+
+/// Where a run read the proxy's secret from.
+#[derive(Debug, Clone, Copy)]
+pub enum SecretSource<'a> {
+    /// `--trusted-caller-secret <FILE>`.
+    File(&'a Path),
+    /// `CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN` ([`crate::cloudspec::TOKEN`]).
+    Variable,
+}
+
+impl std::fmt::Display for SecretSource<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::File(path) => write!(formatter, "{} (--trusted-caller-secret)", path.display()),
+            Self::Variable => formatter.write_str(crate::cloudspec::TOKEN),
+        }
+    }
 }
 
 // `PANEL`: the observe panel, `ui/dist-panel/panel.html`, where it was built before this crate
@@ -433,13 +462,36 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
             serving.binding.as_ref(),
             Arc::clone(verifier) as Arc<dyn spindle_ingress::CallerToken>,
         )?,
-        (Some(header), Some((_, secret)), _) => reaching.proving_callers(
-            &ir,
-            &serving.components,
-            serving.binding.as_ref(),
-            header,
-            secret,
-        )?,
+        (Some(header), Some((_, secret)), _) => {
+            // A caller header refused here is named beside the secret header the run is given,
+            // not the default one (D3).
+            let proving = reaching
+                .proving_callers(
+                    &ir,
+                    &serving.components,
+                    serving.binding.as_ref(),
+                    header,
+                    secret,
+                )
+                .map_err(|refused| match (refused, serving.secret_header) {
+                    (spindle_ingress::SurfaceError::Header { header, .. }, Some(name)) => {
+                        spindle_ingress::SurfaceError::Header {
+                            header,
+                            secret_header: name.to_owned(),
+                        }
+                    }
+                    (refused, _) => refused,
+                })?;
+            match serving.secret_header {
+                Some(name) => proving.secret_header(name).map_err(|refused| {
+                    anyhow::anyhow!(
+                        "--trusted-caller-secret-header {name} and --trusted-caller-header \
+                         {header}: {refused}"
+                    )
+                })?,
+                None => proving,
+            }
+        }
         (Some(header), None, _) => {
             bail!("--trusted-caller-header {header} needs --trusted-caller-secret <FILE>")
         }
@@ -455,15 +507,14 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
     // path reaches.
     let consoled = surface.clone().with_console(serving.ingress)?;
     let surface = if serving.console { consoled } else { surface };
-    if let (Some(header), Some((path, _))) = (serving.caller_header, &serving.proxy_secret) {
+    if let (Some(header), Some((source, _))) = (serving.caller_header, &serving.proxy_secret) {
         log::info(format!(
             "each request's caller is read from its {header} header (--trusted-caller-header) \
-             where it carries the proxy's secret, read from {} (--trusted-caller-secret), in its \
-             {} header; both are trusted only because a proxy in front of this listener sets \
-             them: nothing may reach the listener but that proxy, and the proxy must remove both \
-             headers from every client request",
-            path.display(),
-            Surface::SECRET_HEADER
+             where it carries the proxy's secret, read from {source}, in its {} header; both are \
+             trusted only because a proxy in front of this listener sets them: nothing may reach \
+             the listener but that proxy, and the proxy must remove both headers from every \
+             client request",
+            surface.proxy_secret_header()
         ))
         .write();
     }

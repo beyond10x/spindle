@@ -56,6 +56,24 @@ are Spindle's releases.
   `continue-on-error`, or runs the check outside `within.sh` or without that step timeout
   (`story:docs-page-check-cached`).
 
+- `run` reads the `CLOUDSPEC_ESS_*` variables a cloudspec-generated Kubernetes deployment sets:
+  `CLOUDSPEC_ESS_SYSTEM_DIR` as `<SPEC>`, `CLOUDSPEC_ESS_PORT` as `--port`,
+  `CLOUDSPEC_ESS_CALLER_HEADER` as `--trusted-caller-header` and `CLOUDSPEC_ESS_SECRET_HEADER` as
+  the new `--trusted-caller-secret-header` (the header the proxy's secret arrives in,
+  `Spindle-Proxy-Secret` by default; `Surface::secret_header` in `spindle-ingress`), each a flag's
+  default that the flag given wins over. A set variable counts as its flag, conflicts included:
+  with `CLOUDSPEC_ESS_PORT` set, `run --stdin`, `--scenario` and `--component` exit 2 naming
+  `--port`. `CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN` is the proxy's secret in place of
+  `--trusted-caller-secret <FILE>`, checked as the file is; `CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER`
+  is not read and, set without a caller header, exits 1; every other `CLOUDSPEC_ESS_*` variable
+  is named in one stderr line and ignored. With `--stdin`, `--scenario` or `--component` the token
+  exits 2, as the secret file does. Neither header may be one no proxy forwards as it came or the
+  listener reads itself (`Connection`, `Transfer-Encoding`, `Content-Length`, `Host` and the
+  like): `Surface::proving_callers` and `Surface::secret_header` refuse it, and `run` exits 1.
+  `deploy`'s process launcher hands its instances no `CLOUDSPEC_ESS_*` variable of its own.
+  `run --help` lists the variables; the gate's, the PostgreSQL lane's and the macOS lane's test
+  commands unset them (`story:run-reads-cloudspec-environment`).
+
 ## [0.40.0] - 2026-11-29
 
 ### Added

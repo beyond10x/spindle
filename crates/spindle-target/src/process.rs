@@ -334,9 +334,13 @@ impl Launcher for ProcessLauncher {
                 command.pre_exec(move || place_handed(sources));
             }
         }
+        // The launcher's own `SPINDLE_*` and `CLOUDSPEC_ESS_*` variables (a deploy run inside a
+        // cloudspec-generated deployment) are not the instance's: `run --component` reads
+        // `CLOUDSPEC_ESS_PORT` as `--port`, which it refuses.
         for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().starts_with("SPINDLE_") {
-                command.env_remove(name);
+            let name_text = name.to_string_lossy();
+            if name_text.starts_with("SPINDLE_") || name_text.starts_with("CLOUDSPEC_ESS_") {
+                command.env_remove(&name);
             }
         }
         command.envs(variables);

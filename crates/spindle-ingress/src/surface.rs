@@ -1067,9 +1067,20 @@ pub enum SurfaceError {
         /// What it uses.
         what: String,
     },
-    /// The header a caller is proven in ([`Surface::proving_callers`]) is no HTTP field name, or
-    /// is [`Surface::SECRET_HEADER`].
-    Header(String),
+    /// The header a caller is proven in ([`Surface::proving_callers`]) and the header the proxy
+    /// presents its secret in ([`Surface::secret_header`], [`Surface::SECRET_HEADER`] unless
+    /// named) are not two headers a proxy can carry: one is no HTTP field name, one is a header no
+    /// proxy forwards or the listener reads itself (`Connection`, `Transfer-Encoding`,
+    /// `Content-Length`, `Host` and the like), the caller's is spelled
+    /// [`Surface::SECRET_HEADER`], or both name one header, case aside. Its text names the one
+    /// at fault.
+    Header {
+        /// The header a caller is proven in, as given or as the surface holds it; `None` on a
+        /// surface that proves no caller.
+        header: Option<String>,
+        /// The header the proxy presents its secret in.
+        secret_header: String,
+    },
     /// The proxy's secret ([`Surface::proving_callers`]) is empty or holds a byte that is no
     /// visible ASCII character, so no header could carry it. The secret is not held here.
     Secret,
@@ -1122,16 +1133,64 @@ impl fmt::Display for SurfaceError {
             Self::Unsupported { operation, what } => {
                 write!(formatter, "{operation}: this ingress does not serve {what}")
             }
-            Self::Header(name) => write!(
-                formatter,
-                "`{name}` is no HTTP header name for the caller: one or more of the token \
-                 characters of RFC 9110 §5.6.2, other than {}",
-                Surface::SECRET_HEADER
-            ),
+            Self::Header {
+                header,
+                secret_header,
+            } => header_refusal(formatter, header.as_deref(), secret_header),
             Self::Secret => formatter.write_str(
                 "the proxy's secret is empty or holds a byte that is no visible ASCII character",
             ),
         }
+    }
+}
+
+/// The text of [`SurfaceError::Header`], naming the header at fault: the caller's `header` where
+/// it is no field name, no proxy carries it or it is spelled [`Surface::SECRET_HEADER`]; else
+/// `secret_header` where it is no field name or no proxy carries it; else both, which name one
+/// header.
+fn header_refusal(
+    formatter: &mut fmt::Formatter<'_>,
+    header: Option<&str>,
+    secret_header: &str,
+) -> fmt::Result {
+    const NO_FIELD: &str = "one or more of the token characters of RFC 9110 §5.6.2";
+    const UNCARRIED: &str = "a header no proxy forwards as it came (RFC 9110 §7.6.1) or that the \
+                             listener reads itself to frame or route the request";
+    let beside = header.map_or_else(String::new, |header| {
+        format!(", beside the caller's header `{header}`")
+    });
+    match header {
+        Some(header) if !field_name(header) => write!(
+            formatter,
+            "the caller's header `{header}` is no HTTP header name: {NO_FIELD}"
+        ),
+        Some(header) if uncarried(header) => write!(
+            formatter,
+            "the caller's header `{header}` is {UNCARRIED}: name another"
+        ),
+        Some(header) if header.eq_ignore_ascii_case(Surface::SECRET_HEADER) => write!(
+            formatter,
+            "the caller's header `{header}` is spelled as the default header of the proxy's \
+             secret and stays refused, whatever header carries the secret (`{secret_header}`)"
+        ),
+        _ if !field_name(secret_header) => write!(
+            formatter,
+            "the proxy's secret header `{secret_header}` is no HTTP header name{beside}: \
+             {NO_FIELD}"
+        ),
+        _ if uncarried(secret_header) => write!(
+            formatter,
+            "the proxy's secret header `{secret_header}` is {UNCARRIED}{beside}: name another"
+        ),
+        Some(header) => write!(
+            formatter,
+            "the caller's header `{header}` and the proxy's secret header `{secret_header}` name \
+             one header, case aside: the proxy must send two"
+        ),
+        None => write!(
+            formatter,
+            "the proxy's secret header `{secret_header}` is refused"
+        ),
     }
 }
 
@@ -1190,8 +1249,11 @@ pub struct Surface {
     panel: Option<&'static str>,
     /// The header each request proves its caller in, lowercase ([`Surface::proving_callers`]).
     caller_header: Option<String>,
-    /// The secret the proxy presents in [`Surface::SECRET_HEADER`] on each such request.
+    /// The secret the proxy presents in the secret header on each such request.
     caller_secret: Option<Secret>,
+    /// The header the proxy presents the secret in, as given ([`Surface::secret_header`]);
+    /// [`Surface::SECRET_HEADER`] unless one is named.
+    secret_header: String,
     /// Every request must carry the secret, refused before anything is read without it
     /// ([`Surface::requiring_secret`]).
     secret_required: bool,
@@ -1349,8 +1411,8 @@ impl Reaching<'_> {
 
 impl Surface {
     /// The header a proxy presents the secret in on each request to a surface made
-    /// [`Surface::proving_callers`]; a request without it, or with another value, proves no
-    /// caller.
+    /// [`Surface::proving_callers`], unless [`Surface::secret_header`] names another; a request
+    /// without it, or with another value, proves no caller.
     pub const SECRET_HEADER: &'static str = "Spindle-Proxy-Secret";
 
     /// The surface of `components`: for each, the operations ESS derives for it, its accepted
@@ -1438,7 +1500,8 @@ impl Surface {
 
     /// [`Surface::new`], each request for a command or view proving its own caller in the header
     /// `header` ([`Caller::proven`]), which a proxy in front of the listener sets once it has
-    /// authenticated the request, beside `secret` in [`Surface::SECRET_HEADER`], by which the
+    /// authenticated the request, beside `secret` in [`Surface::SECRET_HEADER`] (or the header
+    /// [`Surface::secret_header`] names), by which the
     /// proxy is trusted: the listener reads both, and a command that reads its caller is served
     /// rather than marked [`Unserved::Ingress`]. Each request's caller is bound against the
     /// model before it is used, and the grant check runs as for a fixed caller: a command its
@@ -1458,8 +1521,9 @@ impl Surface {
     /// before setting its own.
     ///
     /// # Errors
-    /// As [`Surface::new`]; [`SurfaceError::Header`] for a `header` that is no HTTP field name or
-    /// is [`Surface::SECRET_HEADER`], and [`SurfaceError::Secret`] for a `secret` that is empty or
+    /// As [`Surface::new`]; [`SurfaceError::Header`] for a `header` that is no HTTP field name,
+    /// is a header no proxy forwards as it came or the listener reads itself, or is
+    /// [`Surface::SECRET_HEADER`], and [`SurfaceError::Secret`] for a `secret` that is empty or
     /// holds a byte that is no visible ASCII character.
     pub fn proving_callers(
         ir: &EssIr,
@@ -1493,11 +1557,14 @@ impl Surface {
         secret: &str,
         reached: Option<&BTreeSet<String>>,
     ) -> Result<Self, SurfaceError> {
-        if header.is_empty()
-            || !header.bytes().all(token)
+        if !field_name(header)
+            || uncarried(header)
             || header.eq_ignore_ascii_case(Self::SECRET_HEADER)
         {
-            return Err(SurfaceError::Header(header.to_owned()));
+            return Err(SurfaceError::Header {
+                header: Some(header.to_owned()),
+                secret_header: Self::SECRET_HEADER.to_owned(),
+            });
         }
         if secret.is_empty() || !secret.bytes().all(|byte| byte.is_ascii_graphic()) {
             return Err(SurfaceError::Secret);
@@ -1577,9 +1644,43 @@ impl Surface {
         self.caller_header.as_deref()
     }
 
-    /// This surface refusing every request that does not carry the proxy's secret in
-    /// [`Surface::SECRET_HEADER`] `403` `{"refused": "not granted", "actor": null}` before
-    /// anything else of it is read or checked: its path, method, body and caller, on every route,
+    /// This surface presenting the proxy's secret in the header `name` rather than
+    /// [`Surface::SECRET_HEADER`]: a request with the secret there proves its caller, and one
+    /// with it in [`Surface::SECRET_HEADER`] alone presents no secret. On a surface not made
+    /// [`Surface::proving_callers`] the name is held and read by nothing.
+    ///
+    /// # Errors
+    /// [`SurfaceError::Header`], holding both names, for a `name` that is no HTTP field name, is
+    /// a header no proxy forwards as it came or the listener reads itself (`Connection`,
+    /// `Transfer-Encoding`, `Content-Length`, `Host` and the like), or names the caller's header,
+    /// case aside. A caller header spelled [`Surface::SECRET_HEADER`] was refused already by
+    /// [`Surface::proving_callers`].
+    pub fn secret_header(mut self, name: &str) -> Result<Self, SurfaceError> {
+        let header = self.caller_header.clone();
+        if !field_name(name)
+            || uncarried(name)
+            || header
+                .as_deref()
+                .is_some_and(|header| name.eq_ignore_ascii_case(header))
+        {
+            return Err(SurfaceError::Header {
+                header,
+                secret_header: name.to_owned(),
+            });
+        }
+        name.clone_into(&mut self.secret_header);
+        Ok(self)
+    }
+
+    /// The header the proxy presents its secret in: [`Surface::SECRET_HEADER`], or the one
+    /// [`Surface::secret_header`] names.
+    pub fn proxy_secret_header(&self) -> &str {
+        &self.secret_header
+    }
+
+    /// This surface refusing every request that does not carry the proxy's secret in its secret
+    /// header ([`Surface::proxy_secret_header`]) `403` `{"refused": "not granted", "actor":
+    /// null}` before anything else of it is read or checked: its path, method, body and caller, on every route,
     /// the console routes and those under `/__spindle/` included. Its listener serves it so
     /// wherever it is bound; one bound off loopback (`exposed`, feature `listener`) always does. A
     /// surface not made [`Surface::proving_callers`] has no secret to require, and no listener
@@ -1675,6 +1776,7 @@ impl Surface {
             panel: None,
             caller_header: None,
             caller_secret: None,
+            secret_header: Self::SECRET_HEADER.to_owned(),
             secret_required: false,
             caller_token: None,
             served: None,
@@ -1945,6 +2047,37 @@ fn same_template(left: &[Segment], right: &[Segment]) -> bool {
 /// Whether `byte` is a token character (RFC 9110 §5.6.2), what an HTTP field name is made of.
 fn token(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
+}
+
+/// The headers no proxy forwards as they came (hop-by-hop, RFC 9110 §7.6.1, and those RFC 9112
+/// and RFC 7230 §6.1 name with them) and those the listener reads itself to frame or route a
+/// request: neither can carry a caller's proof or the proxy's secret.
+const UNCARRIED_HEADERS: [&str; 13] = [
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "content-length",
+    "content-type",
+    "host",
+    "expect",
+];
+
+/// Whether `name` is an HTTP field name: one or more token characters.
+fn field_name(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(token)
+}
+
+/// Whether `name` is one of [`UNCARRIED_HEADERS`], case aside.
+fn uncarried(name: &str) -> bool {
+    UNCARRIED_HEADERS
+        .iter()
+        .any(|header| name.eq_ignore_ascii_case(header))
 }
 
 /// One route of `component`, owned: served, or kept and marked [`Unserved`] with what it uses

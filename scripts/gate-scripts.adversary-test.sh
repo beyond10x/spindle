@@ -210,7 +210,7 @@ printf '%s\n' "$postgres_job" | awk '/Install cargo-nextest/{seen=1} /run: task 
 # check:postgres builds first, then runs its tests under nextest's postgres profile within 120 s.
 lane=$(awk '/^  check:postgres:/{on=1; next} on && /^  [a-z]/{on=0} on' "$taskfile")
 cases=$((cases + 1))
-printf '%s\n' "$lane" | grep -q -E 'NEXTEST: (env -u NEXTEST_TEST_THREADS )?cargo nextest run .*--profile postgres' ||
+printf '%s\n' "$lane" | grep -q -E 'NEXTEST: (env -u NEXTEST_TEST_THREADS( -u CLOUDSPEC_ESS_[A-Z_]+)* )?cargo nextest run .*--profile postgres' ||
     fail "check:postgres does not run cargo nextest under the postgres profile"
 cases=$((cases + 1))
 printf '%s\n' "$lane" | awk '/--no-run/{built=1} /sh scripts\/within.sh [0-9]+ \{\{\.NEXTEST\}\}/{if (built) ok=1} END{exit !ok}' ||
@@ -249,7 +249,7 @@ awk '/^\[/{section=$0} /slow-timeout/{print section " " $0}' "$nextest_toml" >"$
 
 # The macOS job's lanes are the four cargo test lines it ran before: the packages they built and
 # the tests they selected, as the NEXTEST line of check:macos and the macos profile's default-filter.
-macos_nextest='cargo nextest run --locked --profile macos -p spindle-spec -p spindle-capability -p spindle-kernel -p spindle-timer -p spindle-channel -p spindle-telemetry -p spindle-host -p spindle-conformance -p spindle-cli -p spindle-qemu -p spindle-firecracker'
+macos_nextest='env -u CLOUDSPEC_ESS_SYSTEM_DIR -u CLOUDSPEC_ESS_PORT -u CLOUDSPEC_ESS_CALLER_HEADER -u CLOUDSPEC_ESS_SECRET_HEADER -u CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN -u CLOUDSPEC_ESS_SYSTEM -u CLOUDSPEC_ESS_DOMAIN -u CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER cargo nextest run --locked --profile macos -p spindle-spec -p spindle-capability -p spindle-kernel -p spindle-timer -p spindle-channel -p spindle-telemetry -p spindle-host -p spindle-conformance -p spindle-cli -p spindle-qemu -p spindle-firecracker'
 macos_filter='package(=spindle-spec) | package(=spindle-capability) | package(=spindle-kernel) | package(=spindle-timer) | package(=spindle-channel) | package(=spindle-telemetry) | package(=spindle-host) | package(=spindle-conformance) | (binary_id(=spindle-cli::spindle-cli) & (test(~admit::) | test(~conform::) | test(~run::) | test(~replay::))) | (binary_id(=spindle-qemu::spindle-qemu) & test(~off_linux::)) | (binary_id(=spindle-firecracker::spindle-firecracker) & test(~off_linux::))'
 
 # macos_install_checked <job> <VAR>: a step of the job pins <VAR>_SHA256 and checks its download
@@ -468,7 +468,7 @@ expect_macos_fault filter "the default-filter drops package(=spindle-host)" \
     "$mac/ci.yml" "$mac/Taskfile.yml" "$mac/nextest-no-host.toml"
 
 # A7: check:macos runs past the default-filter, so the macOS job runs every test of the workspace.
-sed '/^  check:macos:$/,/^  [^ #]/s/^\( *NEXTEST: cargo nextest run --locked --profile macos.*\)$/\1 --ignore-default-filter/' \
+sed '/^  check:macos:$/,/^  [^ #]/s/^\( *NEXTEST: .*cargo nextest run --locked --profile macos.*\)$/\1 --ignore-default-filter/' \
     "$mac/Taskfile.yml" >"$mac/Taskfile-no-filter.yml"
 expect_macos_fault nextest "check:macos runs nextest with --ignore-default-filter" \
     "$mac/ci.yml" "$mac/Taskfile-no-filter.yml" "$mac/nextest.toml"
