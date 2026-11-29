@@ -6,20 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
-## [0.41.0] - 2026-11-29
-
 ### Added
 
-- Spindle's specification declares its own key figures: the types-only domain `spindle.kpi`
-  (`ess/domains/kpi.yaml`: lane, job, direction, kind, unit, tolerance, spread, and the catalogue,
-  baseline and measurement documents) and one enum `spindle.kpi_<lane>.Figure` per lane
-  (`runtime`, `test`, `build`, `ci`, `artefact`, `docs`), 35 figures in all, each with its entry in
-  the lane's catalogue `ess/kpi/<lane>.json`. `task generate:observe` also writes the Rust types of
-  the documents into `crates/spindle-kpi-api`, held by the drift check;
-  `check:every_fixture_answer_validates_against_its_schema` validates every catalogue and every
-  `kpi/baseline/*.json` that exists, and `check:the_kpi_fixtures_refuse_what_they_must` holds that
-  the schema refuses a negative tolerance, an unknown lane, job or direction, and a value that is
-  not an integer.
 - `spindle-kpi` (`crates/spindle-kpi`) records every key-figure measurement and holds it against
   the committed baseline: `record` writes `target/kpi/measured/<id>.json` with its commit and CI
   run; `task check` removes that directory first and runs `task check:kpi` last, which fails on a
@@ -52,6 +40,23 @@ are Spindle's releases.
   `host_context_match_id = "rally"`, and its tick, once a second, is refused `no-such-match` until
   a `rally.table.OpenMatch` reaches the table's ingress, so the observe page's board stays empty
   (`story:deploy-launches-any-model`).
+
+## [0.41.0] - 2026-11-29
+
+### Added
+
+- Spindle's specification declares its own key figures: the types-only domain `spindle.kpi`
+  (`ess/domains/kpi.yaml`: lane, job, direction, kind, unit, tolerance, spread, and the catalogue,
+  baseline and measurement documents) and one enum `spindle.kpi_<lane>.Figure` per lane
+  (`runtime`, `test`, `build`, `ci`, `artefact`, `docs`), 35 figures in all, each with its entry in
+  the lane's catalogue `ess/kpi/<lane>.json`. `task generate:observe` also writes the Rust types of
+  the documents into `crates/spindle-kpi-api`, held by the drift check;
+  `check:every_fixture_answer_validates_against_its_schema` validates every catalogue and every
+  `kpi/baseline/*.json` that exists, and `check:the_kpi_fixtures_refuse_what_they_must` holds that
+  the schema refuses a negative tolerance, an unknown lane, job or direction, and a value that is
+  not an integer.
+
+### Changed
 
 - CI's `macOS` job runs its test lanes with `task check:macos` under cargo-nextest instead of four
   `cargo test` lines, which killed no test and bounded no step: the tests `.config/nextest.toml`'s
