@@ -9,7 +9,7 @@ relations:
 - serves: vision:spindle
 - informed_by: epic:runtime-observability
 - informed_by: epic:observe
-revision: 4
+revision: 5
 ---
 # Runtime observability in depth: every level timed, described and traceable
 
@@ -101,7 +101,7 @@ every page from them with no per-model configuration.
 | 4 | `story:binding-external-timer-durations` | 1, 2, 3 |
 | 5 | `story:queue-families` | 1, 2, 4 (binding durations) |
 | 5 | `story:control-process-metrics` | 1, 2 |
-| 6 | `story:deployed-queue-gauges` | 5 (queue, control process); a telemetry frame that carries a gauge |
+| 11 | `story:deployed-queue-gauges` | 5 (queue, control process); a telemetry frame that carries a gauge |
 | 6 | `story:trace-nouns-specified` | 1, `story:console-pages-specified`; needs Timo's acceptance |
 | 7 | `story:request-span-tree` | 6, 3, 4, 5 (queue); needs Timo's acceptance |
 | 8 | `story:otlp-trace-export` | 7; needs Timo's acceptance |

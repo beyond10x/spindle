@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:run-one-component
 kind: story
-status: draft
+status: active
 title: run --component runs one component of any specification in its own process
 relations:
 - serves: vision:spindle
@@ -27,7 +27,10 @@ scope:
   path: website/docs/examples/rally.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 7
+revision: 10
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T11:56:23Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "proposed", to: "active", at: "2026-11-29T11:56:23Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":7}}}
 ---
 # run --component runs one component of any specification in its own process
 
@@ -49,7 +52,7 @@ Lines are read at 44615f339 (`unit/w44-listeners`, wave 44's `story:control-bind
 
 - D1: no periodic binding fires in `run --component`, as none fires in `run` (`cli.rs:669-670`).
   Starting one needs host context fields that only `play --match-id` supplies
-  (`component.rs:198-201`); that is a later story for both `run` forms. Rally's ticks are driven as
+  (`component.rs:198-201`); that is `story:periodic-bindings-in-run`, for both `run` forms. Rally's ticks are driven as
   `rally.table.Tick` commands over HTTP.
 - D2: the ingress follows `play`'s contract: the setting `ingress` (a loopback address) with
   `ingress_token` and the `Host` check (`Listener::serve_guarded`, `component.rs:271`), or the
@@ -82,7 +85,7 @@ Lines are read at 44615f339 (`unit/w44-listeners`, wave 44's `story:control-bind
 - `a_second_specification_runs_split`: the `notes` fixture
   (`crates/spindle-control/tests/fixtures/notes`) run as two `run --component` processes, `pad`
   sent one `notes.pad.WriteNote` on its ingress: the telemetry frame the `shelf` process sends
-  to `SPINDLE_TELEMETRY` (a collector bound by the test) counts `notes.shelf.ShelveNote` 1.
+  to `SPINDLE_TELEMETRY` (a collector bound by the test; `SPINDLE_INSTANCE_ID` set too, `crates/spindle-telemetry/src/sender.rs:82-84`) counts `notes.shelf.ShelveNote` 1.
 - `run_component_serves_on_the_inherited_listeners`: with listeners bound by the test and handed
   at `SPINDLE_LISTEN_FD` and `SPINDLE_INGRESS_FD`, a command sent to the handed ingress before the
   peer links is answered once the peer links, on those sockets.

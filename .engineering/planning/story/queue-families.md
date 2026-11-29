@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:queue-families
 kind: story
-status: draft
+status: active
 title: 'An observed run exposes what waits: outbox, unacknowledged envelopes, pending ticks'
 relations:
 - serves: vision:spindle
@@ -51,7 +51,10 @@ scope:
   path: ui/src/api/generated
 - confidence: inferred
   path: website/docs/concepts/observe.md
-revision: 7
+revision: 10
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T11:56:23Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "proposed", to: "active", at: "2026-11-29T11:56:23Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":7}}}
 ---
 # An observed run exposes what waits: outbox, unacknowledged envelopes, pending ticks
 
@@ -120,8 +123,8 @@ No run that serves `/__spindle/metrics` starts a periodic binding today (`crates
   frames (`crates/spindle-telemetry/src/frame.rs:105-125`) do not change. Nothing in
   `spindle-control`, `spindle-target` or `crates/spindle-cli/src/component.rs` changes.
   `story:deployed-queue-gauges` carries them to `deploy`.
-- D8: the snapshot is built by one host function from a component's `Sender`s and the `Timer` and
-  the clock; the gauges are checked where the scrape writes them: the exposition written from a
+- D8: the snapshot is built by one host function from a component's `Sender`s and the `Timer`; the
+  gauges are checked where the scrape writes them: the exposition written from a
   snapshot. Staged envelopes are reached by publishing without flushing, a pending tick by a
   `ManualClock` moved past a deadline without `advance`; the unacknowledged envelopes through a
   host: a one-component host of `notice-source` (`crates/spindle-host/tests/fixtures/adversary/notice`,
@@ -134,13 +137,13 @@ No run that serves `/__spindle/metrics` starts a periodic binding today (`crates
   three envelopes published and not flushed has `spindle_outbox_envelopes` 3 for that component.
 - `the_oldest_envelope_ages_on_the_clock`: in the same exposition, after the `ManualClock` moves
   by 7 s, `spindle_outbox_oldest_age_seconds` is 7.
-- `a_pending_tick_is_shown`: the exposition written from the snapshot of a host whose periodic
-  binding's deadline has passed on its `ManualClock`, before `advance`, has
+- `a_pending_tick_is_shown`: the exposition written from the snapshot of a rally host whose periodic
+  binding (started with `Host::start` and a `match_id`, `examples/rally/ess/components.yaml:64-66`) has its deadline passed on its `ManualClock`, before `advance`, has
   `spindle_timer_pending_ticks` 1 for that binding, and 0 after `advance`.
 - `a_peer_that_does_not_acknowledge_is_seen_by_the_scrape`: on the D8 host, after three `Post`
   commands, the exposition written from `Reader` has `spindle_binding_unacknowledged_envelopes` 3
   for `pin-post`.
-- `acknowledged_envelopes_leave_the_gauges`: once the D8 peer acknowledges, the
+- `acknowledged_envelopes_leave_the_gauges`: once the D8 peer acknowledges and the host makes one more call that runs `settle_remote`, the
   `pin-post` series is present at 0 (D5).
 - `/__spindle/metrics/families` lists the four gauges at level `queue`.
 - The family count is 32 (`metrics.rs` count test, `adversary_w35_u2.rs`).
