@@ -844,19 +844,29 @@ impl Read<'_> {
 
     /// The fields `defined(<field>)` guards `filter` by, where the filter is unknown for the row
     /// only through comparisons that read a field of the source row declared `Optional` that the
-    /// row does not hold, each the whole filter or a conjunct of its top-level `all:`: in the
-    /// order the filter reads them, once each. There `defined(<field>)` as one more conjunct
-    /// leaves out exactly the rows without the field and keeps every other row's answer. Empty
-    /// where any term the row leaves unknown is of another shape (`any:`, `not:`, a quantifier,
-    /// a comparison nested below the top level) or has another cause (a parameter, a path through
-    /// a reference, a `now` with no clock).
+    /// row does not hold, each the whole filter or a conjunct of its top-level `all:`. The fields
+    /// are taken from the filter, not from the row: every `Optional` field of the source row a
+    /// comparison in those places reads, in the order the filter reads them, once each, and none
+    /// a top-level `defined` already guards, so a row that lacks another of them is answered by
+    /// the same guard. There each `defined(<field>)` as one more conjunct leaves out exactly the
+    /// rows without the field and keeps every other row's answer. Empty where any term the row
+    /// leaves unknown is of another shape (`any:`, `not:`, a quantifier, a comparison nested
+    /// below the top level) or has another cause (a parameter, a path through a reference, a
+    /// `now` with no clock).
     fn unguarded_optional_fields(&self, filter: &Predicate) -> Vec<String> {
         let conjuncts = match filter {
             Predicate::All(children) => children.iter().collect::<Vec<_>>(),
             whole => vec![whole],
         };
-        let mut fields = Vec::new();
-        for conjunct in conjuncts {
+        let optional = |path: &FactPath| match path.segments() {
+            [name] => self
+                .fields
+                .iter()
+                .any(|field| &field.name == name && field.type_ref.is_optional())
+                .then(|| name.clone()),
+            _ => None,
+        };
+        for conjunct in &conjuncts {
             if conjunct.evaluate(self) != Truth::Unknown {
                 continue;
             }
@@ -870,22 +880,30 @@ impl Read<'_> {
                 .into_iter()
                 .filter(|path| self.observe(path).is_none())
                 .peekable();
-            if unobserved.peek().is_none() {
+            if unobserved.peek().is_none() || !unobserved.all(|path| optional(path).is_some()) {
                 return Vec::new();
             }
-            for path in unobserved {
-                let [name] = path.segments() else {
-                    return Vec::new();
-                };
-                if !self
-                    .fields
-                    .iter()
-                    .any(|field| &field.name == name && field.type_ref.is_optional())
-                {
-                    return Vec::new();
+        }
+        let guarded = conjuncts
+            .iter()
+            .filter_map(|conjunct| match conjunct {
+                Predicate::Defined(path) => Some(path),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let mut fields = Vec::new();
+        for conjunct in &conjuncts {
+            if !matches!(conjunct, Predicate::Compare { .. }) {
+                continue;
+            }
+            for path in conjunct.fact_paths() {
+                if guarded.contains(&path) {
+                    continue;
                 }
-                if !fields.contains(name) {
-                    fields.push(name.clone());
+                if let Some(name) = optional(path)
+                    && !fields.contains(&name)
+                {
+                    fields.push(name);
                 }
             }
         }
@@ -1037,12 +1055,14 @@ pub(crate) fn holds(
 
 /// What a refusal of `filter` adds where `fields` ([`Read::unguarded_optional_fields`]) are the
 /// `Optional` fields a `defined` guard answers it by: the guarded form of the whole filter, or
-/// the terms to add to its top-level `all:`. Nothing where there are none.
+/// the terms to add to its top-level `all:`. Nothing where there are none. The guarded form is
+/// written as ESS writes a predicate back into a document ([`Predicate::to_node`]), on one line
+/// as YAML flow ([`flow`]), so pasted as the view's filter it reads back as that filter.
 fn guard(filter: &Predicate, fields: &[String]) -> String {
     if fields.is_empty() {
         return String::new();
     }
-    let absent = fields.join(" or ");
+    let absent = fields.join(" or no ");
     let defined = fields
         .iter()
         .map(|field| format!("defined({field})"))
@@ -1057,12 +1077,75 @@ fn guard(filter: &Predicate, fields: &[String]) -> String {
              all:",
             defined.join(" and ")
         ),
-        _ => format!(
-            "; a row that holds no {absent} is left out where the filter guards it: {{all: [{}, \
-             {filter}]}}",
-            defined.join(", ")
+        _ => {
+            let guarded = Predicate::All(
+                fields
+                    .iter()
+                    .map(|field| Predicate::Defined(FactPath::from_segments([field])))
+                    .chain([filter.clone()])
+                    .collect(),
+            );
+            format!(
+                "; a row that holds no {absent} is left out where the filter guards it: {}",
+                flow(&guarded.to_node())
+            )
+        }
+    }
+}
+
+/// `node` as YAML flow on one line: each text plain where YAML reads it back as that text
+/// ([`plain`]), else double-quoted.
+fn flow(node: &Node) -> String {
+    match node {
+        Node::Null => "null".to_owned(),
+        Node::Bool(value) => value.to_string(),
+        Node::Number(value) => value.to_string(),
+        Node::Text(text) => scalar(text),
+        Node::Seq(items) => format!(
+            "[{}]",
+            items.iter().map(flow).collect::<Vec<_>>().join(", ")
+        ),
+        Node::Map(entries) => format!(
+            "{{{}}}",
+            entries
+                .iter()
+                .map(|(key, value)| format!("{}: {}", scalar(key), flow(value)))
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
     }
+}
+
+/// `text` as a YAML flow scalar: plain where [`plain`] admits it, else double-quoted with JSON's
+/// escapes, which YAML's double-quoted scalar reads the same.
+fn scalar(text: &str) -> String {
+    if plain(text) {
+        text.to_owned()
+    } else {
+        serde_json::to_string(text).unwrap_or_else(|_| format!("{text:?}"))
+    }
+}
+
+/// Whether YAML reads `text`, written plain inside a flow collection, back as that text: not
+/// empty, no space at either end, no flow indicator, quote, comment, line break or `: `, no
+/// leading indicator, and not a spelling YAML reads as null, a Boolean or a number.
+fn plain(text: &str) -> bool {
+    const RESERVED: [&str; 10] = [
+        "true", "false", "null", "~", "yes", "no", "on", "off", "y", "n",
+    ];
+    let Some(first) = text.chars().next() else {
+        return false;
+    };
+    text.trim() == text
+        && !text
+            .chars()
+            .any(|character| ",[]{}\"'#".contains(character) || character.is_control())
+        && !text.contains(": ")
+        && !text.ends_with(':')
+        && !"-?:!&*|>%@`+.".contains(first)
+        && !first.is_ascii_digit()
+        && !RESERVED.contains(&text.to_ascii_lowercase().as_str())
+        && text.parse::<f64>().is_err()
 }
 
 /// The source row `row`, the instance `identity` names, as ESS's interpreter reads one
@@ -1646,5 +1729,57 @@ fn number(left: &serde_json::Number, right: &serde_json::Number) -> Ordering {
             .zip(right.as_f64())
             .and_then(|(left, right)| left.partial_cmp(&right))
             .unwrap_or(Ordering::Equal),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ess_primitives::predicate::Predicate;
+
+    use super::guard;
+
+    fn parsed(expression: &str) -> Predicate {
+        Predicate::parse_expression(expression).expect("the expression parses")
+    }
+
+    fn fields(names: &[&str]) -> Vec<String> {
+        names.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn a_refusal_names_one_defined_term_for_one_field_of_a_top_level_all() {
+        let filter = Predicate::All(vec![
+            parsed("archived == false"),
+            parsed("note == \"keep\""),
+        ]);
+        assert_eq!(
+            guard(&filter, &fields(&["note"])),
+            "; a row that holds no note is left out where defined(note) is one more term of the \
+             filter's all:"
+        );
+    }
+
+    #[test]
+    fn a_refusal_names_a_defined_term_for_each_field_of_a_top_level_all() {
+        let filter = Predicate::All(vec![parsed("note == \"keep\""), parsed("label == \"x\"")]);
+        assert_eq!(
+            guard(&filter, &fields(&["note", "label"])),
+            "; a row that holds no note or no label is left out where defined(note) and \
+             defined(label) are more terms of the filter's all:"
+        );
+    }
+
+    #[test]
+    fn a_refusal_names_the_guarded_form_of_a_whole_comparison() {
+        assert_eq!(
+            guard(&parsed("note == param.wanted"), &fields(&["note"])),
+            "; a row that holds no note is left out where the filter guards it: \
+             {all: [defined(note), note == param.wanted]}"
+        );
+    }
+
+    #[test]
+    fn a_refusal_names_no_guard_without_a_field() {
+        assert_eq!(guard(&parsed("note == \"keep\""), &[]), "");
     }
 }
