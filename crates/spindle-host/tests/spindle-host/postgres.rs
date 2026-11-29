@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use spindle_host::{Host, ManualClock, Stores};
-use spindle_kernel::{Database, PostgresStore, Store};
+use spindle_kernel::{Database, PostgresStore, Store, StoreError};
 
 use crate::adversary_concurrent_reads::{
     purge_counted_whole, reads_each_command_once_it_returns, reset_counted_whole,
@@ -236,4 +236,152 @@ fn text_filters_agree_with_the_interpreter() {
     let store = PostgresStore::open(&database, &component, 1)
         .unwrap_or_else(|error| panic!("the store of {component} opens: {error}"));
     crate::text_filters::agree_on("postgres", Box::new(store));
+}
+
+/// Adversary, wave 40 U6: what each round trip to PostgreSQL costs on top on a loaded runner.
+/// Calibrated on 0.33.0's pull request, where the case with 500 loans and no deadline took
+/// 15.7 s against 2.4 s alone here (`story:small-view-writer-test-within-lane-bound`): its
+/// reset makes two round trips a loan (a load and a commit, `Host::reset_to`), 1,000 for 500
+/// loans, and its 80 joins about 160 more, so 13.3 s over about 1,160 round trips is 11 ms
+/// each; 10 ms is taken. Under it the case with no deadline took 14.4 s here, 11.5 s of them
+/// the reset (2026-11-29).
+const LOADED: Duration = Duration::from_millis(10);
+
+/// A host of the rows fixture on a PostgreSQL store each of whose round trips waits `each`
+/// first, as a loaded runner's do. Reads beside the host go through the store's own reading
+/// handle and wait for nothing.
+fn loaded(pool: usize, each: Duration) -> Host {
+    let url = std::env::var("SPINDLE_TEST_DATABASE_URL")
+        .expect("SPINDLE_TEST_DATABASE_URL names a loopback PostgreSQL (task check:postgres)");
+    let mut database = Database::new(url);
+    database.pool = pool;
+    let component = fresh();
+    let inner = PostgresStore::open(&database, &component, 1)
+        .unwrap_or_else(|error| panic!("the store of {component} opens: {error}"));
+    let mut stores = Stores::new();
+    stores.insert(
+        "desk".to_owned(),
+        Box::new(Loaded { inner, each }) as Box<dyn Store>,
+    );
+    Host::supplied(
+        rows_fixture(),
+        &environment("postgres"),
+        Arc::new(ManualClock::new()),
+        None,
+        stores,
+    )
+    .unwrap_or_else(|error| panic!("the postgres host opens: {error}"))
+}
+
+/// A PostgreSQL store whose round trips each wait [`Loaded::each`] first.
+struct Loaded {
+    inner: PostgresStore,
+    each: Duration,
+}
+
+impl Loaded {
+    fn trip(&self) {
+        std::thread::sleep(self.each);
+    }
+}
+
+impl Store for Loaded {
+    fn load(
+        &mut self,
+        entity: &str,
+        identity: &Value,
+    ) -> Result<Option<spindle_kernel::Stored>, StoreError> {
+        self.trip();
+        self.inner.load(entity, identity)
+    }
+
+    fn commit(&mut self, change: &spindle_kernel::Change) -> Result<(), StoreError> {
+        self.trip();
+        self.inner.commit(change)
+    }
+
+    fn remove(&mut self, removal: &spindle_kernel::Removal) -> Result<(), StoreError> {
+        self.trip();
+        self.inner.remove(removal)
+    }
+
+    fn commit_all(&mut self, writes: &[spindle_kernel::Write]) -> Result<(), StoreError> {
+        self.trip();
+        self.inner.commit_all(writes)
+    }
+
+    fn scan(&mut self, entity: &str) -> Result<spindle_kernel::Scan, StoreError> {
+        self.trip();
+        self.inner.scan(entity)
+    }
+
+    fn counts(
+        &mut self,
+        entities: &[String],
+    ) -> Result<std::collections::BTreeMap<String, usize>, StoreError> {
+        self.trip();
+        self.inner.counts(entities)
+    }
+
+    fn reading(&mut self) -> Option<Arc<dyn spindle_kernel::Reading>> {
+        self.inner.reading()
+    }
+
+    fn attribute(&mut self, origin: Option<spindle_kernel::Origin>) {
+        self.inner.attribute(origin);
+    }
+
+    fn outcome(&mut self, outcome: &str) {
+        self.inner.outcome(outcome);
+    }
+
+    fn commit_events(
+        &mut self,
+        events: &[spindle_kernel::Event],
+        scanned: &[spindle_kernel::Scanned],
+    ) -> Result<(), StoreError> {
+        self.trip();
+        self.inner.commit_events(events, scanned)
+    }
+
+    fn forget_events(&mut self) -> Result<(), StoreError> {
+        self.trip();
+        self.inner.forget_events()
+    }
+
+    fn events_after(
+        &mut self,
+        position: u64,
+        limit: usize,
+    ) -> Result<Vec<spindle_kernel::Committed>, StoreError> {
+        self.inner.events_after(position, limit)
+    }
+
+    fn events_head(&mut self) -> Result<u64, StoreError> {
+        self.inner.events_head()
+    }
+
+    fn events_id(&mut self) -> Result<u64, StoreError> {
+        self.inner.events_id()
+    }
+}
+
+/// Adversary, wave 40 U6: on a runner as loaded as 0.33.0's ([`LOADED`]), a writer that pays
+/// nothing for the read keeps its verdict. The reset of 500 loans is two round trips a loan
+/// and the blocks' 80 joins about 160, so the reset holds about six of every seven round trips
+/// of the case and takes the whole 8 s deadline there: no block starts, and the case fails with
+/// 0 idle and 0 reading commands on a writer that does not pay.
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn adversary_w40_u6_a_loaded_runner_keeps_the_verdict_of_a_writer_that_does_not_pay() {
+    small_view_not_paid_for(loaded(4, LOADED), 500, SMALL_VIEW_WITHIN);
+}
+
+/// The same load with the story's 200 loans (D1 A): the reset leaves the blocks most of the
+/// deadline and the case keeps its verdict. Beside the case above it, the 500 loans are what
+/// fails, not the deadline.
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn adversary_w40_u6_a_loaded_runner_keeps_the_verdict_with_200_loans() {
+    small_view_not_paid_for(loaded(4, LOADED), 200, SMALL_VIEW_WITHIN);
 }
