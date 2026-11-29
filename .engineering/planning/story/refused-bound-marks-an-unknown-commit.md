@@ -13,6 +13,12 @@ scope:
   path: README.md
 - confidence: cited
   path: crates/spindle-ingress/src/observe.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w27_u7.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w38_u1.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/main.rs
 - confidence: inferred
   path: crates/spindle-ingress/tests/spindle-ingress/unknown_commit.rs
 - confidence: cited
@@ -30,8 +36,10 @@ scope:
 - confidence: inferred
   path: ui/src/api/shapes.ts
 - confidence: cited
+  path: ui/src/api/types.ts
+- confidence: cited
   path: website/docs/concepts/observe.md
-revision: 8
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T00:52:56Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":4}}}
 - {from: "proposed", to: "active", at: "2026-11-29T00:52:56Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":4}}}
@@ -97,3 +105,14 @@ Each option below is the scoper's default A, taken by the coordinator on 2026-11
 - D2 compatibility: key added, absent where it does not apply; format stays `spindle-requests/1`; CHANGELOG under Added.
 - D3 metrics: `spindle_bound_refusals_total` keeps `refusal="store"`.
 - D4 wording: `RequestRecord.refused_bound` summary gets one clause saying an entry may have been written.
+
+## Delivered
+
+Wave 38, unit U1, merged into wave/38 at bc717f38c (unit 080eca526, adversary 9a8e3f9cb, round 2 de5963f16). Adversary round 1 held two documentation claims red, round 2 corrected both.
+
+Changed from the plan, during the wave:
+
+- The concept page said a command under `refused_bound` shows in `GET /api/events` by its absence alone. That is false for a marked command whose commit landed: its events are listed. The page now says so, and the adversary case asserts it (`a_marked_command_whose_commit_landed_has_its_events_listed`).
+- The `RefusedBound.committed` summary said its dead letter is marked the same. A binding that escalates keeps no dead letter, so it now says "where one is kept", and `an_escalated_marked_command_keeps_no_dead_letter` holds that.
+- `adversary_w27_u7.rs`, which compares the fixture `refused-bound.json` with a run, drives its fourth post against a memory store whose commit ends unknown, so the fixture's new marked record is produced by a run.
+- `ui/src/api/types.ts` re-exports the regenerated type beside `shapes.ts`.

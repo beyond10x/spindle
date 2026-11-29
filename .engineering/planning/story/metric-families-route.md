@@ -9,6 +9,8 @@ relations:
 - decomposes: epic:runtime-observability-depth
 - depends_on: story:observe-label-vocabulary
 scope:
+- confidence: cited
+  path: AGENTS.md
 - confidence: inferred
   path: CHANGELOG.md
 - confidence: inferred
@@ -18,14 +20,22 @@ scope:
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/observe.rs
 - confidence: cited
+  path: crates/spindle-ingress/src/lib.rs
+- confidence: cited
   path: crates/spindle-ingress/src/observe.rs
 - confidence: cited
   path: crates/spindle-ingress/src/observe/metrics.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w38_u2.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/main.rs
 - confidence: inferred
   path: docs/design/observe.md
+- confidence: cited
+  path: website/docs/concepts/observe.md
 - confidence: inferred
   path: website/docs/reference/cli.md
-revision: 8
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T00:52:56Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":4}}}
 - {from: "proposed", to: "active", at: "2026-11-29T00:52:56Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":4}}}
@@ -83,3 +93,13 @@ Each option below is the scoper's default A, taken by the coordinator on 2026-11
 - D4 query and `--observe-series aggregated`: query ignored, same answer in both modes.
 - D5 proxy secret and bearer token: as every reserved route that is not a probe; no change.
 - D6 `observe.yaml` untouched.
+
+## Delivered
+
+Wave 38, unit U2, merged into wave/38 at cd4b1a554 (unit 4f92ef046, adversary e689f74ce, round 2 a48aa38d9). Adversary round 1 found no red case in 6 cases and three documentation findings, fixed in round 2.
+
+Changed from the plan, during the wave:
+
+- The CHANGELOG entry, missing from the unit commit, came in round 2.
+- The route is also named where the observing surface's routes are listed: the crate docs of `spindle-ingress` (`src/lib.rs`), the repository map in `AGENTS.md` and the observe concept page.
+- The adversary's cases hold the route's path forms (a trailing slash, a different case or an extra segment answer 404), the proxy secret and the bearer token, that it writes no scrape sample, and that every family's labels match the samples `/__spindle/metrics` writes, in both series modes.
