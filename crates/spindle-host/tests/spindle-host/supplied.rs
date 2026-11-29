@@ -580,3 +580,97 @@ fn a_reset_whose_world_check_reads_a_busy_store_changes_nothing() {
         "the world's row replaced the store's"
     );
 }
+
+/// How long [`Sleepy`] takes over each write it lands.
+const APPEND_SLEEP: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// A [`Shared`] store that sleeps [`APPEND_SLEEP`] in each write it lands, counting them.
+#[derive(Clone, Default)]
+struct Sleepy {
+    store: Shared,
+    appends: Arc<AtomicUsize>,
+}
+
+impl Sleepy {
+    fn slept(&self) {
+        std::thread::sleep(APPEND_SLEEP);
+        self.appends.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl Store for Sleepy {
+    fn load(&mut self, entity: &str, identity: &Value) -> Result<Option<Stored>, StoreError> {
+        self.store.load(entity, identity)
+    }
+
+    fn commit(&mut self, change: &Change) -> Result<(), StoreError> {
+        self.store.commit(change)?;
+        self.slept();
+        Ok(())
+    }
+
+    fn remove(&mut self, removal: &Removal) -> Result<(), StoreError> {
+        self.store.remove(removal)?;
+        self.slept();
+        Ok(())
+    }
+
+    fn scan(&mut self, entity: &str) -> Result<spindle_kernel::Scan, StoreError> {
+        self.store.scan(entity)
+    }
+}
+
+/// story:store-and-kernel-durations: a supplied store that takes 50 ms over each of the 2 writes
+/// one named command lands shows that time in the store append histogram, and the command's
+/// decision histogram, which leaves the store's time out, stays below it.
+#[test]
+fn the_decision_excludes_the_store() {
+    let ir = spindle_spec::load(&fixture())
+        .expect("the notebooks fixture compiles")
+        .ir;
+    let sleepy = Sleepy::default();
+    let stores = Stores::from([(
+        "desk".to_owned(),
+        Box::new(sleepy.clone()) as Box<dyn Store>,
+    )]);
+    let mut host = Host::supplied(ir, &elsewhere(), Arc::new(ManualClock::new()), None, stores)
+        .unwrap_or_else(|error| panic!("the host opens on the supplied store: {error}"));
+    for title in ["Field notes", "Recipes"] {
+        let report = host
+            .submit(
+                "desk.notebooks.OpenNotebook",
+                object(json!({"title": title})),
+            )
+            .expect("OpenNotebook runs");
+        assert_eq!(report.ran[0].executed.outcome, "opened");
+    }
+    assert_eq!(
+        sleepy.appends.load(Ordering::SeqCst),
+        2,
+        "the command landed exactly 2 writes"
+    );
+    let counters = host.counters("desk").expect("desk runs");
+    let append = counters
+        .histogram(&format!("store.{NOTEBOOK}.append.duration_us"))
+        .expect("the store append histogram");
+    let decision = counters
+        .histogram("command.desk.notebooks.OpenNotebook.decision.duration_us")
+        .expect("the decision histogram");
+    assert_eq!(append.counts.iter().sum::<u64>(), 2, "{append:?}");
+    assert_eq!(decision.counts.iter().sum::<u64>(), 2, "{decision:?}");
+    assert!(
+        append.sum_us >= 2 * APPEND_SLEEP.as_micros() as u64,
+        "the appends took at least 100 ms: {append:?}"
+    );
+    assert!(
+        decision.sum_us < append.sum_us,
+        "the decision leaves the store's time out: {decision:?} against {append:?}"
+    );
+    let whole = counters
+        .histogram("command.desk.notebooks.OpenNotebook.duration_us")
+        .expect("the command histogram");
+    assert!(
+        whole.sum_us >= append.sum_us,
+        "the command's own histogram still holds the whole call: {whole:?}"
+    );
+}

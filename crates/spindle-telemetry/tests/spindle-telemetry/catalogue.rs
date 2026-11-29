@@ -59,9 +59,27 @@ fn every_command_outcome_and_event_of_a_component_has_a_counter() {
                     }
                 }
                 expected.insert(format!("command.{accepted}.duration_us"));
+                // story:store-and-kernel-durations: the decision, the store's time left out.
+                expected.insert(format!("command.{accepted}.decision.duration_us"));
             }
             for event in &component.publishes {
                 expected.insert(format!("event.{event}.appended"));
+            }
+            // story:store-and-kernel-durations: each event's appends without a row, and each
+            // owned entity's reads and writes.
+            let events = expected
+                .iter()
+                .filter_map(|name| name.strip_prefix("event.")?.strip_suffix(".appended"))
+                .map(|event| format!("event.{event}.append.duration_us"))
+                .collect::<Vec<_>>();
+            expected.extend(events);
+            for entity in ir
+                .entities()
+                .values()
+                .filter(|entity| component.owns.contains(&entity.domain))
+            {
+                expected.insert(format!("store.{}.read.duration_us", entity.name));
+                expected.insert(format!("store.{}.append.duration_us", entity.name));
             }
             let missing = expected.difference(&catalogued).collect::<Vec<_>>();
             assert!(

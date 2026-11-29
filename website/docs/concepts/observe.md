@@ -54,6 +54,8 @@ and `spindle_metrics_series_mode`:
 | Family | Written from |
 |---|---|
 | `spindle_commands_total`, `spindle_command_failures_total`, `spindle_command_duration_seconds` | the first command of that name counted with that outcome or failure |
+| `spindle_command_decision_duration_seconds` | the first command of that name decided |
+| `spindle_store_read_duration_seconds`, `spindle_store_append_duration_seconds` | the first load or scan of that entity, the first write of it landed, or the first event of that type appended by a write without a row |
 | `spindle_events_appended_total` | the first event of that type appended |
 | `spindle_bindings_total`, `spindle_binding_retries_total`, `spindle_timer_ticks_total` | the first envelope, retry or tick of that binding |
 | `spindle_store_rows_written_total`, `spindle_store_bytes_written_total` | the component's first write |
@@ -67,10 +69,20 @@ and `spindle_metrics_series_mode`:
 `spindle_http_request_duration_seconds` is labelled by `method` and `route`, the route template,
 so a slow route shows in its own series. An unrouted request has an empty `route`.
 
+`spindle_command_duration_seconds` times the whole command. Three histograms take it apart, each
+labelled with the label vocabulary: `component`, `domain`, `kind` and `name`, the qualified name
+of what `kind` names.
+
+| Family | Level | Labels | One sample per |
+|---|---|---|---|
+| `spindle_command_decision_duration_seconds` | `command` | `component`, `domain`, `kind` (`command`), `name` | command decided: its guards, outcome selection and effects, with the time the stores it read and wrote took during the call left out |
+| `spindle_store_read_duration_seconds` | `store` | `component`, `domain`, `kind` (`entity`), `name` | load or scan of an entity by the component's store |
+| `spindle_store_append_duration_seconds` | `store` | `component`, `domain`, `kind` (`entity` or `event`), `name` | write the component's store landed, a group's time shared between its writes; `kind` is `event` for each event of a write without a row |
+
 [`--observe-series`](../reference/cli.md#run--observe-series) sets how a scrape writes the labels
 whose values come from the specification: `route`, `operation`, `command`, `outcome`, `event`,
-`binding` and `entity`, and the `refusal` of a bound command where it names an outcome the
-specification declares. The scrape names the mode in `spindle_metrics_series_mode{mode}`, at 1.
+`binding`, `entity`, `domain` and `name`, and the `refusal` of a bound command where it names an
+outcome the specification declares. The scrape names the mode in `spindle_metrics_series_mode{mode}`, at 1.
 
 | Mode | Series a scrape writes |
 |---|---|

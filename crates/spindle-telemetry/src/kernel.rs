@@ -1,15 +1,16 @@
-//! Recording around the kernel: what `execute` answered, and what the store committed.
+//! Recording around the kernel: what `execute` answered, and what the store committed and how
+//! long it took.
 
 use std::io;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use spindle_kernel::{
     Change, ExecuteError, Executed, Reading, Removal, Store, StoreError, Stored, Write,
 };
 
-use crate::port::{Failure, Outcome, Record, Sink};
+use crate::port::{Failure, Outcome, Record, Sink, StoreOp};
 
 impl From<&ExecuteError> for Failure {
     fn from(error: &ExecuteError) -> Self {
@@ -50,7 +51,10 @@ impl Sink {
 }
 
 /// A [`Store`] that records every change it commits: `store.rows_written`,
-/// `store.bytes_written` and `event.<Event>.appended`.
+/// `store.bytes_written` and `event.<Event>.appended`; and times each load and scan, and each
+/// write it lands, as a [`Record::Stored`] (two `Instant::now()` calls, one lookup and no
+/// allocation per call). Opening counts (`Store::counts`) and the event and dead-letter reads are
+/// not timed.
 ///
 /// Bytes are the length of the JSON encoding of the row and of each event, the same for every
 /// backend; they are counted into a writer that keeps no bytes.
@@ -78,12 +82,20 @@ impl<S: Store> CountingStore<S> {
 }
 
 impl<S: Store> Store for CountingStore<S> {
+    /// Timed, answered or not: a [`Record::Stored`] of [`StoreOp::Read`].
     fn load(&mut self, entity: &str, identity: &Value) -> Result<Option<Stored>, StoreError> {
-        self.inner.load(entity, identity)
+        let started = Instant::now();
+        let loaded = self.inner.load(entity, identity);
+        self.timed(entity, StoreOp::Read, started, started.elapsed());
+        loaded
     }
 
+    /// Timed, answered or not: a [`Record::Stored`] of [`StoreOp::Read`].
     fn scan(&mut self, entity: &str) -> Result<spindle_kernel::Scan, StoreError> {
-        self.inner.scan(entity)
+        let started = Instant::now();
+        let scanned = self.inner.scan(entity);
+        self.timed(entity, StoreOp::Read, started, started.elapsed());
+        scanned
     }
 
     fn counts(
@@ -93,31 +105,46 @@ impl<S: Store> Store for CountingStore<S> {
         self.inner.counts(entities)
     }
 
+    /// Timed once it lands: a [`Record::Stored`] of [`StoreOp::Append`].
     fn commit(&mut self, change: &Change) -> Result<(), StoreError> {
+        let started = Instant::now();
         self.inner.commit(change)?;
+        self.timed(&change.entity, StoreOp::Append, started, started.elapsed());
         self.committed(change);
         Ok(())
     }
 
-    /// The writes land in `inner` together, then count as each would alone.
+    /// The writes land in `inner` together, then count as each would alone; each is timed with
+    /// an equal share of the call's time.
     fn commit_all(&mut self, writes: &[Write]) -> Result<(), StoreError> {
+        let started = Instant::now();
         self.inner.commit_all(writes)?;
+        let share = shared(started.elapsed(), writes.len());
         for write in writes {
             match write {
-                Write::Commit(change) => self.committed(change),
-                Write::Remove(removal) => self.removed(removal),
+                Write::Commit(change) => {
+                    self.timed(&change.entity, StoreOp::Append, started, share);
+                    self.committed(change);
+                }
+                Write::Remove(removal) => {
+                    self.timed(&removal.entity, StoreOp::Append, started, share);
+                    self.removed(removal);
+                }
             }
         }
         Ok(())
     }
 
+    /// Timed once it lands: a [`Record::Stored`] of [`StoreOp::Append`].
     fn remove(&mut self, removal: &Removal) -> Result<(), StoreError> {
+        let started = Instant::now();
         self.inner.remove(removal)?;
+        self.timed(&removal.entity, StoreOp::Append, started, started.elapsed());
         self.removed(removal);
         Ok(())
     }
 
-    /// Reads are not counted, so the handle is the inner store's own.
+    /// Reads are not counted nor timed, so the handle is the inner store's own.
     fn reading(&mut self) -> Option<Arc<dyn Reading>> {
         self.inner.reading()
     }
@@ -130,13 +157,21 @@ impl<S: Store> Store for CountingStore<S> {
         self.inner.outcome(outcome);
     }
 
-    /// Not counted: an event no write of a row carries counts nothing appended.
+    /// Not counted: an event no write of a row carries counts nothing appended. Timed once it
+    /// lands: a [`Record::Stored`] of [`StoreOp::AppendEvent`] per event, each with an equal
+    /// share of the call's time.
     fn commit_events(
         &mut self,
         events: &[spindle_kernel::Event],
         scanned: &[spindle_kernel::Scanned],
     ) -> Result<(), StoreError> {
-        self.inner.commit_events(events, scanned)
+        let started = Instant::now();
+        self.inner.commit_events(events, scanned)?;
+        let share = shared(started.elapsed(), events.len());
+        for event in events {
+            self.timed(&event.name, StoreOp::AppendEvent, started, share);
+        }
+        Ok(())
     }
 
     fn forget_events(&mut self) -> Result<(), StoreError> {
@@ -183,7 +218,26 @@ impl<S: Store> Store for CountingStore<S> {
     }
 }
 
+/// `elapsed` shared equally between `parts`; all of it for one or none.
+fn shared(elapsed: Duration, parts: usize) -> Duration {
+    match u32::try_from(parts) {
+        Ok(0 | 1) => elapsed,
+        Ok(parts) => elapsed / parts,
+        Err(_) => elapsed / u32::MAX,
+    }
+}
+
 impl<S: Store> CountingStore<S> {
+    /// Records that the store spent `elapsed` from `started` on `op` of `name`.
+    fn timed(&self, name: &str, op: StoreOp, started: Instant, elapsed: Duration) {
+        self.sink.record(Record::Stored {
+            name,
+            op,
+            started,
+            elapsed,
+        });
+    }
+
     /// Counts `change`, which `inner` committed.
     fn committed(&self, change: &Change) {
         let mut length = Length::default();

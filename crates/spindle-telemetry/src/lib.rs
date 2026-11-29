@@ -2,8 +2,10 @@
 //!
 //! Every effect of a spindle instance passes through the runtime, so the runtime counts it
 //! without the specification saying a word about metrics: the caller of
-//! `spindle_kernel::execute` records each command's outcome and duration ([`Sink::executed`]), a
-//! [`CountingStore`] each committed row, its bytes and its events, the channel endpoints each
+//! `spindle_kernel::execute` records each command's outcome and duration ([`Sink::executed`]) and
+//! its decision, the store's time left out ([`Sink::decided`]), a [`CountingStore`] each
+//! committed row, its bytes and its events, and how long each load, scan and write took, the
+//! channel endpoints each
 //! envelope sent, delivered, redelivered or dropped, and the timer each tick fired, late or
 //! dropped.
 //!
@@ -24,11 +26,14 @@
 //! | `command.<Command>.<outcome>` | outcome of each command it accepts |
 //! | `command.<Command>.failed.<kind>` | way the kernel can fail to execute it ([`Failure`]) |
 //! | `command.<Command>.duration_us` (histogram) | command it accepts |
+//! | `command.<Command>.decision.duration_us` (histogram) | command it accepts: the decision, the store's time left out ([`Sink::decided`]) |
 //! | `event.<Event>.appended` | event it publishes or its commands emit |
+//! | `event.<Event>.append.duration_us` (histogram) | event it publishes or its commands emit: each append of it by a write without a row |
 //! | `binding.<binding>.<sent\|redelivered\|dropped>` | event binding whose event it publishes |
 //! | `binding.<binding>.<delivered\|dropped>` | event binding whose command it accepts |
 //! | `timer.<binding>.<fired\|late\|dropped>` | periodic binding whose command it accepts |
 //! | `store.rows_written`, `store.bytes_written` | component owning an entity |
+//! | `store.<Entity>.<read\|append>.duration_us` (histograms) | entity it owns: each load or scan, each write landed |
 //!
 //! Names use the ESS handles as they display, so a name is the name in the specification. An
 //! outcome name is lower-kebab and holds no dot, so `failed.<kind>` never collides with one.
@@ -79,7 +84,7 @@ pub use frame::{
 };
 #[cfg(feature = "kernel")]
 pub use kernel::CountingStore;
-pub use port::{Carried, Failure, Outcome, Record, Retried, Sink, Telemetry, Timed};
+pub use port::{Carried, Failure, Outcome, Record, Retried, Sink, StoreOp, Telemetry, Timed};
 #[cfg(unix)]
 pub use resources::{READINGS_REFUSAL, Readings, read_resources};
 #[cfg(unix)]

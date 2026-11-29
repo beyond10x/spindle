@@ -41,6 +41,14 @@
       "unit": "seconds"
     },
     {
+      "name": "spindle_command_decision_duration_seconds",
+      "kind": "histogram",
+      "labels": ["component", "domain", "kind", "name"],
+      "summary": "How long the kernel took to decide a command, its guards, outcome selection and effects, with the time the stores it read and wrote took during the call left out, by component, domain, kind command and name.",
+      "level": "command",
+      "unit": "seconds"
+    },
+    {
       "name": "spindle_events_appended_total",
       "kind": "counter",
       "labels": ["event"],
@@ -87,6 +95,22 @@
       "summary": "Bytes a component's store wrote.",
       "level": "store",
       "unit": "bytes"
+    },
+    {
+      "name": "spindle_store_read_duration_seconds",
+      "kind": "histogram",
+      "labels": ["component", "domain", "kind", "name"],
+      "summary": "How long a component's store took to load or scan an entity, one sample per load or scan, by component, domain, kind entity and name.",
+      "level": "store",
+      "unit": "seconds"
+    },
+    {
+      "name": "spindle_store_append_duration_seconds",
+      "kind": "histogram",
+      "labels": ["component", "domain", "kind", "name"],
+      "summary": "How long a component's store took to land a write, one sample per write it landed, a group's time shared between its writes, by component, domain, kind and name: entity for a row's write, event for each event of a write without a row.",
+      "level": "store",
+      "unit": "seconds"
     },
     {
       "name": "spindle_entity_rows",
@@ -140,7 +164,7 @@
       "name": "spindle_metrics_series_mode",
       "kind": "gauge",
       "labels": ["mode"],
-      "summary": "1, labelled with how the run writes the labels whose values come from the specification: per-command, each value its own series, or aggregated, every route, operation, command, outcome, event, binding and entity, and each refusal that names a declared outcome, written empty and the series that then share their labels summed.",
+      "summary": "1, labelled with how the run writes the labels whose values come from the specification: per-command, each value its own series, or aggregated, every route, operation, command, outcome, event, binding, entity, domain and name, and each refusal that names a declared outcome, written empty and the series that then share their labels summed.",
       "level": "ingress",
       "unit": "none"
     }

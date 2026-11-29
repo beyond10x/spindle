@@ -141,11 +141,15 @@ may have been written.
 `GET /__spindle/metrics` answers the run's metrics in the Prometheus text format
 (`text/plain; version=0.0.4`). The families are those of `ess/fixtures/observe/metrics/families.json`:
 requests by method, route template, operation, kind, class and status class, their durations,
-commands by outcome and failure, events appended, bindings, timer ticks, store writes, the rows
-each entity holds, the resets, the external causes answered, by command, outcome and source, the
-refused bound commands, by binding, command and refusal, in a run given a seed, its entries
-sent, applied, already there and refused, and the series mode. `--observe-series aggregated`
-writes every route, operation, command, outcome, event, binding and entity label empty, and every
+commands by outcome and failure, how long each command took, how long the kernel took to decide
+it with the store's time left out (`spindle_command_decision_duration_seconds`), how long each
+store load or scan (`spindle_store_read_duration_seconds`) and each write it landed
+(`spindle_store_append_duration_seconds`) took, events appended, bindings, timer ticks, store
+writes, the rows each entity holds, the resets, the external causes answered, by command, outcome
+and source, the refused bound commands, by binding, command and refusal, in a run given a seed,
+its entries sent, applied, already there and refused, and the series mode.
+`--observe-series aggregated` writes every route, operation, command, outcome, event, binding,
+entity, domain and name label empty, and every
 refusal that names a declared outcome, and sums the series that then match: the series count does
 not grow with the number of commands or outcomes, and `component` keeps one value per declared
 component. A scrape writes as many series for a specification of 300 commands as for one of 30;

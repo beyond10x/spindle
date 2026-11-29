@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Where the runtime reports what it did.
 ///
@@ -61,6 +61,65 @@ pub enum Record<'a> {
         /// How many times.
         count: u64,
     },
+    /// The store answered a load or a scan, or landed a write (`CountingStore`).
+    Stored {
+        /// The entity read or written, by qualified name; for [`StoreOp::AppendEvent`], the
+        /// event appended.
+        name: &'a str,
+        /// What the store did.
+        op: StoreOp,
+        /// When the call started.
+        started: Instant,
+        /// How long it took; a call that landed several writes shares its time between them.
+        elapsed: Duration,
+    },
+    /// The kernel decided a command: the host's time around `execute`, less the time the stores
+    /// it read and wrote took during the call ([`Sink::decided`]).
+    Decided {
+        /// The command's qualified name.
+        command: &'a str,
+        /// When the call started.
+        started: Instant,
+        /// How long the decision took, the store's time left out.
+        elapsed: Duration,
+    },
+}
+
+/// What a store did in one [`Record::Stored`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum StoreOp {
+    /// A load or a scan of an entity.
+    Read,
+    /// A write of an entity's instance that landed: a commit or a removal, alone or in a group.
+    Append,
+    /// An event appended by a write without a row (`Store::commit_events`).
+    AppendEvent,
+}
+
+impl StoreOp {
+    /// Every operation, in declaration order.
+    pub const ALL: [Self; 3] = [Self::Read, Self::Append, Self::AppendEvent];
+
+    /// Its name in a counter: `read`, or `append` for both writes.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Append | Self::AppendEvent => "append",
+        }
+    }
+
+    /// What its name names, a `spindle.observe.MetricLabelKind`: `entity`, or `event` for
+    /// [`StoreOp::AppendEvent`].
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::Read | Self::Append => "entity",
+            Self::AppendEvent => "event",
+        }
+    }
+
+    pub(crate) fn index(self) -> usize {
+        self as usize
+    }
 }
 
 /// What came of one command.
@@ -256,6 +315,17 @@ impl Sink {
     /// Records what came of one invocation of the retry binding `binding`.
     pub fn retried(&self, binding: &str, retried: Retried) {
         self.record(Record::Retried { binding, retried });
+    }
+
+    /// Records the decision of `command`, whose call started at `started` and took `elapsed`,
+    /// `stored` of it in the stores it read and wrote ([`Counters::stored`](crate::Counters::stored)
+    /// gained during the call): a [`Record::Decided`] of `elapsed` less `stored`.
+    pub fn decided(&self, command: &str, started: Instant, elapsed: Duration, stored: Duration) {
+        self.record(Record::Decided {
+            command,
+            started,
+            elapsed: elapsed.saturating_sub(stored),
+        });
     }
 
     /// Records what the timer did, `count` times, for `binding`.
