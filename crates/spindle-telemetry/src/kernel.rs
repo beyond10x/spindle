@@ -3,14 +3,14 @@
 
 use std::io;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 use spindle_kernel::{
     Change, ExecuteError, Executed, Reading, Removal, Store, StoreError, Stored, Write,
 };
 
-use crate::port::{Failure, Outcome, Record, Sink, StoreOp};
+use crate::port::{Failure, Instant, Outcome, Record, Sink, StoreOp};
 
 impl From<&ExecuteError> for Failure {
     fn from(error: &ExecuteError) -> Self {

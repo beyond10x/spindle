@@ -2,7 +2,15 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+/// A point in time on the monotonic clock: `std::time::Instant`, or on `wasm32-unknown-unknown`,
+/// where the standard library has no clock, `web-time`'s (`performance.now()`), as
+/// `spindle_timer::Instant` is.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use std::time::Instant;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub use web_time::Instant;
 
 /// Where the runtime reports what it did.
 ///
