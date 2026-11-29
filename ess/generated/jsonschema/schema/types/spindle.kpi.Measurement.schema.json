@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.kpi.Measurement.schema.json",
+  "$ref": "#/$defs/spindle.kpi.Measurement",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:cf184b152403ea85b996afd75437c2585fa415e5b1445905b9aa8977416a2163",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.kpi.KpiId": {
+      "title": "KpiId",
+      "description": "The dotted id of a figure, its lane first, such as `runtime.rally.store_rows`: a variant of the enum `spindle.kpi_<lane>.Figure` of its lane.",
+      "x-ess-name": "spindle.kpi.KpiId",
+      "x-ess-kind": "newtype",
+      "type": "string"
+    },
+    "spindle.kpi.Measurement": {
+      "title": "Measurement",
+      "description": "One measured value of one figure, `target/kpi/measured/<id>.json`, written by `spindle-kpi record`: the commit it was measured at, and on CI the run.",
+      "x-ess-name": "spindle.kpi.Measurement",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/spindle.kpi.KpiId"
+        },
+        "value": {
+          "type": "integer"
+        },
+        "commit": {
+          "description": "The commit measured, `git rev-parse HEAD`.",
+          "type": "string"
+        },
+        "run": {
+          "description": "The CI run id, `GITHUB_RUN_ID`, when the value was measured on CI.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "value",
+        "commit"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

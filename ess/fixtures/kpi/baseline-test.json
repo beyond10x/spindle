@@ -1,0 +1,22 @@
+{
+  "lane": "test",
+  "figures": [
+    {
+      "id": "test.workspace.tests",
+      "value": 1412
+    },
+    {
+      "id": "test.workspace.step_ms",
+      "value": 58200,
+      "spread": {
+        "runs": 20,
+        "median": 58200,
+        "min": 51000,
+        "max": 72400,
+        "first_run": "19720000001",
+        "last_run": "19720000020"
+      },
+      "authorized_by": "story:kpi-test-figures"
+    }
+  ]
+}

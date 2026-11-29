@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.kpi.Spread.schema.json",
+  "$ref": "#/$defs/spindle.kpi.Spread",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:ce1d838cfaea12e9dccf9985b8f0466168b8098df2efa18fa2c28e11a116ddd3",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.kpi.Spread": {
+      "title": "Spread",
+      "description": "The runs a sampled figure's baseline value and band were set from: the value is the median, and the band in percent is the smallest whole percent within which every run lies, `ceil(100 * max(max - median, median - min) / median)`.",
+      "x-ess-name": "spindle.kpi.Spread",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "runs": {
+          "description": "How many runs were read.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "median": {
+          "description": "The median of the runs' values.",
+          "type": "integer"
+        },
+        "min": {
+          "description": "The smallest of the runs' values.",
+          "type": "integer"
+        },
+        "max": {
+          "description": "The largest of the runs' values.",
+          "type": "integer"
+        },
+        "first_run": {
+          "description": "The id of the first run read, a CI run id.",
+          "type": "string"
+        },
+        "last_run": {
+          "description": "The id of the last run read, a CI run id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runs",
+        "median",
+        "min",
+        "max",
+        "first_run",
+        "last_run"
+      ],
+      "additionalProperties": false,
+      "x-ess-invariants": [
+        "runs >= 1"
+      ]
+    }
+  }
+}

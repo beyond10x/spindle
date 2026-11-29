@@ -1,0 +1,23 @@
+domain: spindle.kpi_test
+
+summary: >-
+  The test figures of lane `test`: the count of tests and of skipped tests, the time of the Gate
+  test step and of its slowest test, and the time of the PostgreSQL run (story:kpi-test-figures).
+
+naming:
+  wire: test-kpis
+  display: Test key figures
+
+types:
+  - name: spindle.kpi_test.Figure
+    kind: enum
+    naming:
+      summary: >-
+        The figures of lane `test`, each by its dotted id; the entry of each is in
+        `ess/kpi/test.json`.
+    variants:
+      - test.workspace.tests
+      - test.workspace.skipped
+      - test.workspace.step_ms
+      - test.workspace.slowest_ms
+      - test.postgres.run_ms

@@ -1,0 +1,135 @@
+{
+  "lane": "runtime",
+  "figures": [
+    {
+      "id": "runtime.rally.commands",
+      "lane": "runtime",
+      "job": "gate",
+      "unit": "count",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle_kpi::record in the rally workload test of the Gate test step, the match of crates/spindle-host/tests/spindle-host/rally.rs on a manual clock (story:kpi-runtime-figures)",
+      "tolerance": { "absolute": 0 }
+    },
+    {
+      "id": "runtime.rally.store_rows",
+      "lane": "runtime",
+      "job": "gate",
+      "unit": "count",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle_kpi::record in the rally workload test of the Gate test step, the match of crates/spindle-host/tests/spindle-host/rally.rs on a manual clock (story:kpi-runtime-figures)",
+      "tolerance": { "absolute": 0 }
+    },
+    {
+      "id": "runtime.rally.store_bytes",
+      "lane": "runtime",
+      "job": "gate",
+      "unit": "bytes",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle_kpi::record in the rally workload test of the Gate test step, the match of crates/spindle-host/tests/spindle-host/rally.rs on a manual clock (story:kpi-runtime-figures)",
+      "tolerance": { "absolute": 0 }
+    },
+    {
+      "id": "runtime.rally.host_turns",
+      "lane": "runtime",
+      "job": "gate",
+      "unit": "count",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle_kpi::record in the rally workload test of the Gate test step, the match of crates/spindle-host/tests/spindle-host/rally.rs on a manual clock (story:kpi-runtime-figures)",
+      "tolerance": { "absolute": 0 }
+    },
+    {
+      "id": "runtime.rally.envelopes",
+      "lane": "runtime",
+      "job": "gate",
+      "unit": "count",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle_kpi::record in the rally workload test of the Gate test step, the match of crates/spindle-host/tests/spindle-host/rally.rs on a manual clock (story:kpi-runtime-figures)",
+      "tolerance": { "absolute": 0 }
+    },
+    {
+      "id": "runtime.rally.envelope_bytes",
+      "lane": "runtime",
+      "job": "gate",
+      "unit": "bytes",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle_kpi::record in the rally workload test of the Gate test step, the match of crates/spindle-host/tests/spindle-host/rally.rs on a manual clock (story:kpi-runtime-figures)",
+      "tolerance": { "absolute": 0 }
+    },
+    {
+      "id": "runtime.rally.allocations",
+      "lane": "runtime",
+      "job": "gate",
+      "unit": "count",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle_kpi::record in the rally workload test of the Gate test step, the match of crates/spindle-host/tests/spindle-host/rally.rs on a manual clock (story:kpi-runtime-figures)",
+      "tolerance": { "absolute": 0 }
+    },
+    {
+      "id": "runtime.notes.commands",
+      "lane": "runtime",
+      "job": "gate",
+      "unit": "count",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle_kpi::record in the notes workload test of the Gate test step, a fixed sequence of commands on crates/spindle-control/tests/fixtures/notes (story:kpi-runtime-figures)",
+      "tolerance": { "absolute": 0 }
+    },
+    {
+      "id": "runtime.notes.store_rows",
+      "lane": "runtime",
+      "job": "gate",
+      "unit": "count",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle_kpi::record in the notes workload test of the Gate test step, a fixed sequence of commands on crates/spindle-control/tests/fixtures/notes (story:kpi-runtime-figures)",
+      "tolerance": { "absolute": 0 }
+    },
+    {
+      "id": "runtime.notes.store_bytes",
+      "lane": "runtime",
+      "job": "gate",
+      "unit": "bytes",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle_kpi::record in the notes workload test of the Gate test step, a fixed sequence of commands on crates/spindle-control/tests/fixtures/notes (story:kpi-runtime-figures)",
+      "tolerance": { "absolute": 0 }
+    },
+    {
+      "id": "runtime.notes.host_turns",
+      "lane": "runtime",
+      "job": "gate",
+      "unit": "count",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle_kpi::record in the notes workload test of the Gate test step, a fixed sequence of commands on crates/spindle-control/tests/fixtures/notes (story:kpi-runtime-figures)",
+      "tolerance": { "absolute": 0 }
+    },
+    {
+      "id": "runtime.notes.allocations",
+      "lane": "runtime",
+      "job": "gate",
+      "unit": "count",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle_kpi::record in the notes workload test of the Gate test step, a fixed sequence of commands on crates/spindle-control/tests/fixtures/notes (story:kpi-runtime-figures)",
+      "tolerance": { "absolute": 0 }
+    },
+    {
+      "id": "runtime.bulk_write.log_calls",
+      "lane": "runtime",
+      "job": "gate",
+      "unit": "count",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle_kpi::record in the bulk-write test of spindle-kernel, the blocking log calls of renewing 24 rows in one bulk write (story:kpi-runtime-figures)",
+      "tolerance": { "absolute": 0 }
+    }
+  ]
+}

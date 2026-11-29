@@ -8,6 +8,13 @@ specification:
   - domains/observe.yaml
   - domains/environment.yaml
   - domains/console.yaml
+  - domains/kpi.yaml
+  - domains/kpi-runtime.yaml
+  - domains/kpi-test.yaml
+  - domains/kpi-build.yaml
+  - domains/kpi-ci.yaml
+  - domains/kpi-artefact.yaml
+  - domains/kpi-docs.yaml
 scenarios:
   - scenarios/launch-not-admitted.yaml
   - scenarios/admission-missing-provided.yaml

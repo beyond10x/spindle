@@ -6,6 +6,19 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- Spindle's specification declares its own key figures: the types-only domain `spindle.kpi`
+  (`ess/domains/kpi.yaml`: lane, job, direction, kind, unit, tolerance, spread, and the catalogue,
+  baseline and measurement documents) and one enum `spindle.kpi_<lane>.Figure` per lane
+  (`runtime`, `test`, `build`, `ci`, `artefact`, `docs`), 35 figures in all, each with its entry in
+  the lane's catalogue `ess/kpi/<lane>.json`. `task generate:observe` also writes the Rust types of
+  the documents into `crates/spindle-kpi-api`, held by the drift check;
+  `check:every_fixture_answer_validates_against_its_schema` validates every catalogue and every
+  `kpi/baseline/*.json` that exists, and `check:the_kpi_fixtures_refuse_what_they_must` holds that
+  the schema refuses a negative tolerance, an unknown lane, job or direction, and a value that is
+  not an integer.
+
 ## [0.40.0] - 2026-11-29
 
 ### Added

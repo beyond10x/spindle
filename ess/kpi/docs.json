@@ -1,0 +1,25 @@
+{
+  "lane": "docs",
+  "figures": [
+    {
+      "id": "docs.page_check_ms",
+      "lane": "docs",
+      "job": "docs",
+      "unit": "ms",
+      "better": "lower",
+      "kind": "sampled",
+      "measured_by": "spindle-kpi record --from-file of scripts/within.sh around the step Check generated pages of .github/workflows/pages.yml (story:kpi-docs-figures)",
+      "tolerance": {}
+    },
+    {
+      "id": "docs.build_ms",
+      "lane": "docs",
+      "job": "docs",
+      "unit": "ms",
+      "better": "lower",
+      "kind": "sampled",
+      "measured_by": "spindle-kpi record --from-file of scripts/within.sh around the step Build the Docusaurus site of .github/workflows/pages.yml (story:kpi-docs-figures)",
+      "tolerance": {}
+    }
+  ]
+}

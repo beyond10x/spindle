@@ -1,0 +1,20 @@
+domain: spindle.kpi_docs
+
+summary: >-
+  The documentation figures of lane `docs`: the time of the generated-page check and of the site
+  build in the Build documentation job (story:kpi-docs-figures).
+
+naming:
+  wire: docs-kpis
+  display: Docs key figures
+
+types:
+  - name: spindle.kpi_docs.Figure
+    kind: enum
+    naming:
+      summary: >-
+        The figures of lane `docs`, each by its dotted id; the entry of each is in
+        `ess/kpi/docs.json`.
+    variants:
+      - docs.page_check_ms
+      - docs.build_ms

@@ -6,6 +6,7 @@ env:
 vars:
   OBSERVE_ROOTS: --root spindle.observe.Deployment --root spindle.observe.Catalogue --root spindle.observe.Sample --root spindle.observe.StateChange --root spindle.observe.RequestLog --root spindle.observe.MetricFamilies --root spindle.observe.Topology --root spindle.observe.ServedOperations --root spindle.observe.SeedState --root spindle.observe.Readiness --root spindle.observe.Liveness --root spindle.observe.DeadLetters --root spindle.observe.ConsolePages
   OBSERVE_SCHEMAS: ess/generated/jsonschema/schema/types
+  KPI_ROOTS: --root spindle.kpi.KpiCatalogue --root spindle.kpi.KpiBaseline --root spindle.kpi.Measurement
 
 tasks:
   check:
@@ -25,6 +26,7 @@ tasks:
       - task: check:the_observe_domain_validates
       - task: check:the_generated_types_have_no_drift
       - task: check:every_fixture_answer_validates_against_its_schema
+      - task: check:the_kpi_fixtures_refuse_what_they_must
       - task: check:ui
       - task: docs-check
       - task: check:conformance
@@ -339,11 +341,12 @@ tasks:
       - node cli/round.ts write {{.ROUND}} {{.STAGE}}
 
   generate:observe:
-    desc: Regenerate the observe API schema and types from ess/
+    desc: Regenerate the observe API schema and types, and the key-figure types, from ess/
     cmds:
       - ess generate --path ess --kind schema --schema-id-base https://beyond10x.github.io/spindle/schema/ --out ess/generated/jsonschema
       - ess generate types --path ess --target rust --package spindle-observe-api --names short {{.OBSERVE_ROOTS}} --out crates/spindle-observe-api
       - ess generate types --path ess --target typescript --names short {{.OBSERVE_ROOTS}} --out ui/src/api/generated
+      - ess generate types --path ess --target rust --package spindle-kpi-api --names short {{.KPI_ROOTS}} --out crates/spindle-kpi-api
 
   check:the_observe_domain_validates:
     desc: spindle.observe validates and declares every API answer
@@ -352,15 +355,17 @@ tasks:
       - ess generate types --path ess --target typescript --names short {{.OBSERVE_ROOTS}} --out ui/src/api/generated --check
 
   check:the_generated_types_have_no_drift:
-    desc: The committed schema, Rust and TypeScript projections equal a fresh generation
+    desc: The committed schema, Rust and TypeScript projections, the key-figure types among them, equal a fresh generation
     cmds:
       - ess generate --path ess --kind schema --schema-id-base https://beyond10x.github.io/spindle/schema/ --out ess/generated/jsonschema --check
       - ess generate types --path ess --target rust --package spindle-observe-api --names short {{.OBSERVE_ROOTS}} --out crates/spindle-observe-api --check
       - ess generate types --path ess --target typescript --names short {{.OBSERVE_ROOTS}} --out ui/src/api/generated --check
+      - ess generate types --path ess --target rust --package spindle-kpi-api --names short {{.KPI_ROOTS}} --out crates/spindle-kpi-api --check
       - cargo check --locked --manifest-path crates/spindle-observe-api/Cargo.toml --target-dir target/observe-api
+      - cargo check --locked --manifest-path crates/spindle-kpi-api/Cargo.toml --target-dir target/kpi-api
 
   check:every_fixture_answer_validates_against_its_schema:
-    desc: Every observe fixture validates against the schema of its answer
+    desc: Every observe fixture validates against the schema of its answer; every key-figure catalogue ess/kpi/*.json as spindle.kpi.KpiCatalogue, every baseline kpi/baseline/*.json that exists as spindle.kpi.KpiBaseline, and the fixtures in ess/fixtures/kpi/ as their document
     vars:
       BUNDLES:
         sh: mktemp -d
@@ -381,3 +386,50 @@ tasks:
       - ess generate schema validate-bundle --bundle {{.BUNDLES}}/Liveness.json --root spindle.observe.Liveness.document ess/fixtures/observe/seed/live-*.json
       - ess generate schema validate-bundle --bundle {{.BUNDLES}}/DeadLetters.json --root spindle.observe.DeadLetters.document ess/fixtures/observe/dead-letters/*.json
       - ess generate schema validate-bundle --bundle {{.BUNDLES}}/ConsolePages.json --root spindle.observe.ConsolePages.document ess/fixtures/observe/console/*.json
+      - for: [KpiCatalogue, KpiBaseline, Measurement]
+        cmd: ess generate schema import-document --path {{.OBSERVE_SCHEMAS}}/spindle.kpi.{{.ITEM}}.schema.json --root spindle.kpi.{{.ITEM}}.document --dialect draft-2020-12 --out {{.BUNDLES}}/{{.ITEM}}.json
+      - ess generate schema validate-bundle --bundle {{.BUNDLES}}/KpiBaseline.json --root spindle.kpi.KpiBaseline.document ess/fixtures/kpi/baseline-*.json
+      - ess generate schema validate-bundle --bundle {{.BUNDLES}}/Measurement.json --root spindle.kpi.Measurement.document ess/fixtures/kpi/measurement*.json
+      - cmd: |
+          set -- ess/kpi/*.json
+          if [ -e "$1" ]; then ess generate schema validate-bundle --bundle {{.BUNDLES}}/KpiCatalogue.json --root spindle.kpi.KpiCatalogue.document "$@"; fi
+      - cmd: |
+          set -- kpi/baseline/*.json
+          if [ -e "$1" ]; then ess generate schema validate-bundle --bundle {{.BUNDLES}}/KpiBaseline.json --root spindle.kpi.KpiBaseline.document "$@"; else echo "kpi/baseline: no baseline file yet"; fi
+
+  check:the_kpi_fixtures_refuse_what_they_must:
+    desc: 'Each ess/fixtures/kpi/invalid/<document>-*.json (catalogue, baseline, measurement) is refused by its spindle.kpi document schema, at the JSON pointer its .refused file names and nowhere else: a negative percent or absolute, an unknown lane, job or better, a value that is not an integer'
+    vars:
+      BUNDLES:
+        sh: mktemp -d
+    cmds:
+      - defer: rm -rf {{.BUNDLES}}
+      - for: [KpiCatalogue, KpiBaseline, Measurement]
+        cmd: ess generate schema import-document --path {{.OBSERVE_SCHEMAS}}/spindle.kpi.{{.ITEM}}.schema.json --root spindle.kpi.{{.ITEM}}.document --dialect draft-2020-12 --out {{.BUNDLES}}/{{.ITEM}}.json
+      - cmd: |
+          set -- ess/fixtures/kpi/invalid/*.json
+          if [ ! -e "$1" ]; then echo "kpi: no invalid fixture in ess/fixtures/kpi/invalid"; exit 1; fi
+          failed=0
+          for f in "$@"; do
+            name=${f##*/}
+            case $name in
+              catalogue-*) root=KpiCatalogue ;;
+              baseline-*) root=KpiBaseline ;;
+              measurement-*) root=Measurement ;;
+              *) echo "kpi: $f names no document (catalogue-, baseline- or measurement-)"; failed=1; continue ;;
+            esac
+            refused=${f%.json}.refused
+            if [ ! -s "$refused" ]; then echo "kpi: $f has no $refused naming the pointer it is refused at"; failed=1; continue; fi
+            pointer=$(cat "$refused")
+            if out=$(ess generate schema validate-bundle --bundle {{.BUNDLES}}/$root.json --root spindle.kpi.$root.document "$f" 2>&1); then
+              echo "kpi: $f validates as spindle.kpi.$root and must be refused"; failed=1; continue
+            fi
+            if ! printf '%s\n' "$out" | grep -qF "$f$pointer: "; then
+              echo "kpi: $f is not refused at $pointer:"; printf '%s\n' "$out"; failed=1; continue
+            fi
+            if printf '%s\n' "$out" | grep -F "$f" | grep -vqF "$f$pointer: "; then
+              echo "kpi: $f is refused elsewhere than $pointer:"; printf '%s\n' "$out"; failed=1; continue
+            fi
+            echo "refused: $f at $pointer"
+          done
+          exit $failed

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.kpi.Unit.schema.json",
+  "$ref": "#/$defs/spindle.kpi.Unit",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:c0c3cb6044dd04b3ad429c8506e045f15a824b7f822ba7cf2d56c9f4a34ded9f",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.kpi.Unit": {
+      "title": "Unit",
+      "description": "The unit of a figure's value (`ratchet.specification.Unit`): `ms` for times, `bytes` for sizes, `count` for the rest. Every value is an integer in its unit.",
+      "x-ess-name": "spindle.kpi.Unit",
+      "x-ess-kind": "newtype",
+      "type": "string"
+    }
+  }
+}

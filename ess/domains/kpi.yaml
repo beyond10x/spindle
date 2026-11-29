@@ -1,0 +1,212 @@
+domain: spindle.kpi
+
+summary: >-
+  The key figures of spindle itself: its fixed workloads, tests, build, CI jobs, release artefacts
+  and documentation build, each counted or timed by one job and held against a committed baseline
+  so that no change makes one worse unnoticed. Types only, owned by no component. Each lane's
+  figures are the variants of `spindle.kpi_<lane>.Figure` (`ess/domains/kpi-<lane>.yaml`); each
+  figure's entry is in the lane's catalogue `ess/kpi/<lane>.json`, a `KpiCatalogue`, and its value
+  in `kpi/baseline/<lane>.json`, a `KpiBaseline`. Names follow `ratchet/1` where they overlap
+  (`ratchet.specification.Direction`, `MeasurementKind`, `Unit`, `Tolerance`;
+  `ratchet.reference.LastChange.authorized_by`). Budgets of an application are not declared here;
+  they stay with the overlay (`docs/design/spindle.md` § Why an overlay and not more ESS).
+
+naming:
+  wire: kpis
+  display: Key figures
+
+# UNMAPPED: the figure id of a catalogue entry, a baseline entry and a measurement is one of the
+# variants of the lane enums `spindle.kpi_<lane>.Figure`; it is a `KpiId` here because ESS has no
+# union of enums, and each id is held against the enum of its lane by `spindle-kpi`, which reads
+# the variants from the generated schema of the enum.
+
+types:
+  - name: spindle.kpi.KpiId
+    kind: newtype
+    of: String
+    naming:
+      summary: >-
+        The dotted id of a figure, its lane first, such as `runtime.rally.store_rows`: a variant of
+        the enum `spindle.kpi_<lane>.Figure` of its lane.
+
+  - name: spindle.kpi.Lane
+    kind: enum
+    naming:
+      summary: >-
+        Where a figure is measured: the fixed workloads of the runtime, the tests, the build, the
+        wall time of a CI job, a release artefact, or the documentation build.
+    variants: [runtime, test, build, ci, artefact, docs]
+
+  - name: spindle.kpi.Job
+    kind: enum
+    naming:
+      summary: >-
+        The CI job whose check step holds a figure. `gate`, `macos` and `docs` are the required
+        checks Gate, macOS and Build documentation; `postgres` is the PostgreSQL job of `ci.yml`;
+        `release` the release workflow, and `release-image` its image sizes, measured only when
+        the release workflow's `image` job ran.
+    variants: [gate, macos, docs, postgres, release, release-image]
+
+  - name: spindle.kpi.Direction
+    kind: enum
+    naming:
+      summary: >-
+        Which way a figure is better (`ratchet.specification.Direction`): a value further that way
+        than its baseline is an improvement, further the other way beyond its tolerance a
+        regression.
+    variants: [lower, higher]
+
+  - name: spindle.kpi.MeasurementKind
+    kind: enum
+    naming:
+      summary: >-
+        How a figure is measured (`ratchet.specification.MeasurementKind`): `exact`, the same
+        value on every run of the same tree; `sampled`, a wall time that varies from run to run,
+        held by a band set from the spread of recorded runs.
+    variants: [exact, sampled]
+
+  - name: spindle.kpi.Unit
+    kind: newtype
+    of: String
+    naming:
+      summary: >-
+        The unit of a figure's value (`ratchet.specification.Unit`): `ms` for times, `bytes` for
+        sizes, `count` for the rest. Every value is an integer in its unit.
+
+  - name: spindle.kpi.Tolerance
+    kind: struct
+    naming:
+      summary: >-
+        How far a value may be worse than its baseline and still pass
+        (`ratchet.specification.Tolerance`): `percent` of the baseline value, rounded up to a whole
+        unit, and `absolute` units; the wider band applies. Neither present is no band yet, which
+        the lane's `task kpi:seed` sets for a sampled figure.
+    fields:
+      - name: percent
+        type: Optional<Integer>
+        summary: The band in whole percent of the baseline value.
+      - name: absolute
+        type: Optional<Integer>
+        summary: The band in units of the figure.
+    invariants:
+      - percent >= 0
+      - absolute >= 0
+
+  - name: spindle.kpi.Spread
+    kind: struct
+    naming:
+      summary: >-
+        The runs a sampled figure's baseline value and band were set from: the value is the
+        median, and the band in percent is the smallest whole percent within which every run lies,
+        `ceil(100 * max(max - median, median - min) / median)`.
+    # UNMAPPED: `min <= median <= max` has no schema form; `spindle-kpi` refuses a baseline whose
+    # spread breaks it (story:kpi-ratchet-check).
+    fields:
+      - name: runs
+        type: Integer
+        summary: How many runs were read.
+      - name: median
+        type: Integer
+        summary: The median of the runs' values.
+      - name: min
+        type: Integer
+        summary: The smallest of the runs' values.
+      - name: max
+        type: Integer
+        summary: The largest of the runs' values.
+      - name: first_run
+        type: String
+        summary: The id of the first run read, a CI run id.
+      - name: last_run
+        type: String
+        summary: The id of the last run read, a CI run id.
+    invariants:
+      - runs >= 1
+
+  - name: spindle.kpi.Kpi
+    kind: struct
+    naming:
+      summary: >-
+        One figure of a lane's catalogue: what it is, which job holds it, its unit, which way it
+        is better, how it is measured and by what, and its tolerance.
+    fields:
+      - name: id
+        type: spindle.kpi.KpiId
+      - name: lane
+        type: spindle.kpi.Lane
+        summary: The lane of the figure, the lane of the catalogue that holds it.
+      - name: job
+        type: spindle.kpi.Job
+      - name: unit
+        type: spindle.kpi.Unit
+      - name: better
+        type: spindle.kpi.Direction
+      - name: kind
+        type: spindle.kpi.MeasurementKind
+      - name: measured_by
+        type: String
+        summary: The producer that records the figure, and the story that added it.
+      - name: tolerance
+        type: spindle.kpi.Tolerance
+
+  - name: spindle.kpi.KpiCatalogue
+    kind: struct
+    naming:
+      summary: >-
+        A lane's catalogue, `ess/kpi/<lane>.json`: one entry per variant of the lane's enum
+        `spindle.kpi_<lane>.Figure`, and no other.
+    fields:
+      - name: lane
+        type: spindle.kpi.Lane
+      - name: figures
+        type: List<spindle.kpi.Kpi>
+
+  - name: spindle.kpi.BaselineEntry
+    kind: struct
+    naming:
+      summary: >-
+        The baseline value of one figure: the value a measurement is held against, for a sampled
+        figure the median of its spread, and the decision that allowed it to get worse, if one did.
+    fields:
+      - name: id
+        type: spindle.kpi.KpiId
+      - name: value
+        type: Integer
+      - name: spread
+        type: Optional<spindle.kpi.Spread>
+        summary: The runs a sampled figure was set from; absent for an exact figure.
+      - name: authorized_by
+        type: Optional<String>
+        summary: >-
+          The id of the decision that made this value or its tolerance worse than on the compared
+          revision (`ratchet.reference.LastChange.authorized_by`).
+
+  - name: spindle.kpi.KpiBaseline
+    kind: struct
+    naming:
+      summary: >-
+        A lane's baseline, `kpi/baseline/<lane>.json`: at most one entry per figure of the lane. A
+        lane without this file is not held yet.
+    fields:
+      - name: lane
+        type: spindle.kpi.Lane
+      - name: figures
+        type: List<spindle.kpi.BaselineEntry>
+
+  - name: spindle.kpi.Measurement
+    kind: struct
+    naming:
+      summary: >-
+        One measured value of one figure, `target/kpi/measured/<id>.json`, written by
+        `spindle-kpi record`: the commit it was measured at, and on CI the run.
+    fields:
+      - name: id
+        type: spindle.kpi.KpiId
+      - name: value
+        type: Integer
+      - name: commit
+        type: String
+        summary: The commit measured, `git rev-parse HEAD`.
+      - name: run
+        type: Optional<String>
+        summary: The CI run id, `GITHUB_RUN_ID`, when the value was measured on CI.

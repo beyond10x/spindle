@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.kpi.Job.schema.json",
+  "$ref": "#/$defs/spindle.kpi.Job",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:49c5f8b66b94bf7d1a021949f32abb13fc635b2958970e0ccc4ea1d15b4fd3b9",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.kpi.Job": {
+      "title": "Job",
+      "description": "The CI job whose check step holds a figure. `gate`, `macos` and `docs` are the required checks Gate, macOS and Build documentation; `postgres` is the PostgreSQL job of `ci.yml`; `release` the release workflow, and `release-image` its image sizes, measured only when the release workflow's `image` job ran.",
+      "x-ess-name": "spindle.kpi.Job",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "gate",
+        "macos",
+        "docs",
+        "postgres",
+        "release",
+        "release-image"
+      ]
+    }
+  }
+}
