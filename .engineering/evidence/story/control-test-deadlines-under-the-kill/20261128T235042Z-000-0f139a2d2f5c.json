@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T23:50:42Z",
+  "actor": "human:operator",
+  "artifact": "story:control-test-deadlines-under-the-kill",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46202907177 (PR 116 Gate, PostgreSQL, macOS green on 7f68c4df; merged af30c3db645bf13c7781d96918ad72bea34aad33)"
+  }
+}
