@@ -583,13 +583,21 @@ impl Drop for QemuInstance {
 /// The init prefixes every line of the guest command's output with [`GUEST_OUTPUT`] and writes
 /// its own report last, so text the command printed is never the last report of a guest that
 /// init ended.
+///
+/// The report is read from the console without kernel records
+/// ([`spindle_target::console::without_kernel_records`]): the kernel can write a message between
+/// the report and its line end, or inside it. `Kernel panic` is looked for in the console as
+/// written, from the report's first byte on, kernel records included.
 pub fn reported_exit(console: &str) -> Option<Exit> {
-    let start = console.rfind(EXIT_REPORT)?;
-    let rest = &console[start + EXIT_REPORT.len()..];
-    let (report, after) = rest.split_once('\n').unwrap_or((rest, ""));
-    if after.contains("Kernel panic") {
+    let cleaned = spindle_target::console::without_kernel_records(console);
+    let text = cleaned.text();
+    let start = text.rfind(EXIT_REPORT)?;
+    let from_report = console.get(cleaned.raw_offset(start)..).unwrap_or_default();
+    if from_report.contains("Kernel panic") {
         return None;
     }
+    let rest = &text[start + EXIT_REPORT.len()..];
+    let report = rest.split_once('\n').map_or(rest, |(report, _)| report);
     let (kind, value) = report.trim().split_once('=')?;
     let value: i32 = value.trim().parse().ok()?;
     match kind {

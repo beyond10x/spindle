@@ -236,6 +236,119 @@ progress: spindle-init: exit code=0spindle-init: exit code=3
     );
 }
 
+/// The console of CI run 46268194077's failed case (PR 129, job `Firecracker VM`): a kernel record
+/// landed between init's report and its line end.
+const CI_CONSOLE_46268194077: &str = "\
+[    5.880032] Freeing unused kernel image (rodata/data gap) memory: 1788K
+[    6.009678] x86/mm: Checked W+X mappings: passed, no W+X pages found.
+[    6.009703] Run /init as init process
+[    6.017797] NET: Registered PF_VSOCK protocol family
+spindle-init: eth0 10.77.0.8/24
+guest| cpus=2
+guest| mem_total_kib=270192
+guest| instance=placed
+spindle-init: exit code=0[    6.041287] net eth0: Unexpected TXQ (0) queue failure: -5
+
+[    6.053985] ACPI: PM: Preparing to enter system sleep state S5
+[    6.062984] reboot: Power down
+";
+
+fn code(value: i32) -> Option<Exit> {
+    Some(Exit {
+        code: Some(value),
+        signal: None,
+    })
+}
+
+#[test]
+fn the_ci_console_of_run_46268194077_reads_exit_0() {
+    assert_eq!(
+        reported_exit(CI_CONSOLE_46268194077),
+        code(0),
+        "with \\n line ends"
+    );
+    let crlf = CI_CONSOLE_46268194077.replace('\n', "\r\n");
+    assert_eq!(reported_exit(&crlf), code(0), "with \\r\\n line ends");
+}
+
+#[test]
+fn a_value_cut_by_a_kernel_record_reads_whole() {
+    let console = "spindle-init: exit code=1[    6.041287] net eth0: Unexpected TXQ (0) queue failure: -5\n0\n";
+    assert_eq!(reported_exit(console), code(10));
+}
+
+#[test]
+fn a_prefix_cut_by_a_kernel_record_reads_whole() {
+    let console = "spindle-init: exi[    6.041287] net eth0: Unexpected TXQ (0) queue failure: -5\nt code=0\n";
+    assert_eq!(reported_exit(console), code(0));
+}
+
+#[test]
+fn a_cut_report_wins_over_earlier_guest_report_text() {
+    let console = "\
+guest|   summary: spindle-init: exit code=7
+spindle-init: exi[    6.041287] net eth0: Unexpected TXQ (0) queue failure: -5
+t code=0
+";
+    assert_eq!(reported_exit(console), code(0));
+}
+
+#[test]
+fn a_signal_cut_by_a_kernel_record_reads_whole() {
+    let console = "spindle-init: exit signal=9[    6.041287] net eth0: Unexpected TXQ (0) queue failure: -5\n";
+    assert_eq!(
+        reported_exit(console),
+        Some(Exit {
+            code: None,
+            signal: Some(9)
+        })
+    );
+}
+
+#[test]
+fn a_panic_inside_the_report_reads_no_exit() {
+    let console = "spindle-init: exit code=0[    6.041287] Kernel panic - not syncing: Attempted to kill init! exitcode=0x00000000\n";
+    assert_eq!(
+        reported_exit(console),
+        None,
+        "the kernel panicked after the report, so init did not end the guest"
+    );
+}
+
+#[test]
+fn text_that_is_no_kernel_record_reads_no_exit() {
+    assert_eq!(reported_exit("spindle-init: exit code=zero\n"), None);
+    assert_eq!(
+        reported_exit("spindle-init: exit code=0[not a record]\n"),
+        None
+    );
+}
+
+#[test]
+fn guest_text_with_short_brackets_is_kept() {
+    let console = "\
+guest| took [1.5] s
+guest| [ 2.12345] five digits, [3.1234567] seven, [ .123456] none before the point
+spindle-init: exit code=4[1.5]
+";
+    assert_eq!(
+        spindle_target::console::without_kernel_records(console).text(),
+        console,
+        "no bracket here is a kernel record"
+    );
+    assert_eq!(
+        reported_exit(console),
+        None,
+        "`4[1.5]` is no value: the bracket is the guest's, not the kernel's"
+    );
+}
+
+#[test]
+fn a_record_cut_by_another_record_is_removed_whole() {
+    let console = "spindle-init: exit code=0[    6.041287] net eth[    6.053985] x\n5\n\n";
+    assert_eq!(reported_exit(console), code(0));
+}
+
 #[test]
 fn a_network_prefix_longer_than_32_is_refused() {
     let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
