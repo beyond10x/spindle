@@ -276,6 +276,36 @@ if grep -r -n 'SPINDLE_FIRECRACKER' "$workflows" >/dev/null; then
     fail "a workflow names SPINDLE_FIRECRACKER: check:vm sets it from the pin file's fetch"
 fi
 
+# Adversary, wave 42 U2: a failed Firecracker fetch does not cost the QEMU cases. Wave 41
+# (story:vm-tests-under-the-runner-budget) kept the QEMU results on a host without Firecracker;
+# check:vm now fetches Firecracker before its test step. With the fetch failing (no network, a
+# release or kernel URL that is gone, a pin whose digest is wrong) the test step still runs, so
+# the QEMU cases report and the Firecracker cases fail naming what is missing. Runs task check:vm
+# with a cargo stub that builds and runs nothing and an sh stub whose fetch fails: no network call.
+if command -v task >/dev/null 2>&1; then
+    cases=$((cases + 1))
+    stubs=$work/vm-fetch-fails
+    mkdir -p "$stubs/bin"
+    printf '%s\n' '#!/bin/sh' \
+        'if [ "$1" = nextest ] && [ "$2" = run ]; then' \
+        '    case " $* " in *" --no-run "*) exit 0 ;; esac' \
+        "    printf '%s\\n' \"\$*\" >'$stubs/ran'" \
+        'fi' \
+        'exit 0' >"$stubs/bin/cargo"
+    printf '%s\n' '#!/bin/sh' \
+        'if [ "$1" = scripts/firecracker-fetch.sh ]; then' \
+        '    echo "firecracker-fetch: (stub) the download of the release failed" >&2' \
+        '    exit 1' \
+        'fi' \
+        'exec /bin/sh "$@"' >"$stubs/bin/sh"
+    chmod 755 "$stubs/bin/cargo" "$stubs/bin/sh"
+    vm_status=0
+    PATH="$stubs/bin:$PATH" task -t "$taskfile" check:vm >"$stubs/log" 2>&1 || vm_status=$?
+    if [ ! -f "$stubs/ran" ] || ! grep -q -e '--run-ignored all' "$stubs/ran"; then
+        fail "check:vm with its Firecracker fetch failing (exit $vm_status) ran no test step, so no QEMU case ran: $(tr '\n' ' ' <"$stubs/log")"
+    fi
+fi
+
 rm -rf "$work"
 if [ "$failures" -ne 0 ]; then
     echo "gate-scripts-adversary: $failures of $cases case(s) failed" >&2
