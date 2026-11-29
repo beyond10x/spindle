@@ -6,6 +6,17 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Changed
+
+- CI's `Build documentation` job restores a Rust cache (`Swatinem/rust-cache` at the commit
+  `ci.yml` pins) before its first `cargo` step and runs on `ubuntu-24.04`, so "Check generated
+  pages" no longer compiles `spindle-docs` and `spindle-cli` from nothing on every run (499 s of a
+  557 s job on `main`). The step runs under `scripts/within.sh 660`, the slowest cold step on
+  `main` plus 25 %, so a cache miss still passes; a planning-only change still skips every Rust
+  step. `scripts/gate-scripts.adversary-test.sh` refuses a `pages.yml` that runs `cargo` before
+  the cache, pins it elsewhere or runs the check outside `within.sh`
+  (`story:docs-page-check-cached`).
+
 ## [0.40.0] - 2026-11-29
 
 ### Added
