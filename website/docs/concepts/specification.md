@@ -177,7 +177,9 @@ the element may be quantified over in turn: `exists g in slots: (exists w in g.w
 A map's values are walked in key order, each of the map's value type: a timestamp is ordered by
 the instant it names, not by its text. Each filter is evaluated as ESS evaluates it. A filter ESS
 leaves unknown for a row, such as a comparison with an optional field the row does not hold,
-refuses the read as ESS's interpreter does.
+refuses the read as ESS's interpreter does. To leave out a row that holds no value in an optional
+field, write the filter `{all: [defined(<field>), <comparison>]}`, in either order, or add
+`defined(<field>)` to a filter's top-level `all:`.
 
 A view with aggregate fields, `open_sessions: {aggregate: {count: {}}}` or `sum` or `avg`, answers
 the rows ESS's interpreter answers. The filter keeps the instances first. They are then grouped by

@@ -21,6 +21,13 @@ are Spindle's releases.
 
 ### Changed
 
+- A view read refused `501` because its filter compares an `Optional` field the row does not hold
+  (`session_id == param.session_id`) now names the guard that answers the rows, where that
+  comparison is the whole filter (`{all: [defined(session_id), session_id == param.session_id]}`)
+  or a conjunct of its top-level `all:` (`defined(session_id)` as one more term). The read stays
+  refused, as ESS's interpreter refuses it; under `any:`, `not:`, a quantifier or deeper nesting,
+  and for a parameter left out or a `now` with no clock, the text is unchanged. The page on view
+  filters names the `defined` guard.
 - CI's `macOS` job runs its test lanes with `task check:macos` under cargo-nextest instead of four
   `cargo test` lines, which killed no test and bounded no step: the tests `.config/nextest.toml`'s
   `macos` profile selects (the eight in-process packages, `spindle-cli`'s `admit::`, `conform::`,

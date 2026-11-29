@@ -841,6 +841,56 @@ impl Read<'_> {
                         .any(|param| &param.name == name && param.type_ref.is_optional())
             })
     }
+
+    /// The fields `defined(<field>)` guards `filter` by, where the filter is unknown for the row
+    /// only through comparisons that read a field of the source row declared `Optional` that the
+    /// row does not hold, each the whole filter or a conjunct of its top-level `all:`: in the
+    /// order the filter reads them, once each. There `defined(<field>)` as one more conjunct
+    /// leaves out exactly the rows without the field and keeps every other row's answer. Empty
+    /// where any term the row leaves unknown is of another shape (`any:`, `not:`, a quantifier,
+    /// a comparison nested below the top level) or has another cause (a parameter, a path through
+    /// a reference, a `now` with no clock).
+    fn unguarded_optional_fields(&self, filter: &Predicate) -> Vec<String> {
+        let conjuncts = match filter {
+            Predicate::All(children) => children.iter().collect::<Vec<_>>(),
+            whole => vec![whole],
+        };
+        let mut fields = Vec::new();
+        for conjunct in conjuncts {
+            if conjunct.evaluate(self) != Truth::Unknown {
+                continue;
+            }
+            if !matches!(conjunct, Predicate::Compare { .. })
+                || (self.now.is_none() && reads_now(conjunct))
+            {
+                return Vec::new();
+            }
+            let mut unobserved = conjunct
+                .fact_paths()
+                .into_iter()
+                .filter(|path| self.observe(path).is_none())
+                .peekable();
+            if unobserved.peek().is_none() {
+                return Vec::new();
+            }
+            for path in unobserved {
+                let [name] = path.segments() else {
+                    return Vec::new();
+                };
+                if !self
+                    .fields
+                    .iter()
+                    .any(|field| &field.name == name && field.type_ref.is_optional())
+                {
+                    return Vec::new();
+                }
+                if !fields.contains(name) {
+                    fields.push(name.clone());
+                }
+            }
+        }
+        fields
+    }
 }
 
 impl FactSource for Read<'_> {
@@ -937,6 +987,11 @@ pub(crate) fn instant(at: SystemTime) -> Option<Rfc3339Instant> {
 /// `Optional` parameter the read left out that a string operator (`contains`, `starts_with`,
 /// `ends_with`) compares with (`absent_text_operands`, `views.rs:210` at ESS 0.99.0).
 ///
+/// Where the filter is unknown only through comparisons of an `Optional` field the row does not
+/// hold, each the whole filter or a conjunct of its top-level `all:`
+/// ([`Read::unguarded_optional_fields`]), the refusal names the `defined` guard that leaves such
+/// rows out ([`guard`]); ESS's interpreter refuses the read all the same.
+///
 /// # Errors
 /// When the row, or a row a reference names, is not a value of its entity's declared fields,
 /// naming what it holds, or when the filter is unknown for it.
@@ -970,12 +1025,43 @@ pub(crate) fn holds(
         )
     };
     match truth(ir, view, filter, &facts, parameters, &navigated, now) {
-        (Truth::True, _) => Ok(true),
-        (Truth::False, _) | (Truth::Unknown, true) => Ok(false),
-        (Truth::Unknown, false) => Err(format!(
+        (Truth::True, ..) => Ok(true),
+        (Truth::False, ..) | (Truth::Unknown, true, _) => Ok(false),
+        (Truth::Unknown, false, fields) => Err(format!(
             "the filter `{filter}` is unknown for a row, so the model does not determine the rows \
-             it holds"
+             it holds{}",
+            guard(filter, &fields)
         )),
+    }
+}
+
+/// What a refusal of `filter` adds where `fields` ([`Read::unguarded_optional_fields`]) are the
+/// `Optional` fields a `defined` guard answers it by: the guarded form of the whole filter, or
+/// the terms to add to its top-level `all:`. Nothing where there are none.
+fn guard(filter: &Predicate, fields: &[String]) -> String {
+    if fields.is_empty() {
+        return String::new();
+    }
+    let absent = fields.join(" or ");
+    let defined = fields
+        .iter()
+        .map(|field| format!("defined({field})"))
+        .collect::<Vec<_>>();
+    match (filter, defined.as_slice()) {
+        (Predicate::All(_), [one]) => format!(
+            "; a row that holds no {absent} is left out where {one} is one more term of the \
+             filter's all:"
+        ),
+        (Predicate::All(_), _) => format!(
+            "; a row that holds no {absent} is left out where {} are more terms of the filter's \
+             all:",
+            defined.join(" and ")
+        ),
+        _ => format!(
+            "; a row that holds no {absent} is left out where the filter guards it: {{all: [{}, \
+             {filter}]}}",
+            defined.join(", ")
+        ),
     }
 }
 
@@ -1075,7 +1161,9 @@ fn bound(
 /// `parameters` and the rows its references name (`navigated`), a `now` operand read as `now`
 /// ([`Read`]); and, where it is unknown, whether it is unknown only through a reference that
 /// names no row ([`Read::absent_navigation`]) or an `Optional` parameter left out that a string
-/// operator compares with ([`Read::absent_text_operands`]), where ESS's interpreter hides the row.
+/// operator compares with ([`Read::absent_text_operands`]), where ESS's interpreter hides the row;
+/// and, where it is unknown and the row is not hidden, the `Optional` fields a `defined` guard
+/// answers it by ([`Read::unguarded_optional_fields`]).
 fn truth(
     ir: &EssIr,
     view: &ResolvedView,
@@ -1084,7 +1172,7 @@ fn truth(
     parameters: &FactStore,
     navigated: &Navigated,
     now: Option<Rfc3339Instant>,
-) -> (Truth, bool) {
+) -> (Truth, bool, Vec<String>) {
     let fields = ir.entity(&view.source).observable_fields();
     let read = Read {
         ir,
@@ -1097,11 +1185,14 @@ fn truth(
         now,
     };
     let truth = predicate.evaluate(&read);
-    (
-        truth,
-        truth == Truth::Unknown
-            && (read.absent_text_operands(predicate) || read.absent_navigation(predicate)),
-    )
+    let hidden = truth == Truth::Unknown
+        && (read.absent_text_operands(predicate) || read.absent_navigation(predicate));
+    let fields = if truth == Truth::Unknown && !hidden {
+        read.unguarded_optional_fields(predicate)
+    } else {
+        Vec::new()
+    };
+    (truth, hidden, fields)
 }
 
 /// The rows of `view`, an aggregate view (`aggregation`), over `held`, each an identity and the
