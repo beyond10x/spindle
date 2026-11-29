@@ -6,6 +6,21 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Changed
+
+- CI's `macOS` job runs its test lanes with `task check:macos` under cargo-nextest instead of four
+  `cargo test` lines, which killed no test and bounded no step: the tests `.config/nextest.toml`'s
+  `macos` profile selects (the eight in-process packages, `spindle-cli`'s `admit::`, `conform::`,
+  `run::` and `replay::` cases and the off-Linux refusals of `spindle-qemu` and
+  `spindle-firecracker`, the same set as before, built for the same eleven packages and run on as
+  many threads as the runner has cores) are each killed at 60 s, the run after its `--no-run`
+  build fails over 120 s, and the ten slowest tests are printed. The job installs go-task and
+  cargo-nextest, each checked against its pinned digest, and `task check` fails when the job runs
+  `cargo test` or `cargo t`, its test step can pass or be skipped on its own, the task runs
+  nextest outside `within.sh 120`, without its build, with another package set or with a key
+  that lifts the bound, the filter or the threads differ, the profile sets a slow-timeout of its
+  own, or one cargo-nextest archive is pinned with two digests (`story:macos-lanes-within-budget`).
+
 ## [0.40.0] - 2026-11-29
 
 ### Added

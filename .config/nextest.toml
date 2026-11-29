@@ -37,3 +37,16 @@ priority = -10
 
 [profile.postgres.junit]
 path = "junit.xml"
+
+[profile.macos]
+test-threads = "num-cpus"
+default-filter = """
+package(=spindle-spec) | package(=spindle-capability) | package(=spindle-kernel) | package(=spindle-timer)
+| package(=spindle-channel) | package(=spindle-telemetry) | package(=spindle-host) | package(=spindle-conformance)
+| (binary_id(=spindle-cli::spindle-cli) & (test(~admit::) | test(~conform::) | test(~run::) | test(~replay::)))
+| (binary_id(=spindle-qemu::spindle-qemu) & test(~off_linux::))
+| (binary_id(=spindle-firecracker::spindle-firecracker) & test(~off_linux::))
+"""
+
+[profile.macos.junit]
+path = "junit.xml"
