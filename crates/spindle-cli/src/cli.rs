@@ -822,13 +822,15 @@ pub enum Command {
     /// `settings`). Each instance is placed on its target as `spindle.placement.PlaceInstance`
     /// decides, its component admitted against `--environment`, whose `name` is the environment
     /// a target provides; each one placed is launched by its target's launcher as `b10x-spindle
-    /// play <spec> --environment <file> --component <component>`, every other component's
-    /// instance its peer. This build launches `Process` targets; an instance on another kind, or
-    /// one placement or its launcher refuses, is named on stderr and not run. An instance of a
-    /// component reached over the network serves its ingress on a loopback address the control
-    /// process chooses. The control process binds each instance's link and ingress address itself
-    /// and hands the listeners to the instance it launches, so no other process can take an
-    /// address in between; an instance not run has its listeners closed.
+    /// run <spec> --environment <file>`, its component in `SPINDLE_COMPONENT`, so it runs as
+    /// `run --component` does, its periodic bindings started from the instance's settings
+    /// `host_context_<field>`, every other component's instance its peer. This build launches
+    /// `Process` targets; an instance on another kind, or one placement or its launcher refuses,
+    /// is named on stderr and not run. An instance of a component reached over the network serves
+    /// its ingress on a loopback address the control process chooses. The control process binds
+    /// each instance's link and ingress address itself and hands the listeners to the instance it
+    /// launches, so no other process can take an address in between; an instance not run has its
+    /// listeners closed.
     ///
     /// Prints `{"listening": "<address>", "url": "http://<address>/?t=<token>"}` once serving.
     /// Every request needs the token, as `?t=` or `Authorization: Bearer`, and a `Host` header of
@@ -843,7 +845,9 @@ pub enum Command {
     /// binary. SIGINT, SIGTERM or SIGHUP stops every instance and exits 130, 143 or 129. Each
     /// instance is also sent SIGTERM by the system should `deploy` end without stopping it. An
     /// environment document with a `[seed]` or a `[decisions]` table exits 1 before anything is
-    /// launched: no instance submits a seed or answers an external cause from a file.
+    /// launched: no instance submits a seed or answers an external cause from a file. An instance
+    /// answers only the external causes the environment binds to an `[http.<name>]` call; one
+    /// whose component has a cause bound otherwise exits 1.
     Deploy {
         /// The specification directory.
         spec: PathBuf,

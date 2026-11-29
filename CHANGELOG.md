@@ -21,6 +21,16 @@ are Spindle's releases.
 
 ### Changed
 
+- `deploy` launches each placed instance as `b10x-spindle run <spec> --environment <file>`, its
+  component in `SPINDLE_COMPONENT`, instead of `play`, so a placement of any specification runs
+  under `run --component`: its periodic bindings start from the instance's `host_context_<field>`
+  settings and a request waits until every link is up. An instance answers only the external
+  causes the environment binds to an `[http.<name>]` call. A deployed rally no longer opens or
+  plays a match: `examples/placements/rally-processes.toml` gives `rally-table-0` the setting
+  `host_context_match_id = "rally"`, and its tick, once a second, is refused `no-such-match` until
+  a `rally.table.OpenMatch` reaches the table's ingress, so the observe page's board stays empty
+  (`story:deploy-launches-any-model`).
+
 - CI's `macOS` job runs its test lanes with `task check:macos` under cargo-nextest instead of four
   `cargo test` lines, which killed no test and bounded no step: the tests `.config/nextest.toml`'s
   `macos` profile selects (the eight in-process packages, `spindle-cli`'s `admit::`, `conform::`,
