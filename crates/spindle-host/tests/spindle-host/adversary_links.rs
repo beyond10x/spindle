@@ -730,3 +730,59 @@ fn a_sending_clock_ahead_records_zero() {
         "an instant 5 s after the table's clock is recorded as 0"
     );
 }
+
+// Adversary, wave 44 unit 2: D3's start bound at its edge, and instants at the ends of `u64`.
+
+/// The table's delivery histogram of [`WEST_MOVES`]: its sum in microseconds.
+fn delivery_sum_us(table: &Host) -> u64 {
+    let name = format!("binding.{WEST_MOVES}.delivery.duration_us");
+    table
+        .counters(TABLE)
+        .expect("the table runs")
+        .histogram(&name)
+        .unwrap_or_else(|| panic!("the table catalogues no histogram {name}"))
+        .sum_us
+}
+
+/// D3: an instant one microsecond before the receiving host's start is not timed; one at its
+/// start is, and records the 100 ms the clock moved since. The host's start is its clock's civil
+/// time when it was built, 100 ms before the clock stands after [`table_linked_from_west`].
+#[test]
+fn adversary_w44_u2_the_start_bound_is_inclusive_to_the_microsecond() {
+    let (mut table, mut west, _listener, _state, clock) = table_linked_from_west();
+    let start = wall_us(&clock) - 100_000;
+    send(&mut west, &move_paddle_sent(1, start - 1));
+    deliver_until(&mut table, 1);
+    assert_eq!(
+        delivery_buckets(&table).iter().sum::<u64>(),
+        0,
+        "an instant one microsecond before the start is not timed"
+    );
+    send(&mut west, &move_paddle_sent(2, start));
+    deliver_until(&mut table, 2);
+    let buckets = delivery_buckets(&table);
+    let mut expected = vec![0; buckets.len()];
+    expected[bucket_of(100_000)] = 1;
+    assert_eq!(buckets, expected, "an instant at the start is timed");
+    assert_eq!(delivery_sum_us(&table), 100_000);
+}
+
+/// A forged instant at either end of `u64`: 0 is before any start and is not timed; `u64::MAX`
+/// microseconds (about 584,000 years) is after the receiver's clock and records 0. Neither
+/// panics, and both commands run and are counted delivered.
+#[test]
+fn adversary_w44_u2_instants_at_the_ends_of_u64_are_bounded() {
+    let (mut table, mut west, _listener, _state, _clock) = table_linked_from_west();
+    send(&mut west, &move_paddle_sent(1, 0));
+    let ran = deliver_until(&mut table, 1);
+    assert_eq!(ran, ["rally.table.MovePaddle"], "the command runs");
+    assert_eq!(delivery_buckets(&table).iter().sum::<u64>(), 0);
+    send(&mut west, &move_paddle_sent(2, u64::MAX));
+    let ran = deliver_until(&mut table, 2);
+    assert_eq!(ran, ["rally.table.MovePaddle"], "the command runs");
+    let buckets = delivery_buckets(&table);
+    let mut expected = vec![0; buckets.len()];
+    expected[0] = 1;
+    assert_eq!(buckets, expected, "a far-future instant records 0");
+    assert_eq!(delivery_sum_us(&table), 0);
+}
