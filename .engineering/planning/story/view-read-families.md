@@ -38,7 +38,7 @@ scope:
   path: crates/spindle-telemetry/src/catalogue.rs
 - confidence: cited
   path: crates/spindle-telemetry/src/counters.rs
-- confidence: inferred
+- confidence: cited
   path: crates/spindle-telemetry/src/frame.rs
 - confidence: inferred
   path: crates/spindle-telemetry/src/lib.rs
@@ -60,7 +60,7 @@ scope:
   path: ui/src/api/generated
 - confidence: inferred
   path: website/docs/concepts/observe.md
-revision: 7
+revision: 9
 ---
 # An observed run counts and times every view read, with the rows it returned
 
@@ -81,8 +81,9 @@ A read counts through the three entry points every view read passes: `Host::view
 `Host::listed_with` and `Reader::listed_with`. `Host::list`, `Host::list_with`, `Reader::list` and
 `Reader::list_with` go through `listed_with`, so no read counts twice, and the `Reader`'s position
 retries (`reader.rs:401`) record once per call. A read is `refused` when the view is found and the
-read then fails (`HostError::Parameters`, `Unsupported`, `Store`, `ReadStopped`); a read of a view
-the host does not have (`NoView`) is not counted. Each read is emitted as a telemetry
+read then fails (`HostError::Parameters`, `Unsupported`, `Store`); a read of a view the host does
+not have (`NoView`) is not counted. `HostError::ReadStopped` is not in the list: only the event
+reads of `reader.rs:72-104` answer it, never a view read. Each read is emitted as a telemetry
 `Record::Viewed` with its start instant.
 
 ## Why
@@ -96,6 +97,13 @@ counter of rows is new data in the same `spindle-telemetry/1` frame format, so n
 changes. The new `result` label holds values Spindle defines; `ess/domains/observe.yaml:597-598`
 gains it in its list of such labels, a description change regenerated into the `MetricLabel`
 schema, with no change to any type.
+
+The frame's size bound changes with the catalogue: `FRAME_LIMIT` is derived in
+`crates/spindle-telemetry/src/frame.rs:26-41` from the histograms per command, event and entity, and
+checked at compile time against 600 histograms and 4,000 counters. Each view adds one histogram
+(the read duration) and three counters (answered reads, refused reads, rows returned). The note
+gains that per-view term, and the compile-time assert still holds with it; the example catalogue in
+the note names a view count.
 
 ## Acceptance
 
@@ -117,6 +125,15 @@ schema, with no change to any type.
 - `every_view_read_is_timed` (`telemetry.rs`): the duration histogram's `_count` equals
   `spindle_view_reads_total` summed over both results, and its bucket bounds are
   `DURATION_BOUNDS_US`.
+- `a_refused_view_read_is_timed` (`views.rs`, the same fixture and the same refused read of
+  `tasks.board.TasksTitled` without `wanted`): the read raises the duration histogram's `_count`
+  for that view by 1. It fails when only answered reads are timed.
+- `a_read_of_an_undeclared_view_adds_to_no_series` (`views.rs`, beside
+  `a_list_of_an_undeclared_view_is_no_view` at `:264`): a `Host::list` and a `Host::view` of
+  `tasks.board.Nothing` answer `NoView`, and no `spindle_view_*` series of any view changes. It fails
+  when a `NoView` read is counted.
+- `crates/spindle-telemetry/src/frame.rs`: the derivation note names one histogram and three
+  counters per view, and the compile-time assert of 600 histograms and 4,000 counters still builds.
 - `/__spindle/metrics/families` lists the three families at level `view`, with kinds and units
   counter/`none`, histogram/`seconds`, counter/`rows`; `ess/fixtures/observe/metrics/families.json`
   and `FAMILIES` hold 25 families; `ess/domains/observe.yaml` says 25 and names `result` among the
@@ -160,9 +177,10 @@ the story or the tree) or **inferred** (a reading that could be wrong).
   `crates/spindle-telemetry/tests/spindle-telemetry/record.rs:216`,
   `crates/spindle-ingress/tests/spindle-ingress/adversary_w35_u2.rs` (:77, :346),
   `crates/spindle-cli/tests/spindle-cli/observe.rs` — cited for the first five, inferred for the rest
-- **Also likely:** `crates/spindle-telemetry/src/frame.rs:26-41` (the frame-size note counts
-  histograms per command, event and entity; one per view is added), `crates/spindle-telemetry/src/lib.rs:74-87`
-  (export the result enum) — inferred
+- **Files (telemetry):** `crates/spindle-telemetry/src/frame.rs:26-41` (the `FRAME_LIMIT`
+  derivation note gains one histogram and three counters per view; `mod sizing` and its
+  compile-time assert at 600 histograms and 4,000 counters) — cited
+- **Also likely:** `crates/spindle-telemetry/src/lib.rs:74-87` (export the result enum) — inferred
 - **Not touched:** `crates/spindle-host/src/view.rs` — inferred
 - **Documents:** `README.md:145-150`, `CHANGELOG.md`, `website/docs/concepts/observe.md:52-90`,
   `docs/design/observe.md:307-330` — inferred

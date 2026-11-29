@@ -38,7 +38,7 @@ Each story was scoped by one `story-scoper`. Each story's `## Scope` holds its s
 | unit | story | lands on |
 |---|---|---|
 | U1 | `story:view-read-families` | `crates/spindle-host/src/host.rs` (`:2398-2539`, `:1830-1843`), `crates/spindle-host/src/host/reader.rs` (`:357-401`), `crates/spindle-telemetry/src` (`catalogue.rs`, `counters.rs`, `port.rs`), `crates/spindle-ingress/src/observe/metrics.rs` (`FAMILIES`, `counted`, `KEPT_LABELS`), `ess/fixtures/observe/metrics/families.json`, `ess/domains/observe.yaml:593-598`, the generated observe projections, the host, telemetry, ingress and cli tests, the observe docs, `CHANGELOG.md` |
-| U2 | `story:firecracker-vm-cases-measured` | `.github/workflows/ci.yml` (a new job), `Taskfile.yml` (a new task `vm:firecracker`), `AGENTS.md:125-131`, `website/docs/status.md:40`, `CHANGELOG.md` |
+| U2 | `story:firecracker-vm-cases-measured` | `.github/workflows/ci.yml` (a new job), `Taskfile.yml` (a new task `vm:firecracker`), `AGENTS.md:125-131`, `website/docs/status.md:39`, `:40`, `:61`, `website/docs/examples/rally.md:129`, a pin file and fetch script, `CHANGELOG.md` |
 
 Both units start at once. The shared files:
 
