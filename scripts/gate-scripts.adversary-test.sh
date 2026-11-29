@@ -583,6 +583,250 @@ printf '%s\n' "$vm" | awk '
     END { exit !ok }' ||
     fail "check:vm does not run vm:firecracker with ignore_error, then its test step, then 'sh scripts/firecracker-fetch.sh --check scripts/firecracker-pins target/firecracker'"
 
+# --- pages.yml: Build documentation (story:docs-page-check-cached) -----------------------------
+
+pages_yml=${PAGES_YML:-$root/.github/workflows/pages.yml}
+pages_ci=${CI_YML:-$root/.github/workflows/ci.yml}
+
+# The least bound of "Check generated pages": the cold step time measured on main (499 s, the
+# slowest of the last 20 runs) plus 25 %. A bound set from the warm time fails the required job on
+# every cache miss (a Cargo.lock or toolchain change).
+pages_bound_floor=624
+
+# Prints one line per way the job named Build documentation in the workflow $1 departs from the
+# story, against the Swatinem/rust-cache pin of the workflow $2; prints nothing when it holds. Each
+# line starts with its tag: job, runs-on, cache, pin, order, toolchain, with, continue-on-error,
+# within, bound, timeout or planning.
+pages_departures() {
+    key=$(awk '/^  [a-z_-]+:$/{name=$0; next} /^    name: Build documentation$/{print name}' "$1")
+    if [ "$(printf '%s\n' "$key" | grep -c .)" -ne 1 ]; then
+        echo "job: $(printf '%s\n' "$key" | grep -c .) job(s) named Build documentation, want one"
+        return
+    fi
+    ci_pins=$(sed -n 's/^ *- uses: Swatinem\/rust-cache@\([^ ]*\).*$/\1/p' "$2" | sort -u)
+    if [ "$(printf '%s\n' "$ci_pins" | grep -c .)" -ne 1 ]; then
+        echo "pin: ci.yml pins Swatinem/rust-cache at [$(echo $ci_pins)], want one commit"
+        return
+    fi
+    awk -v key="$key" '$0 == key {on=1; next} on && /^  [^ #]/{on=0} on' "$1" |
+        awk -v ci_pin="$ci_pins" -v floor="$pages_bound_floor" \
+            -v want_if="steps.paths.outputs.class != 'planning'" '
+        function value(line) { sub(/^ *(- )?[a-z-]+: */, "", line); return line }
+        /^    runs-on:/ { runs_on = runs_on "[" value($0) "]"; nruns++ }
+        /^    timeout-minutes:/ { timeout = value($0); next }
+        /^    continue-on-error:/ { job_coe = value($0); next }
+        /^      - / { step++ }
+        step == 0 { next }
+        /^ *(- )?uses: */ {
+            uses = value($0)
+            if (uses ~ /^Swatinem\/rust-cache@/) {
+                caches++
+                cache_step = step
+                pin = uses
+                sub(/^Swatinem\/rust-cache@/, "", pin)
+                sub(/ .*$/, "", pin)
+                rust[step] = 1
+            }
+            if (uses ~ /^dtolnay\/rust-toolchain@/) {
+                toolchains++
+                toolchain_step = step
+                rust[step] = 1
+            }
+        }
+        /^ *(- )?if: */ { cond[step] = value($0) }
+        /^ *(- )?with:/ { with_[step] = 1 }
+        /^ *(- )?continue-on-error:/ { coe[step] = value($0) }
+        /^ *(- )?timeout-minutes:/ { step_timeout[step] = value($0) }
+        /^ *(- )?name: */ { name[step] = value($0); next }
+        /^ *(- )?run: */ { run[step] = value($0) }
+        /(^|[ |;&(])cargo / {
+            rust[step] = 1
+            if (!first_cargo) first_cargo = step
+        }
+        END {
+            if (nruns != 1 || runs_on != "[ubuntu-24.04]")
+                print "runs-on: the job runs on " runs_on ", want ubuntu-24.04 alone"
+            if (caches != 1)
+                print "cache: " caches + 0 " Swatinem/rust-cache step(s), want one"
+            else {
+                if (pin != ci_pin)
+                    print "pin: Swatinem/rust-cache@" pin ", ci.yml pins " ci_pin
+                if (first_cargo && first_cargo < cache_step)
+                    print "order: step " first_cargo " runs cargo before the rust-cache step " cache_step
+                if (toolchains != 1 || toolchain_step > cache_step)
+                    print "toolchain: " toolchains + 0 " rust-toolchain step(s), the last at step " toolchain_step + 0 ", want one before the rust-cache step " cache_step
+                if (with_[cache_step])
+                    print "with: the rust-cache step sets inputs, want none: its defaults cache target/ and save it"
+            }
+            if (job_coe != "")
+                print "continue-on-error: the job sets continue-on-error: " job_coe
+            checks = 0
+            for (s = 1; s <= step; s++) {
+                if (s in coe)
+                    print "continue-on-error: step " s " (" name[s] ") sets continue-on-error: " coe[s]
+                if (rust[s] && cond[s] != want_if)
+                    print "planning: step " s " (" name[s] ") is a Rust step whose if is [" cond[s] "], want [" want_if "]"
+                if (name[s] != "Check generated pages") continue
+                checks++
+                r = run[s]
+                if (r !~ /^sh scripts\/within\.sh [0-9][0-9]* cargo run --locked -p spindle-docs -- generate --check$/) {
+                    print "within: Check generated pages runs [" r "], want sh scripts/within.sh <bound> cargo run --locked -p spindle-docs -- generate --check"
+                    continue
+                }
+                bound = r
+                sub(/^sh scripts\/within\.sh /, "", bound)
+                sub(/ .*$/, "", bound)
+                if (bound + 0 < floor + 0)
+                    print "bound: " bound " s is under the cold time plus 25 % (" floor " s)"
+                if (timeout == "" || bound + 0 >= timeout * 60)
+                    print "bound: " bound " s is not under the job timeout of " timeout " minute(s)"
+                if (step_timeout[s] + 0 != int((bound + 59) / 60))
+                    print "timeout: Check generated pages has timeout-minutes [" step_timeout[s] "], want " int((bound + 59) / 60) ", its bound of " bound " s rounded up"
+            }
+            if (checks != 1)
+                print "within: " checks " step(s) named Check generated pages, want one"
+        }'
+}
+
+# This tree holds.
+cases=$((cases + 1))
+pages_departures "$pages_yml" "$pages_ci" >"$work/pages.out"
+[ ! -s "$work/pages.out" ] ||
+    fail "pages.yml's Build documentation departs from story:docs-page-check-cached: $(tr '\n' ';' <"$work/pages.out")"
+
+# A stub of this tree's pages.yml (or ci.yml) changed by one awk or sed program fails with its tag.
+expect_pages() {
+    tag=$1
+    what=$2
+    stub_ci=$3
+    shift 3
+    "$@" >"$work/pages.stub.yml"
+    cases=$((cases + 1))
+    if [ "$stub_ci" = ci ]; then
+        cmp -s "$pages_ci" "$work/pages.stub.yml" && fail "pages.yml stub '$what' changes nothing in ci.yml"
+        pages_departures "$pages_yml" "$work/pages.stub.yml" >"$work/pages.out"
+    else
+        cmp -s "$pages_yml" "$work/pages.stub.yml" && fail "pages.yml stub '$what' changes nothing in pages.yml"
+        pages_departures "$work/pages.stub.yml" "$pages_ci" >"$work/pages.out"
+    fi
+    grep -q "^$tag: " "$work/pages.out" ||
+        fail "pages.yml stub '$what' is not refused with '$tag': [$(tr '\n' ';' <"$work/pages.out")]"
+}
+
+expect_pages order "a cargo step before the rust-cache step" pages awk -v want_if="steps.paths.outputs.class != 'planning'" '
+    /^      - uses: dtolnay\/rust-toolchain@/ { print "      - if: " want_if; print "        run: cargo fetch --locked" }
+    { print }' "$pages_yml"
+expect_pages order "the rust-cache step after Check generated pages" pages awk '
+    /^      - uses: Swatinem\/rust-cache@/ { held = $0; hold = 1; next }
+    hold && /^      - / { hold = 0 }
+    hold { held = held "\n" $0; next }
+    /^      - name: Build the Docusaurus site$/ { print held }
+    { print }' "$pages_yml"
+expect_pages pin "rust-cache at another commit than ci.yml" pages \
+    sed 's/Swatinem\/rust-cache@[0-9a-f]*/Swatinem\/rust-cache@0000000000000000000000000000000000000000/' "$pages_yml"
+expect_pages pin "rust-cache at a tag" pages sed 's/Swatinem\/rust-cache@[0-9a-f]*/Swatinem\/rust-cache@v2/' "$pages_yml"
+expect_pages pin "ci.yml pinning two rust-cache commits" ci awk '
+    !done && /- uses: Swatinem\/rust-cache@/ { sub(/@[0-9a-f]*/, "@0000000000000000000000000000000000000000"); done = 1 }
+    { print }' "$pages_ci"
+expect_pages within "Check generated pages outside within.sh" pages \
+    sed 's/run: sh scripts\/within\.sh [0-9]* cargo run --locked -p spindle-docs -- generate --check$/run: cargo run --locked -p spindle-docs -- generate --check/' "$pages_yml"
+expect_pages bound "a bound of 120 s, the warm time" pages sed 's/within\.sh [0-9]* cargo run/within.sh 120 cargo run/' "$pages_yml"
+expect_pages bound "a bound of 900 s, the job timeout" pages sed 's/within\.sh [0-9]* cargo run/within.sh 900 cargo run/' "$pages_yml"
+expect_pages cache "no rust-cache step" pages awk '
+    /^      - uses: Swatinem\/rust-cache@/ { skip = 1; next }
+    skip && /^      - / { skip = 0 }
+    !skip { print }' "$pages_yml"
+expect_pages runs-on "runs-on ubuntu-latest" pages sed 's/^    runs-on: ubuntu-24\.04$/    runs-on: ubuntu-latest/' "$pages_yml"
+expect_pages planning "the rust-cache step without the planning condition" pages awk '
+    /^      - uses: Swatinem\/rust-cache@/ { print; drop = 1; next }
+    drop && /^        if: / { drop = 0; next }
+    { drop = 0; print }' "$pages_yml"
+expect_pages planning "a cargo step without the planning condition" pages awk '
+    /^      - name: Bind the built site to its source commit$/ { bind = 1 }
+    bind && /^        if: / { print "        if: always()"; bind = 0; next }
+    { print }' "$pages_yml"
+
+# Round 2 (adversary round 1 of wave 47 U2): the cache runs after the toolchain, takes no input,
+# nothing turns a failed check green, and a hang of the check ends at its step timeout.
+expect_pages toolchain "the rust-cache step before the toolchain step" pages awk '
+    /^      - uses: Swatinem\/rust-cache@/ { held = $0; hold = 1; next }
+    hold && /^      - / { hold = 0 }
+    hold { held = held "\n" $0; next }
+    { lines[++n] = $0 }
+    END {
+        for (i = 1; i <= n; i++) {
+            if (lines[i] ~ /^      - uses: dtolnay\/rust-toolchain@/) print held
+            print lines[i]
+        }
+    }' "$pages_yml"
+expect_pages toolchain "no toolchain step" pages awk '
+    /^      - uses: dtolnay\/rust-toolchain@/ { skip = 1; next }
+    skip && /^      - / { skip = 0 }
+    !skip { print }' "$pages_yml"
+expect_pages continue-on-error "continue-on-error on Check generated pages" pages awk '
+    { print }
+    /^      - name: Check generated pages$/ { print "        continue-on-error: true" }' "$pages_yml"
+expect_pages continue-on-error "continue-on-error on the rust-cache step" pages awk '
+    { print }
+    /^      - uses: Swatinem\/rust-cache@/ { print "        continue-on-error: true" }' "$pages_yml"
+expect_pages continue-on-error "continue-on-error on the job" pages awk '
+    { print }
+    /^    timeout-minutes: / { print "    continue-on-error: true" }' "$pages_yml"
+for input in 'cache-targets: false' 'save-if: false' 'workspaces: website'; do
+    expect_pages with "rust-cache with $input" pages awk -v input="$input" '
+        { print }
+        /^      - uses: Swatinem\/rust-cache@/ { c = 1; next }
+        c && /^        if: / { print "        with:"; print "          " input; c = 0 }' "$pages_yml"
+done
+expect_pages timeout "Check generated pages without a step timeout" pages awk '
+    /^      - name: Check generated pages$/ { check = 1 }
+    check && /^      - / && !/Check generated pages/ { check = 0 }
+    check && /^        timeout-minutes: / { next }
+    { print }' "$pages_yml"
+expect_pages timeout "Check generated pages with a step timeout of 15 minutes" pages awk '
+    /^      - name: Check generated pages$/ { check = 1 }
+    check && /^      - / && !/Check generated pages/ { check = 0 }
+    check && /^        timeout-minutes: / { print "        timeout-minutes: 15"; next }
+    { print }' "$pages_yml"
+
+# Adversary (story:docs-page-check-cached): stubs that depart from the story and that
+# pages_departures must refuse with any tag.
+expect_pages_refused() {
+    what=$1
+    shift
+    "$@" >"$work/pages.stub.yml"
+    cases=$((cases + 1))
+    if cmp -s "$pages_yml" "$work/pages.stub.yml"; then
+        fail "pages.yml stub '$what' changes nothing in pages.yml"
+        return
+    fi
+    pages_departures "$work/pages.stub.yml" "$pages_ci" >"$work/pages.out"
+    [ -s "$work/pages.out" ] ||
+        fail "pages.yml stub '$what' is not refused: pages_departures prints nothing"
+}
+
+# D1: the rust-cache step runs after the toolchain step.
+expect_pages_refused "the rust-cache step before the toolchain step" awk '
+    /^      - uses: Swatinem\/rust-cache@/ { held = $0; hold = 1; next }
+    hold && /^      - / { hold = 0 }
+    hold { held = held "\n" $0; next }
+    { lines[++n] = $0 }
+    END {
+        for (i = 1; i <= n; i++) {
+            if (lines[i] ~ /^      - uses: dtolnay\/rust-toolchain@/) print held
+            print lines[i]
+        }
+    }' "$pages_yml"
+# Outcome: the bound and the check fail the required job; continue-on-error turns both green.
+expect_pages_refused "continue-on-error on Check generated pages" awk '
+    { print }
+    /^      - name: Check generated pages$/ { print "        continue-on-error: true" }' "$pages_yml"
+# Outcome: the step no longer compiles from nothing; a cache of the registry alone restores no target/.
+expect_pages_refused "rust-cache with cache-targets: false" awk '
+    { print }
+    /^      - uses: Swatinem\/rust-cache@/ { c = 1; next }
+    c && /^        if: / { print "        with:"; print "          cache-targets: false"; c = 0 }' "$pages_yml"
+
 rm -rf "$work"
 if [ "$failures" -ne 0 ]; then
     echo "gate-scripts-adversary: $failures of $cases case(s) failed" >&2
