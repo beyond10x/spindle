@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:view-read-families
 kind: story
-status: active
+status: implemented
 title: An observed run counts and times every view read, with the rows it returned
 relations:
 - serves: vision:spindle
@@ -12,18 +12,34 @@ relations:
 - depends_on: story:store-and-kernel-durations
 - depends_on: story:view-paging
 scope:
+- confidence: cited
+  path: AGENTS.md
 - confidence: inferred
   path: CHANGELOG.md
 - confidence: inferred
   path: README.md
+- confidence: cited
+  path: crates/spindle-cli/src/component.rs
+- confidence: cited
+  path: crates/spindle-cli/src/main.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w42_u1.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/main.rs
 - confidence: inferred
   path: crates/spindle-cli/tests/spindle-cli/observe.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/play.rs
 - confidence: cited
   path: crates/spindle-host/src/host.rs
 - confidence: cited
   path: crates/spindle-host/src/host/reader.rs
 - confidence: cited
   path: crates/spindle-host/tests/fixtures/views/board.yaml
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/adversary_w42_u1.rs
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/main.rs
 - confidence: inferred
   path: crates/spindle-host/tests/spindle-host/telemetry.rs
 - confidence: cited
@@ -32,6 +48,12 @@ scope:
   path: crates/spindle-ingress/src/observe/metrics.rs
 - confidence: cited
   path: crates/spindle-ingress/tests/spindle-ingress/adversary_w35_u2.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w42_u1.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/main.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/observe.rs
 - confidence: inferred
   path: crates/spindle-observe-api
 - confidence: cited
@@ -60,10 +82,11 @@ scope:
   path: ui/src/api/generated
 - confidence: inferred
   path: website/docs/concepts/observe.md
-revision: 11
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T08:20:30Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":6}}}
 - {from: "proposed", to: "active", at: "2026-11-29T08:20:30Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":6}}}
+- {from: "active", to: "implemented", at: "2026-11-29T10:23:26Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":2,"review_outcome":7}}}
 ---
 # An observed run counts and times every view read, with the rows it returned
 
@@ -197,3 +220,15 @@ the story or the tree) or **inferred** (a reading that could be wrong).
 - **Open:** the catalogue's rule for which component owns a view must match `owner_of`
   (`host.rs:3575`), or reads are recorded as uncatalogued. The implementor shows both agree on
   rally and on the views fixture.
+
+## Delivered
+
+Wave 42, unit U1, merged into wave/42 at e92cf1e8c (unit 6e5518c00, adversary merge 70202d212 of 4a6b58f8a, round 2 791406ea7). The adversary's red case: `play` counted the runtime's own per-tick reads and printed `view.` counters under each frame, unlike the getting-started page.
+
+Changed from the plan, during the wave:
+
+- The runtime gains `Host::view_uncounted`. `play` and a deployed component read the match on each tick through it, so their reads are not client reads and `play` prints no `view.` counter.
+- A query value that does not parse is refused 400 before the host reads and is not counted.
+- `rows_returned` counts the rows the host read; a `single`-form route answers one of them. The docs say both.
+- A compile-time check holds the example catalogue's counters (3,192) under 4,000.
+- Outside the planned scope: `crates/spindle-cli/src/component.rs` and `main.rs` (the uncounted reads), `AGENTS.md`, the `play` test, and the regenerated observe projections.

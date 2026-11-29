@@ -17,7 +17,11 @@
 //! A launcher enforces some resources and not others. A request for a resource it cannot enforce
 //! is refused before anything starts ([`LaunchError::Unenforced`]); a zero request means no limit
 //! was asked.
+//!
+//! [`console`] reads a microVM guest's serial console without the guest kernel's records, which
+//! the kernel can write inside a line a guest program is writing.
 
+pub mod console;
 mod launcher;
 mod placement;
 mod process;

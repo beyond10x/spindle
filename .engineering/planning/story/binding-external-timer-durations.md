@@ -13,7 +13,11 @@ relations:
 - depends_on: story:control-process-metrics
 scope:
 - confidence: cited
+  path: AGENTS.md
+- confidence: cited
   path: CHANGELOG.md
+- confidence: cited
+  path: README.md
 - confidence: cited
   path: crates/spindle-channel/src/endpoint.rs
 - confidence: cited
@@ -33,6 +37,8 @@ scope:
 - confidence: cited
   path: crates/spindle-cli/src/decisions.rs
 - confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/observe.rs
+- confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/processes.rs
 - confidence: cited
   path: crates/spindle-control/tests/spindle-control/control.rs
@@ -43,24 +49,70 @@ scope:
 - confidence: cited
   path: crates/spindle-host/src/host/component.rs
 - confidence: cited
+  path: crates/spindle-host/tests/fixtures/adversary-w44-u2/domains/desk.yaml
+- confidence: cited
+  path: crates/spindle-host/tests/fixtures/adversary-w44-u2/domains/ledger.yaml
+- confidence: cited
+  path: crates/spindle-host/tests/fixtures/adversary-w44-u2/system.yaml
+- confidence: cited
   path: crates/spindle-host/tests/spindle-host/adversary_links.rs
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/adversary_w44_u2.rs
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/main.rs
 - confidence: cited
   path: crates/spindle-host/tests/spindle-host/telemetry.rs
 - confidence: cited
+  path: crates/spindle-ingress/src/observe.rs
+- confidence: cited
   path: crates/spindle-ingress/src/observe/metrics.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w35_u2.rs
+- confidence: cited
+  path: crates/spindle-observe-api/.ess-output/state.json
+- confidence: cited
+  path: crates/spindle-observe-api/source.schema.json
+- confidence: cited
+  path: crates/spindle-observe-api/types-report.json
+- confidence: cited
+  path: crates/spindle-observe-api/types.rs
 - confidence: cited
   path: crates/spindle-telemetry/src/catalogue.rs
 - confidence: cited
+  path: crates/spindle-telemetry/src/counters.rs
+- confidence: cited
+  path: crates/spindle-telemetry/src/frame.rs
+- confidence: cited
+  path: crates/spindle-telemetry/src/lib.rs
+- confidence: cited
   path: crates/spindle-telemetry/src/port.rs
+- confidence: cited
+  path: crates/spindle-telemetry/tests/spindle-telemetry/catalogue.rs
 - confidence: cited
   path: crates/spindle-telemetry/tests/spindle-telemetry/record.rs
 - confidence: cited
   path: crates/spindle-timer/src/lib.rs
 - confidence: cited
+  path: docs/design/observe.md
+- confidence: cited
   path: ess/domains/observe.yaml
 - confidence: cited
   path: ess/fixtures/observe/metrics/families.json
-revision: 7
+- confidence: cited
+  path: ess/generated/jsonschema/.ess-output/state.json
+- confidence: cited
+  path: ess/generated/jsonschema/schema/types/spindle.observe.MetricLabel.schema.json
+- confidence: cited
+  path: ui/src/api/generated/.ess-output/state.json
+- confidence: cited
+  path: ui/src/api/generated/source.schema.json
+- confidence: cited
+  path: ui/src/api/generated/types-report.json
+- confidence: cited
+  path: ui/src/api/generated/types.ts
+- confidence: cited
+  path: website/docs/concepts/observe.md
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T10:52:44Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-29T10:52:45Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":8}}}
@@ -107,15 +159,17 @@ Decided when planned (wave 44, against 77d4de07a):
   accepts, and `binding.<binding>.tick_lag_us` for each periodic binding it accepts
   (`crates/spindle-telemetry/src/catalogue.rs`). They are written as
   `spindle_binding_delivery_duration_seconds` (level `binding`) and
-  `spindle_timer_tick_lag_seconds` (level `timer`), labelled `component`, `domain` (the domain
-  that declares the binding), `kind` (`binding`) and `name` (the binding's name), read from the
+  `spindle_timer_tick_lag_seconds` (level `timer`), labelled `component`, `domain` (the domain of
+  the command the binding invokes; an ESS binding declares no domain of its own), `kind`
+  (`binding`) and `name` (the binding's name), read from the
   model as the view histograms read theirs (`metrics.rs:979-995`). Being catalogue-fed, they reach
   the control process of `deploy` through `framed` (`story:control-process-metrics` D12), with
   `placement` appended, and its `FRAMED_FAMILIES`
   (`crates/spindle-control/tests/spindle-control/control.rs:838`) goes from 15 to 17.
 - D5: the external answer histogram, `spindle_external_answer_duration_seconds` (level
   `external`), is labelled `component`, `domain` (the command's domain), `kind` (`external`),
-  `name` (the command's name) and `source` (`world`, `file`, `default`, `call`, `unanswered`, the
+  `name` (the external cause, `<command>/<outcome>`, as the topology and `MetricLabel` name it;
+  one series per cause and source) and `source` (`world`, `file`, `default`, `call`, `unanswered`, the
   values of `spindle.observe.AnswerSource`). It is timed around the observed decider's whole
   answer (`crates/spindle-cli/src/decisions.rs:59-84`, the call included) and written by the
   served run beside `spindle_external_causes_total` (`metrics.rs:765-771`). Its `source` is not in
@@ -231,3 +285,15 @@ Derived 2026-11-29 by the wave 44 scoping pass against 77d4de07a (`wave/43` with
   literal at `:514`; U1 merges first. Both add a `CHANGELOG.md` line, in different sections.
   `story:queue-families` edits `endpoint.rs`, `spindle-timer/src/lib.rs`, `metrics.rs` and
   `families.json` and runs after this story (its `depends_on`).
+
+## Delivered
+
+Wave 44, unit U2, merged into wave/44 at aaa03cb45 (unit 9f5faec21, adversary merge a92bbe0ae of b8c541752, round 2 e1889e07b). The adversary's blocker: the external answer series wrote `kind="external"` with the command as its name and merged a command's causes per source.
+
+Changed from the plan, during the wave:
+
+- D5: `spindle_external_answer_duration_seconds` is keyed by cause and source, `name` the cause `<command>/<outcome>` as the topology names it, `component` and `domain` those of the command.
+- D4: a binding's `domain` label is the domain of the command it invokes; ESS 0.99.2 records no declaring domain for a binding.
+- `binding.<b>.tick_lag_us` is the first `binding.*` catalogue name whose source is the timer.
+- The frame bound became 720 histograms and 3,500 counters (`FRAME_LIMIT` stays 1 MiB); 720 histograms with 4,000 counters would need 1,086,976 bytes.
+- `Host::stepping` resets the run's start, so `run --clock` times its envelopes.

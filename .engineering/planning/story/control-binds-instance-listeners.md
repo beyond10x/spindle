@@ -8,9 +8,17 @@ relations:
 - serves: vision:spindle
 scope:
 - confidence: cited
+  path: AGENTS.md
+- confidence: cited
   path: CHANGELOG.md
 - confidence: cited
+  path: crates/spindle-cli/src/cli.rs
+- confidence: cited
   path: crates/spindle-cli/src/component.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w44_u1.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/main.rs
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/processes.rs
 - confidence: cited
@@ -18,14 +26,34 @@ scope:
 - confidence: cited
   path: crates/spindle-control/src/control.rs
 - confidence: cited
+  path: crates/spindle-control/src/lib.rs
+- confidence: cited
+  path: crates/spindle-control/tests/spindle-control/adversary_w44_u1.rs
+- confidence: cited
   path: crates/spindle-control/tests/spindle-control/control.rs
+- confidence: cited
+  path: crates/spindle-control/tests/spindle-control/descriptors.rs
+- confidence: cited
+  path: crates/spindle-control/tests/spindle-control/main.rs
 - confidence: cited
   path: crates/spindle-ingress/src/listener.rs
 - confidence: cited
+  path: crates/spindle-target/Cargo.toml
+- confidence: cited
+  path: crates/spindle-target/src/bin/spindle-target-fixture.rs
+- confidence: cited
+  path: crates/spindle-target/src/lib.rs
+- confidence: cited
   path: crates/spindle-target/src/process.rs
 - confidence: cited
+  path: crates/spindle-target/tests/spindle-target/adversary_w44_u1.rs
+- confidence: cited
+  path: crates/spindle-target/tests/spindle-target/main.rs
+- confidence: cited
   path: crates/spindle-target/tests/spindle-target/target.rs
-revision: 7
+- confidence: cited
+  path: website/docs/reference/cli.md
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T10:52:44Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-29T10:52:44Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":8}}}
@@ -199,3 +227,15 @@ tree) or **inferred** (a reading that could be wrong).
   breaks); this story edits other functions of `control.rs` and adds a case to `processes.rs`.
   Both add a `CHANGELOG.md` line, this story under `### Fixed`, U2 under `### Added`. This story
   merges first.
+
+## Delivered
+
+Wave 44, unit U1, merged into wave/44 at 9db4c8fe1 (unit 44615f339, adversary merge 6f1300a55 of c633b3138, round 2 5cae2f6d7). The adversary's blocker: `spindle-target` did not build for macOS (`socket_acceptconn` is compiled out on Apple in rustix 1.1.6).
+
+Changed from the plan, during the wave:
+
+- The control process raises its soft descriptor limit to the hard limit before planning and refuses a placement whose listeners, the descriptors already open and a reserve of 64 exceed it (`ControlError::Descriptors`, naming the instance count, the descriptors needed and the limit): it now holds two listeners per network-reached instance until launch, so 520 instances failed with EMFILE under a soft limit of 1024.
+- `SO_ACCEPTCONN` is checked off Apple only; on Apple a bound stream socket that is not listening at the planned address fails at its first `accept`.
+- `deploy` sets `SPINDLE_LISTEN_FD` for every component and `SPINDLE_INGRESS_FD` only for one reached over the network.
+- Outside the story's scope list, because the docs follow the code: the `play` and `deploy` help text, `website/docs/reference/cli.md`, three `AGENTS.md` rows, the `spindle-control` module doc, rustix `net` in `spindle-target`, a `listeners` mode of the target fixture.
+- `ProcessLauncher` is no longer `Clone`: it holds sockets.

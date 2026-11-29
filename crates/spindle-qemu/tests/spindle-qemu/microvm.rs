@@ -145,13 +145,26 @@ fn console(path: &Path) -> String {
     String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into_owned()
 }
 
-/// The lines the guest command wrote, without the init's prefix.
+/// The lines the guest command wrote, without the init's prefix, read from the console without
+/// kernel records, so a line a kernel message was written into reads whole.
 fn guest_lines(console: &str) -> Vec<String> {
-    console
+    spindle_target::console::without_kernel_records(console)
+        .text()
         .lines()
         .filter_map(|line| line.trim_end_matches('\r').strip_prefix(GUEST_OUTPUT))
         .map(str::to_owned)
         .collect()
+}
+
+#[test]
+fn a_guest_line_cut_by_a_kernel_record_reads_whole() {
+    let console = "\
+spindle-init: eth0 10.77.0.8/24
+guest| [    6.041287] net eth0: Unexpected TXQ (0) queue failure: -5
+cpus=2
+guest| mem_total_kib=270192
+";
+    assert_eq!(guest_lines(console), ["cpus=2", "mem_total_kib=270192"]);
 }
 
 fn finished(vm: &mut spindle_qemu::QemuInstance) -> Exit {
