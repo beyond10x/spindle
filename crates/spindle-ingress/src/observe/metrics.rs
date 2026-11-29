@@ -5,17 +5,18 @@
 //! Read when scraped, beside the host's thread where the listener has the host's [`Reader`], else
 //! on it: the request, external cause and refused bound command families from the [`Recorder`]
 //! (the external causes as the run's decider noted them, [`Recorder::answered`], the refused
-//! bound commands as each request's record lists them), the command, event, binding, timer and
-//! store families from the [`Counters`] the host holds per component ([`Reader::counters`]),
-//! the rows each entity holds as the host keeps them from its store's writes ([`Reader::rows`]),
+//! bound commands as each request's record lists them), the command, event, binding, timer,
+//! store and view families from the [`Counters`] the host holds per component
+//! ([`Reader::counters`]), the rows each entity holds as the host keeps them from its store's
+//! writes ([`Reader::rows`]),
 //! and how long each component's admission took, as the host kept it when it opened
 //! ([`Reader::admission_durations`]), so a scrape reads no store and never waits for a command.
 //! A reset empties the stores and leaves every count, so every counter stays monotonic; only
 //! `spindle_entity_rows` falls. A scrape counts nothing and is not recorded.
 //!
 //! A duration histogram has a bucket per bound of [`DURATION_BOUNDS_US`], in seconds, and `+Inf`,
-//! then `_sum` and `_count`. The command, decision and store histograms are kept by the host's
-//! counters, whose sum each sender of a frame keeps too (`HistogramValue::sum_us`).
+//! then `_sum` and `_count`. The command, decision, store and view read histograms are kept by
+//! the host's counters, whose sum each sender of a frame keeps too (`HistogramValue::sum_us`).
 //!
 //! A series is written only once something was counted in it, and from then on, since no count
 //! falls (`story:metrics-observed-series`): a labelled counter or histogram from its first count,
@@ -62,7 +63,7 @@ pub(crate) struct Family {
 
 /// Every family the metrics expose, in the order `ess/fixtures/observe/metrics/families.json`
 /// lists them; a unit test holds the two equal.
-pub(crate) const FAMILIES: [Family; 22] = [
+pub(crate) const FAMILIES: [Family; 25] = [
     Family {
         name: "spindle_http_requests_total",
         kind: "counter",
@@ -222,6 +223,35 @@ pub(crate) const FAMILIES: [Family; 22] = [
         unit: "none",
         labels: &[],
         summary: "Resets of the run's stores through POST /api/reset.",
+    },
+    Family {
+        name: "spindle_view_reads_total",
+        kind: "counter",
+        level: "view",
+        unit: "none",
+        labels: &["component", "domain", "kind", "name", "result"],
+        summary: "Reads of a view, counted on the component that owns its source, by component, \
+                  domain, kind view and name, and result: answered, or refused once the view was \
+                  found; a read of a view the run does not have is not counted.",
+    },
+    Family {
+        name: "spindle_view_read_duration_seconds",
+        kind: "histogram",
+        level: "view",
+        unit: "seconds",
+        labels: &["component", "domain", "kind", "name"],
+        summary: "How long each read of a view took, answered or refused, one sample per read \
+                  counted by spindle_view_reads_total, by component, domain, kind view and name.",
+    },
+    Family {
+        name: "spindle_view_rows_returned_total",
+        kind: "counter",
+        level: "view",
+        unit: "rows",
+        labels: &["component", "domain", "kind", "name"],
+        summary: "Rows the answered reads of a view returned, the rows of each page and not its \
+                  total, a one-row read 1 when found and 0 when absent, by component, domain, \
+                  kind view and name.",
     },
     Family {
         name: "spindle_external_causes_total",
@@ -773,6 +803,24 @@ fn counted(samples: &mut Samples, component: &str, counters: &Counters) {
                 },
                 vec![component, domain.as_str(), op.kind(), name.as_str()],
             ),
+            Key::ViewReads { domain, view, read } => (
+                "spindle_view_reads_total",
+                vec![
+                    component,
+                    domain.as_str(),
+                    "view",
+                    view.as_str(),
+                    read.as_str(),
+                ],
+            ),
+            Key::ViewDuration { domain, view } => (
+                "spindle_view_read_duration_seconds",
+                vec![component, domain.as_str(), "view", view.as_str()],
+            ),
+            Key::RowsReturned { domain, view } => (
+                "spindle_view_rows_returned_total",
+                vec![component, domain.as_str(), "view", view.as_str()],
+            ),
         };
         samples.add(family, &labels, value);
     }
@@ -842,7 +890,7 @@ mod tests {
 
     /// The labels an aggregated scrape keeps, each with what its values are: a new label of a
     /// family is one of these or of [`SPECIFIED_LABELS`](super::SPECIFIED_LABELS).
-    const KEPT_LABELS: [&str; 13] = [
+    const KEPT_LABELS: [&str; 14] = [
         // The nine methods RFC 9110 registers and `other`.
         "method",
         // `command`, `view` or `console` of a request, empty unrouted; `command`, `entity` or
@@ -871,6 +919,8 @@ mod tests {
         "counted",
         // per-command, aggregated.
         "mode",
+        // answered, refused (story:view-read-families).
+        "result",
     ];
 
     /// story:metrics-series-bounded: in the aggregated mode every label whose value comes from
@@ -941,6 +991,11 @@ mod tests {
             r#"spindle_store_append_duration_seconds_count{component="component-value",domain="",kind="kind-value",name=""} 26"#,
             // story:admission-durations: `component` is kept.
             r#"spindle_admission_duration_seconds{component="component-value"} 4"#,
+            // story:view-read-families: `domain` and `name` come from the specification,
+            // `result` is kept.
+            r#"spindle_view_reads_total{component="component-value",domain="",kind="kind-value",name="",result="result-value"} 4"#,
+            r#"spindle_view_read_duration_seconds_count{component="component-value",domain="",kind="kind-value",name=""} 26"#,
+            r#"spindle_view_rows_returned_total{component="component-value",domain="",kind="kind-value",name=""} 4"#,
         ] {
             assert!(text.lines().any(|held| held == line), "{line}:\n{text}");
         }

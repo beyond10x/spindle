@@ -266,3 +266,142 @@ fn a_list_of_an_undeclared_view_is_no_view() {
         );
     });
 }
+
+/// The component of the views fixture, which owns every view of it.
+const BOARD: &str = "board";
+
+/// The value of the counter `name` of the board's counters; a test failure where the catalogue
+/// has no such counter.
+fn board_counter(host: &Host, name: &str) -> u64 {
+    host.counters(BOARD)
+        .expect("the board runs")
+        .value(name)
+        .unwrap_or_else(|| panic!("the board catalogues no counter {name}"))
+}
+
+/// The reads of `TasksTitled` with the result `result`: the counter
+/// `spindle_view_reads_total{...,name="tasks.board.TasksTitled",result}` exposes.
+fn titled_reads(host: &Host, result: &str) -> u64 {
+    board_counter(host, &format!("view.tasks.board.TasksTitled.{result}"))
+}
+
+/// The observations of `TasksTitled`'s read histogram: its `_count`.
+fn titled_timed(host: &Host) -> u64 {
+    host.counters(BOARD)
+        .expect("the board runs")
+        .histogram("view.tasks.board.TasksTitled.duration_us")
+        .expect("the board catalogues the read histogram of TasksTitled")
+        .counts
+        .iter()
+        .sum()
+}
+
+/// story:view-read-families: a read of `TasksTitled` without its required `wanted` is refused
+/// after the view is found, and counted as refused, not answered.
+#[test]
+fn a_refused_view_read_is_counted_as_refused() {
+    on_every_store(|store, host| {
+        assert!(
+            matches!(
+                host.list("tasks.board.TasksTitled"),
+                Err(HostError::Parameters { .. })
+            ),
+            "{store}: a read without `wanted` is refused"
+        );
+        assert_eq!(titled_reads(host, "refused"), 1, "{store}");
+        assert_eq!(titled_reads(host, "answered"), 0, "{store}");
+        assert_eq!(
+            host.counters(BOARD).expect("the board runs").uncatalogued(),
+            0,
+            "{store}"
+        );
+    });
+}
+
+/// story:view-read-families: the refused read leaves the rows returned as the answered reads
+/// before it left them, while the refused series rises by 1.
+#[test]
+fn a_refused_view_read_adds_no_rows() {
+    on_every_store(|store, host| {
+        open(host, "t1", "Chores", "2026-02-01T00:00:00Z");
+        open(host, "t2", "Chores", "2026-02-01T00:00:01Z");
+        let rows = host
+            .list_with(
+                "tasks.board.TasksTitled",
+                &object(json!({"wanted": "Chores"})),
+            )
+            .unwrap_or_else(|error| panic!("{store}: the titled view is answered: {error}"));
+        assert_eq!(ids(&rows), ["t1", "t2"], "{store}");
+        let rows_before = board_counter(host, "view.tasks.board.TasksTitled.rows_returned");
+        assert_eq!(rows_before, 2, "{store}");
+        let refused_before = titled_reads(host, "refused");
+        assert!(host.list("tasks.board.TasksTitled").is_err(), "{store}");
+        assert_eq!(
+            board_counter(host, "view.tasks.board.TasksTitled.rows_returned"),
+            rows_before,
+            "{store}"
+        );
+        assert_eq!(titled_reads(host, "refused"), refused_before + 1, "{store}");
+    });
+}
+
+/// story:view-read-families: the refused read is timed: the read histogram of `TasksTitled`
+/// counts it.
+#[test]
+fn a_refused_view_read_is_timed() {
+    on_every_store(|store, host| {
+        let before = titled_timed(host);
+        assert!(host.list("tasks.board.TasksTitled").is_err(), "{store}");
+        assert_eq!(titled_timed(host), before + 1, "{store}");
+    });
+}
+
+/// Every counter and histogram of the board whose name starts with `view.`, with its value
+/// (a histogram's `_count`), and the board's uncatalogued records.
+fn view_series(host: &Host) -> (Vec<(String, u64)>, u64) {
+    let counters = host.counters(BOARD).expect("the board runs");
+    let snapshot = counters.snapshot();
+    let mut series = snapshot
+        .counters
+        .into_iter()
+        .map(|counter| (counter.name, counter.value))
+        .chain(
+            snapshot
+                .histograms
+                .into_iter()
+                .map(|histogram| (histogram.name, histogram.counts.iter().sum())),
+        )
+        .filter(|(name, _)| name.starts_with("view."))
+        .collect::<Vec<_>>();
+    series.sort();
+    (series, counters.uncatalogued())
+}
+
+/// story:view-read-families: a `Host::list` and a `Host::view` of a view the host does not have
+/// answer `NoView`, and no view series of any view moves, nor is either read taken as
+/// uncatalogued.
+#[test]
+fn a_read_of_an_undeclared_view_adds_to_no_series() {
+    on_every_store(|store, host| {
+        open(host, "t1", "Chores", "2026-02-01T00:00:00Z");
+        host.list("tasks.board.AllTasks")
+            .unwrap_or_else(|error| panic!("{store}: the list reads: {error}"));
+        let before = view_series(host);
+        assert!(
+            before.0.len() >= 5 * 4,
+            "{store}: each of the five views has its series: {before:?}"
+        );
+        assert!(
+            matches!(host.list("tasks.board.Nothing"), Err(HostError::NoView(_))),
+            "{store}"
+        );
+        assert!(
+            matches!(
+                host.view("tasks.board.Nothing", &json!("t1")),
+                Err(HostError::NoView(_))
+            ),
+            "{store}"
+        );
+        assert_eq!(view_series(host), before, "{store}");
+    });
+}

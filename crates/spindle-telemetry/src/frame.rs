@@ -35,9 +35,11 @@ pub const RECENT_LIMIT: usize = 16;
 ///
 /// 1 MiB holds that with 600 histograms and 4,000 counters whose names are up to 64 bytes each
 /// (checked at compile time below, and against a built frame in this module's tests); a catalogue
-/// has two histograms per command it accepts, one per event and two per entity it owns, so that
-/// is, say, 200 commands with 100 events and 50 entities. A frame of a larger catalogue is
-/// dropped and counted by its sender, never cut.
+/// has two histograms per command it accepts, one per event, two per entity it owns and one per
+/// view whose source entity it owns, which also has three counters (its answered reads, its
+/// refused reads and the rows they returned), so that is, say, 180 commands with 100 events, 50
+/// entities and 40 views (checked below too). A frame of a larger catalogue is dropped and
+/// counted by its sender, never cut.
 pub const FRAME_LIMIT: usize = 1 << 20;
 
 /// The parts of [`FRAME_LIMIT`]'s derivation, each an upper bound in bytes.
@@ -49,6 +51,11 @@ mod sizing {
     pub const COUNTER: usize = 48 + NAME;
     pub const HISTOGRAMS: usize = 600;
     pub const COUNTERS: usize = 4_000;
+    // The example catalogue of the note: its commands, events, entities and views.
+    pub const COMMANDS: usize = 180;
+    pub const EVENTS: usize = 100;
+    pub const ENTITIES: usize = 50;
+    pub const VIEWS: usize = 40;
 }
 
 const _: () = assert!(
@@ -57,6 +64,13 @@ const _: () = assert!(
         + sizing::HISTOGRAMS * sizing::HISTOGRAM
         + sizing::COUNTERS * sizing::COUNTER
         <= FRAME_LIMIT
+);
+
+// The example catalogue's histograms: two per command, one per event, two per entity and one per
+// view.
+const _: () = assert!(
+    2 * sizing::COMMANDS + sizing::EVENTS + 2 * sizing::ENTITIES + sizing::VIEWS
+        <= sizing::HISTOGRAMS
 );
 
 /// One sample of one instance: `spindle.observe.Sample`.

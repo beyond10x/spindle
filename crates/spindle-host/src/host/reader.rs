@@ -9,12 +9,13 @@ use ess_compiler::EssIr;
 use ess_compiler::ir::ResolvedView;
 use serde_json::{Map, Value};
 use spindle_kernel::{Committed, Reading, StoreError};
-use spindle_telemetry::Counters;
-use spindle_timer::Clock;
+use spindle_telemetry::{Counters, Sink};
+use spindle_timer::{Clock, Instant};
 
 use super::rows::Shared;
 use super::{
-    Cursor, History, HistoryCursor, HostError, Listed, Page, Published, listing, owner_of, readable,
+    Cursor, History, HistoryCursor, HostError, Listed, Page, Published, listing, owner_of,
+    readable, viewed_by,
 };
 use crate::admission::Placements;
 
@@ -51,6 +52,8 @@ pub struct Reader {
 /// What a [`Reader`] reads of one component.
 pub(super) struct Read {
     pub(super) counters: Arc<Counters>,
+    /// What records into [`Read::counters`]: the component's view reads ([`Sink::viewed`]).
+    pub(super) sink: Sink,
     pub(super) shared: Arc<Shared>,
 }
 
@@ -365,6 +368,10 @@ impl Reader {
     /// The rows [`Reader::list_with`] answers, and the total a view declaring
     /// `paging: {total: true}` answers beside them, as [`super::Host::listed_with`] answers both.
     ///
+    /// Each read, [`Reader::list`]'s and [`Reader::list_with`]'s among them, is counted once on
+    /// the counters of the component that owns the view's source, as
+    /// [`super::Host::listed_with`] counts it, however many positions it reads from.
+    ///
     /// # Errors
     /// As [`Reader::list_with`].
     pub fn listed_with(
@@ -372,6 +379,19 @@ impl Reader {
         view: &str,
         parameters: &Map<String, Value>,
     ) -> Result<Listed, HostError> {
+        let started = Instant::now();
+        let answer = self.list_of(view, parameters);
+        if let Some(read) = viewed_by(&self.ir, view, answer.as_ref().err())
+            .and_then(|owner| self.components.get(&owner))
+        {
+            let rows = answer.as_ref().ok().map(Listed::returned);
+            read.sink.viewed(view, rows, started);
+        }
+        answer
+    }
+
+    /// The rows [`Reader::listed_with`] answers, read without counting the read.
+    fn list_of(&self, view: &str, parameters: &Map<String, Value>) -> Result<Listed, HostError> {
         let listing = listing(&self.ir, self.clock.as_ref(), view, parameters)?;
         let read = read_from(&self.ir, listing.declared, listing.owner.clone())?;
         let readings = read

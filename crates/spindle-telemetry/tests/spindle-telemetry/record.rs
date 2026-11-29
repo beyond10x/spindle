@@ -579,3 +579,80 @@ fn a_store_call_without_a_sample_still_counts_as_store_time() {
     }
     assert_eq!(counters.uncatalogued(), 0);
 }
+
+/// One view read a [`Telemetry`] saw: the view, its result, its rows and its start.
+type SeenView = (String, &'static str, u64, Instant);
+
+/// What a [`Telemetry`] saw of each view read.
+#[derive(Default)]
+struct Views(Mutex<Vec<SeenView>>);
+
+impl Telemetry for Views {
+    fn record(&self, record: Record<'_>) {
+        if let Record::Viewed {
+            view,
+            read,
+            rows,
+            started,
+            ..
+        } = record
+        {
+            self.0.lock().expect("the records").push((
+                view.to_owned(),
+                read.as_str(),
+                rows,
+                started,
+            ));
+        }
+    }
+}
+
+/// story:view-read-families: `Sink::viewed` emits one `Record::Viewed` per read with the instant
+/// it started, answered with its rows or refused with none; the counters count it by result,
+/// time it either way, add only an answered read's rows, and take a view no catalogue entry of
+/// the component names as uncatalogued.
+#[test]
+fn a_view_read_is_recorded_with_its_start_and_counted_by_result() {
+    let loaded = spindle_spec::load(&rally()).expect("rally compiles");
+    let seen = Arc::new(Views::default());
+    let sink = Sink::new(seen.clone());
+    let started = Instant::now();
+    sink.viewed("rally.table.MatchState", Some(3), started);
+    sink.viewed("rally.table.MatchState", None, started);
+    assert_eq!(
+        *seen.0.lock().expect("the records"),
+        [
+            ("rally.table.MatchState".to_owned(), "answered", 3, started),
+            ("rally.table.MatchState".to_owned(), "refused", 0, started),
+        ]
+    );
+
+    let counters = table(&loaded.ir);
+    let sink = Sink::new(counters.clone());
+    sink.viewed("rally.table.MatchState", Some(3), started);
+    sink.viewed("rally.table.MatchState", None, started);
+    assert_eq!(
+        counters.value("view.rally.table.MatchState.answered"),
+        Some(1)
+    );
+    assert_eq!(
+        counters.value("view.rally.table.MatchState.refused"),
+        Some(1)
+    );
+    assert_eq!(
+        counters.value("view.rally.table.MatchState.rows_returned"),
+        Some(3)
+    );
+    let timed = counters
+        .histogram("view.rally.table.MatchState.duration_us")
+        .expect("the read histogram");
+    assert_eq!(timed.bounds, DURATION_BOUNDS_US);
+    assert_eq!(timed.counts.iter().sum::<u64>(), 2);
+    assert_eq!(counters.uncatalogued(), 0);
+    sink.viewed("rally.west.PlayerState", Some(1), started);
+    assert_eq!(
+        counters.uncatalogued(),
+        1,
+        "rally-table does not own the west player's view"
+    );
+}

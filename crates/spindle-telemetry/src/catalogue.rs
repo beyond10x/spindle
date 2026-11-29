@@ -7,14 +7,15 @@ use ess_compiler::EssIr;
 use ess_compiler::ir::{ResolvedFailure, ResolvedRefusalAction};
 use serde::Serialize;
 
-use crate::port::{Carried, Failure, Retried, StoreOp, Timed};
+use crate::port::{Carried, Failure, Retried, StoreOp, Timed, ViewRead};
 
 /// Every counter and histogram an instance of one component reports.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Catalogue {
     /// The component.
     pub component: String,
-    /// Its counters and histograms, in a stable order: commands, events, bindings, timers, store.
+    /// Its counters and histograms, in a stable order: commands, events, bindings, timers, store,
+    /// views.
     pub counters: Vec<Counter>,
 }
 
@@ -54,6 +55,8 @@ pub enum Source {
     Channel,
     /// The timer.
     Timer,
+    /// The host's view reads.
+    View,
 }
 
 /// What a counter counts.
@@ -132,6 +135,32 @@ pub enum Key {
         /// What the store did.
         op: StoreOp,
     },
+    /// `view.<View>.<answered|refused>`: the reads of a view whose source entity the component
+    /// owns, by what came of each ([`Record::Viewed`](crate::Record::Viewed)).
+    ViewReads {
+        /// The view's domain.
+        domain: String,
+        /// The view.
+        view: String,
+        /// What came of the read.
+        read: ViewRead,
+    },
+    /// `view.<View>.duration_us`: how long each read of the view took, answered or refused, in
+    /// microseconds.
+    ViewDuration {
+        /// The view's domain.
+        domain: String,
+        /// The view.
+        view: String,
+    },
+    /// `view.<View>.rows_returned`: the rows the view's answered reads returned, the rows of each
+    /// page and not its total.
+    RowsReturned {
+        /// The view's domain.
+        domain: String,
+        /// The view.
+        view: String,
+    },
 }
 
 impl fmt::Display for Kind {
@@ -150,6 +179,7 @@ impl fmt::Display for Source {
             Self::Store => "store",
             Self::Channel => "channel",
             Self::Timer => "timer",
+            Self::View => "view",
         })
     }
 }
@@ -162,7 +192,10 @@ impl fmt::Display for Source {
 /// the channel counters of each event binding that starts or ends at it, the retry counters of
 /// each `on_failure: retry` binding whose command it accepts, the timer counters of each periodic
 /// binding whose command it accepts, and the store counters where it owns an entity, with a read
-/// and an append histogram per entity it owns.
+/// and an append histogram per entity it owns, and, per view whose source entity it owns, a
+/// counter of answered and one of refused reads, one of the rows they returned and a read
+/// histogram: the component that owns a view's source is the one whose store the host reads it
+/// from.
 pub fn catalogue(ir: &EssIr, component: &str) -> Option<Catalogue> {
     let declared = ir
         .components()
@@ -302,6 +335,26 @@ pub fn catalogue(ir: &EssIr, component: &str) -> Option<Catalogue> {
             });
         }
     }
+    for view in ir
+        .views()
+        .values()
+        .filter(|view| declared.owns.contains(&ir.entity(&view.source).domain))
+    {
+        let domain = view.domain.name().to_string();
+        let name = view.name.to_string();
+        for read in ViewRead::ALL {
+            add(Key::ViewReads {
+                domain: domain.clone(),
+                view: name.clone(),
+                read,
+            });
+        }
+        add(Key::ViewDuration {
+            domain: domain.clone(),
+            view: name.clone(),
+        });
+        add(Key::RowsReturned { domain, view: name });
+    }
 
     Some(Catalogue {
         component: declared.name.as_str().to_owned(),
@@ -370,6 +423,21 @@ fn describe(key: &Key) -> (String, Kind, Source) {
             },
             Kind::Histogram,
             Source::Store,
+        ),
+        Key::ViewReads { view, read, .. } => (
+            format!("view.{view}.{}", read.as_str()),
+            Kind::Counter,
+            Source::View,
+        ),
+        Key::ViewDuration { view, .. } => (
+            format!("view.{view}.duration_us"),
+            Kind::Histogram,
+            Source::View,
+        ),
+        Key::RowsReturned { view, .. } => (
+            format!("view.{view}.rows_returned"),
+            Kind::Counter,
+            Source::View,
         ),
     }
 }
