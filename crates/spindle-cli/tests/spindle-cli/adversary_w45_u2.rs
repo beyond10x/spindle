@@ -336,17 +336,20 @@ fn link_within_is_ignored_without_component() {
 
 /// "Runs one component of any specification": `served-http-cause`, whose one component's
 /// external cause the environment binds to an `[http.<name>]` call, is served by `run` on an
-/// environment with `channel = in-process`. The same component under `run --component`, on the
-/// same document with `channel = tcp`, does not run split yet: that is
-/// `story:run-component-answers-external-causes`. Until then the refusal is named, as the `run`
-/// help names it: exit 1 before listening, stderr naming the external cause and that
-/// `run --component` answers no external cause.
+/// environment with `channel = in-process`, and runs split under `run --component` on the same
+/// document with `channel = tcp` (`story:run-component-answers-external-causes`): each on a stub
+/// desk of its own answering `{"holds": true}`, one `probe.approval.Ask` sent to the split
+/// `probe`'s ingress is answered with the status and the outcome `approved` the served run
+/// answers to the same request, and the split's desk received exactly one `spindle-external/1`
+/// request, for `external.probe.approval.Ask.approved`.
 #[test]
 fn a_cause_bound_to_an_http_call_runs_split() {
+    use super::split_causes::{Desk, ask};
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
     let base = std::fs::read_to_string(root().join(PROCESSES)).expect("the environment");
-    let desk = "127.0.0.1:9";
-    let document = |channel: &str| {
+    let served_desk = Desk::start(200);
+    let split_desk = Desk::start(200);
+    let document = |channel: &str, desk: &Desk| {
         let mut text = base
             .lines()
             .filter(|line| !line.starts_with("\"external.*\""))
@@ -362,14 +365,15 @@ fn a_cause_bound_to_an_http_call_runs_split() {
         text.push_str(&format!(
             "\n\"external.probe.approval.Ask.approved\" = [\"approval-desk\"]\n\
              \"external.*\" = [\"operator-prompt\"]\n\n[http.approval-desk]\nmethod = \"POST\"\n\
-             url = \"http://{desk}/decide\"\ntimeout_ms = 1000\n"
+             url = \"{}\"\ntimeout_ms = 1000\n",
+            desk.url()
         ));
         text
     };
     let served_environment = dir.path().join("served.toml");
     let split_environment = dir.path().join("split.toml");
-    std::fs::write(&served_environment, document("in-process")).expect("written");
-    std::fs::write(&split_environment, document("tcp")).expect("written");
+    std::fs::write(&served_environment, document("in-process", &served_desk)).expect("written");
+    std::fs::write(&split_environment, document("tcp", &split_desk)).expect("written");
 
     let served = start(spindle(
         &[
@@ -383,40 +387,43 @@ fn a_cause_bound_to_an_http_call_runs_split() {
         &[],
     ));
     let line = served.first_line(START_WITHIN);
-    assert!(
-        line.get("listening").is_some(),
-        "the served run listens: {line}"
+    let served_address = line["listening"]
+        .as_str()
+        .and_then(|address| address.parse().ok())
+        .unwrap_or_else(|| panic!("the served run listens: {line}"));
+    let (served_status, served_answer) = ask(served_address, None);
+    assert_eq!(
+        served_answer["outcome"], "approved",
+        "the served run approves: {served_status} {served_answer}"
     );
 
     let ingress = free_ingress();
-    let mut split = start(component(
+    let split = start(component(
         HTTP_CAUSE,
         split_environment.to_str().expect("UTF-8"),
         "probe",
         "127.0.0.1:0".parse().expect("an address"),
         &ingress_variables(ingress),
     ));
-    assert_eq!(
-        split.ended(START_WITHIN),
-        Some(1),
-        "run --component probe refuses its external cause; stdout:\n{}\nstderr:\n{}",
-        split.out(),
+    let line = split.first_line(START_WITHIN);
+    assert!(
+        line.get("listening").is_some(),
+        "run --component probe listens: {line}; stderr:\n{}",
         split.err()
     );
-    for named in [
-        "external.probe.approval.Ask.approved",
-        "run --component answers no external cause",
-    ] {
-        assert!(
-            split.err().contains(named),
-            "the refusal names {named:?}:\n{}",
-            split.err()
-        );
-    }
-    assert!(
-        !split.out().contains("listening"),
-        "nothing listened: {}",
-        split.out()
+    let (status, answer) = ask(ingress, Some(TOKEN));
+    assert_eq!(
+        (status, &answer["outcome"]),
+        (served_status, &served_answer["outcome"]),
+        "the split probe answers as the served run: {answer}; stderr:\n{}",
+        split.err()
+    );
+    let received = split_desk.received();
+    assert_eq!(received.len(), 1, "exactly one request: {received:?}");
+    assert_eq!(received[0]["format"], "spindle-external/1", "{received:?}");
+    assert_eq!(
+        received[0]["capability"], "external.probe.approval.Ask.approved",
+        "{received:?}"
     );
 }
 

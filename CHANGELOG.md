@@ -21,6 +21,17 @@ are Spindle's releases.
 
 ### Changed
 
+- `run --component` answers a component's external causes as a served `run` answers them: a cause
+  the environment binds to an `[http.<name>]` call is asked of that call, and `--decisions`,
+  `--answer-default` and the environment's `[decisions]` table answer the others; before, it
+  refused every external cause and clap refused both flags beside `--component`. Only the calls
+  the component's own causes are bound to are checked and their secrets read. A cause nothing
+  answers exits 1 before listening, with the host's message, "this host answers no external
+  cause". `play --component` still refuses every external cause and a `[decisions]` table. The
+  `run` help says that a call blocks the component for up to its `timeout_ms`, at most 30 s, while
+  a peer waits at most 10 s for what its command led to there. `Host::component_deciding` opens a
+  component with a decider (`story:run-component-answers-external-causes`).
+
 - CI's `macOS` job runs its test lanes with `task check:macos` under cargo-nextest instead of four
   `cargo test` lines, which killed no test and bounded no step: the tests `.config/nextest.toml`'s
   `macos` profile selects (the eight in-process packages, `spindle-cli`'s `admit::`, `conform::`,

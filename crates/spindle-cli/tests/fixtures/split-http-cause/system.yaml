@@ -1,0 +1,32 @@
+format: ess/34
+system: probe
+version: v1
+summary: Requests an approval desk outside the model approves or not, beside a clerk that keeps notes and asks nobody.
+domains:
+  - probe.approval
+  - probe.clerk
+components:
+  - component: probe
+    summary: Holds approved requests for callers outside the process.
+    owns:
+      domains:
+        - probe.approval
+    accepts:
+      commands:
+        - probe.approval.Ask
+    publishes:
+      events:
+        - probe.approval.Approved
+    reached_by: network
+  - component: clerk
+    summary: Keeps notes for callers outside the process; no external cause.
+    owns:
+      domains:
+        - probe.clerk
+    accepts:
+      commands:
+        - probe.clerk.Note
+    publishes:
+      events:
+        - probe.clerk.Noted
+    reached_by: network

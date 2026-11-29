@@ -1012,9 +1012,10 @@ fn a_networked_component_without_an_ingress_is_named() {
 
 /// Every flag of `run` that `--component` refuses, with a value it would take (D3, D6): those
 /// only a served run reads, `--scenario`, `--state`, and those whose work a component run does
-/// not do (`--stdin`, `--decisions`, `--answer-default`, `--drop-retries`, `--clock`,
-/// `--mint-seed`).
-const REFUSED_WITH_COMPONENT: [&[&str]; 29] = [
+/// not do (`--stdin`, `--drop-retries`, `--clock`, `--mint-seed`). `--decisions` and
+/// `--answer-default` are taken: a component run answers its external causes as a served run
+/// does (`story:run-component-answers-external-causes`).
+const REFUSED_WITH_COMPONENT: [&[&str]; 27] = [
     &["--port", "0"],
     &["--state", "state"],
     &["--scenario", "scenario.yaml"],
@@ -1045,8 +1046,6 @@ const REFUSED_WITH_COMPONENT: [&[&str]; 29] = [
     &["--request-timeout", "5"],
     &["--log-format", "json"],
     &["--stdin"],
-    &["--decisions", "decisions.toml"],
-    &["--answer-default"],
     &["--drop-retries"],
     &["--clock", "2026-02-01T00:00:00Z"],
     &["--mint-seed", "1"],

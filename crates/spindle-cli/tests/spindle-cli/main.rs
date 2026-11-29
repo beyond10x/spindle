@@ -117,6 +117,7 @@ mod served_decisions;
 mod served_operations;
 mod served_world;
 mod spec_change;
+mod split_causes;
 mod state_lock;
 mod state_move;
 mod stdin_bindings;

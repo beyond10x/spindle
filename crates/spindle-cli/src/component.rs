@@ -38,6 +38,21 @@ pub(crate) struct Linking<'a> {
     pub listen: Option<SocketAddr>,
     /// How long the component waits, in all, for its peers to listen and to link to it.
     pub link_within: Duration,
+    /// Whether and from what the component's external causes are answered.
+    pub causes: Causes<'a>,
+}
+
+/// What answers a component's external causes.
+pub(crate) enum Causes<'a> {
+    /// None: `play --component` refuses every external cause and a `[decisions]` table.
+    Refused,
+    /// What a served `run` answers them from (`story:run-component-answers-external-causes`):
+    /// the `[http.<name>]` calls they are bound to, `--decisions` (`decisions`), the
+    /// environment's `[decisions]` file and `--answer-default`.
+    Answered {
+        decisions: Option<&'a Path>,
+        answer_default: bool,
+    },
 }
 
 /// The arguments of `play --component`.
@@ -67,8 +82,8 @@ struct Admitted {
     addresses: BTreeMap<String, SocketAddr>,
 }
 
-/// Refuses, naming each, the external causes `component` requires: a component run on its own
-/// answers none yet, from a call or otherwise (`story:run-component-answers-external-causes`).
+/// Refuses, naming each, the external causes `component` requires: `play --component` answers
+/// none, from a call or otherwise.
 fn refuse_external_causes(ir: &spindle_spec::EssIr, component: &str, command: &str) -> Result<()> {
     let causes = spindle_capability::derive(ir, Some(component))
         .unwrap_or_default()
@@ -90,11 +105,45 @@ fn refuse_external_causes(ir: &spindle_spec::EssIr, component: &str, command: &s
     Ok(())
 }
 
+/// The decider of `component`'s external causes, built as a served run builds its own
+/// ([`crate::answering`], [`crate::decisions::deciding`], no recorder) over the bindings the
+/// component is admitted with on `environment`, read from `path`: a call another component's
+/// cause is bound to is neither checked nor its secret read here. `None` where nothing answers a
+/// cause, and where the component is not admitted, which [`Host::component`] then reports.
+///
+/// # Errors
+/// As [`crate::answering`] refuses.
+fn answered(
+    ir: &spindle_spec::EssIr,
+    environment: &Environment,
+    path: &Path,
+    component: &str,
+    decisions: Option<&Path>,
+    answer_default: bool,
+) -> Result<Option<Box<dyn spindle_kernel::Decider + Send>>> {
+    let Some(requirements) = spindle_capability::derive(ir, Some(component)) else {
+        return Ok(None);
+    };
+    let spindle_capability::Admission::Admitted { bindings } =
+        spindle_capability::admit(&requirements, environment)
+    else {
+        return Ok(None);
+    };
+    let crate::Answering {
+        answers,
+        calls,
+        decides,
+    } = crate::answering(ir, environment, path, &bindings, decisions, answer_default)?;
+    Ok(decides.then(|| crate::decisions::deciding(&answers.calling(calls), None, None).boxed()))
+}
+
 /// Admits `linking.component` on its own on `clock`, as `command` (`play --component`,
 /// `run --component`) names itself; `Break` with the exit status where admission refused it.
 /// The host gives up waiting once `signalled` is set. Refused before anything listens: no address
-/// to listen on, a `[seed]` or `[decisions]` table, an external cause, and a peer without its
-/// address.
+/// to listen on, a `[seed]` table, a peer without its address, and where `linking.causes` is
+/// [`Causes::Refused`] a `[decisions]` table and an external cause. Where it is
+/// [`Causes::Answered`], the causes are answered as a served run answers them ([`answered`]); one
+/// nothing answers is refused by the host, opened without a decider.
 fn admit(
     linking: &Linking<'_>,
     clock: Arc<dyn Clock>,
@@ -111,10 +160,32 @@ fn admit(
     let parsed = Environment::parse(&text)
         .with_context(|| format!("in {}", linking.environment.display()))?;
     crate::refuse_seed(&parsed, linking.environment, command)?;
-    crate::refuse_decisions(&parsed, linking.environment, command)?;
-    refuse_external_causes(&loaded.ir, component, command)?;
+    let decider = match linking.causes {
+        Causes::Refused => {
+            crate::refuse_decisions(&parsed, linking.environment, command)?;
+            refuse_external_causes(&loaded.ir, component, command)?;
+            None
+        }
+        Causes::Answered {
+            decisions,
+            answer_default,
+        } => answered(
+            &loaded.ir,
+            &parsed,
+            linking.environment,
+            component,
+            decisions,
+            answer_default,
+        )?,
+    };
     let state = tempfile::tempdir().context("creating the state directory")?;
-    let mut host = match Host::component(loaded.ir, &parsed, clock, state.path(), component) {
+    let opened = match decider {
+        Some(decider) => {
+            Host::component_deciding(loaded.ir, &parsed, clock, state.path(), component, decider)
+        }
+        None => Host::component(loaded.ir, &parsed, clock, state.path(), component),
+    };
+    let mut host = match opened {
         Ok(host) => host,
         Err(HostError::Refused(refusal)) => {
             println!("{refusal}");

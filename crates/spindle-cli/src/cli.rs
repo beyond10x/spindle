@@ -324,10 +324,14 @@ pub enum Command {
     /// loopback address, refusing a request that does not carry the token in the setting
     /// `ingress_token` or whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`. Before
     /// anything listens, a peer without its variable exits 1 naming every such peer and variable,
-    /// a component reached over the network without `ingress` exits 1 naming
-    /// `SPINDLE_SETTING_INGRESS`, and a component with an external cause exits 1 naming each
-    /// cause: `run --component` answers no external cause, from an `[http.<name>]` call or
-    /// otherwise, where a served `run` of the whole specification does. It prints
+    /// and a component reached over the network without `ingress` exits 1 naming
+    /// `SPINDLE_SETTING_INGRESS`. The component's external causes are answered as a served `run`
+    /// answers them: by the `[http.<name>]` call a cause is bound to, then `--decisions`, the
+    /// environment's `[decisions]` file and `--answer-default` (above); only the calls the
+    /// component's own causes are bound to are checked and their secrets read, and a cause
+    /// nothing answers exits 1 before anything listens. A call blocks the component for up to its
+    /// `timeout_ms`, at most 30 s, while a peer waits at most 10 s for what its command led to
+    /// here: a peer that waits longer fails its request, or on a tick exits 1. It prints
     /// `{"component", "listening", "peers"}` once listening. A request waits until every link is
     /// up, and `GET /__spindle/ready` answers `503` with `"linking": true` until then; each
     /// command then runs with everything its events lead to on every process before it is
@@ -336,8 +340,8 @@ pub enum Command {
     /// host context read from the settings `host_context_<field>` as a served run reads them
     /// (above), and fires on the wall clock: a tick that ran is printed as such a line with
     /// `"cause": "tick"`, and one refused on stderr as every refusal is. Its state is kept in a
-    /// temporary directory removed when it ends, and an environment document with a `[seed]` or a
-    /// `[decisions]` table exits 1.
+    /// temporary directory removed when it ends, and an environment document with a `[seed]`
+    /// table exits 1.
     /// A link that closes, or a peer that breaks the link protocol, exits 1 naming the peer;
     /// SIGINT or SIGTERM exits 130 or 143. However it ends, a request still waiting, before or
     /// after the links are up, is answered `503`.
@@ -1197,9 +1201,9 @@ fn json_object(text: &str) -> Result<Map<String, Value>, String> {
 #[derive(Debug, clap::Args)]
 pub struct RunComponent {
     /// Run only this component, its event bindings carried over TCP (see above). Given with
-    /// `--state`, `--scenario`, `--stdin`, `--decisions`, `--answer-default`,
-    /// `--drop-retries`, `--clock`, `--mint-seed` or a flag only a served run reads but
-    /// `--console`, exits 2 before anything is loaded.
+    /// `--state`, `--scenario`, `--stdin`, `--drop-retries`, `--clock`, `--mint-seed` or a flag
+    /// only a served run reads but `--console`, exits 2 before anything is loaded; `--decisions`
+    /// and `--answer-default` answer its external causes as they answer a served run's.
     #[arg(
         long,
         env = "SPINDLE_COMPONENT",
@@ -1207,8 +1211,6 @@ pub struct RunComponent {
             "state",
             "scenario",
             "stdin",
-            "decisions",
-            "answer_default",
             "drop_retries",
             "clock",
             "mint_seed",
