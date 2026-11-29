@@ -241,12 +241,18 @@ fn adversary_a_reset_keeps_the_ticks() {
 }
 
 /// D6 against the dead-letter store: a served rally run with the setting and no match yet has its
-/// tick refused `no-such-match` once a second, by design (D6). Each refusal is also kept as a dead
-/// letter (`Host::attempt` keeps one for every refused command a tick invoked), so the run's
-/// dead-letter store, which `GET /api/dead-letters` answers and an operator replays, grows by one
-/// a second for as long as no match is open, on a durable store across restarts too.
+/// tick refused `no-such-match` once a second, by design (D6), and each refusal is kept as a dead
+/// letter, as `website/docs/concepts/components-and-bindings.md` says ("A command a periodic
+/// binding invoked is kept the same way, without an event") and spindle-host's
+/// `adv_w31_u8_a_refused_tick_is_kept_without_an_event_and_replayed_as_a_tick` asserts.
+///
+/// This case first asserted that refused ticks do not fill the dead-letter store (fewer than two
+/// after 3.5 s), since the next period retries a tick and the store grows by one a second while no
+/// match is open. That assertion was withdrawn: it contradicts the documented contract, which this
+/// story does not change. A later story decides whether refused ticks should fill the dead-letter
+/// store; until then this case holds the contract as documented.
 #[test]
-fn adversary_refused_ticks_do_not_fill_the_dead_letters() {
+fn adversary_a_refused_tick_is_kept_as_the_docs_say() {
     let served = served(&[(VARIABLE, "m1")]);
     std::thread::sleep(Duration::from_millis(3500));
     let (status, body) = call(served.address, "GET", "/api/dead-letters", None);
@@ -258,8 +264,12 @@ fn adversary_refused_ticks_do_not_fill_the_dead_letters() {
         .cloned()
         .unwrap_or_default();
     assert!(
-        letters.len() < 2,
-        "{} dead letters after 3.5 s of a run waiting for its first OpenMatch: {answer}",
-        letters.len()
+        !letters.is_empty(),
+        "no dead letter after 3.5 s of rally's tick refused before its first OpenMatch: {answer}"
     );
+    for letter in &letters {
+        assert_eq!(letter["command"], "rally.table.Tick", "{letter}");
+        assert_eq!(letter["outcome"], "no-such-match", "{letter}");
+        assert_eq!(letter["binding"], "tick", "{letter}");
+    }
 }
