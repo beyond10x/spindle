@@ -216,6 +216,10 @@ impl LogStore<PostgresEventStore> {
                 .map_err(|error| unreachable_hint(error, database))?
         };
         let mut store = LogStore::on(log, Arc::new(runtime), None)?;
+        store.on_server(Server {
+            database: database.clone(),
+            prefix,
+        });
         if let Some(leased) = leased {
             store.fenced(component, leased.token, place)?;
         }
@@ -1379,6 +1383,71 @@ const RELEASE: &str = "UPDATE {table} SET body = jsonb_set(body, '{until}', '0')
      WHERE tenant_id = $1 AND row_key = $2 AND (body->>'token')::bigint = $3::bigint \
      RETURNING (body->>'token')::bigint";
 
+/// The server a store's tables are on and their prefix: what a read of the feed that waited its
+/// bound asks whether a transaction older than the store's write still holds the feed back
+/// ([`Log::held_back`], `LogStore::published`).
+///
+/// Which transactions hold it back, settled from the server's behaviour: only a write
+/// transaction older than the write, one that took a transaction id before it, not any older
+/// transaction. eventlog's feed answers an event only where its `committed_xid` is below
+/// `pg_snapshot_xmin(pg_current_snapshot())`, and PostgreSQL takes a snapshot's xmin from the
+/// transaction ids of the transactions running on the whole server, every database included; a
+/// transaction takes one at its first write or row lock, so one that only read took none and
+/// holds no feed back however long it stays open
+/// (`postgres::a_feed_read_does_not_wait_for_an_older_read_only_transaction`), while one that
+/// wrote before the store's write holds it back until it ends
+/// (`postgres::a_feed_read_outlasts_its_bound_while_an_older_transaction_runs`). The question is
+/// eventlog's own predicate on the store's events up to the write.
+pub(crate) struct Server {
+    database: Database,
+    prefix: String,
+}
+
+impl Server {
+    /// Whether an event of the store's tables at or before `position`, above eventlog's
+    /// settlement floor, is one the feed withholds because a transaction older than it is still
+    /// open: asked on a connection of its own, made for the one statement and closed after it,
+    /// which waits at most [`HELD_WAIT`]. The connection is one beyond the store's pool, made at
+    /// most once per bound a read waits: where the server or the role's connection limit refuses
+    /// it, the read fails at its bound as it did before it asked, naming the refusal.
+    fn held_back(
+        &self,
+        runtime: &tokio::runtime::Runtime,
+        position: u64,
+    ) -> Result<bool, StoreError> {
+        let asked = |error: &dyn std::fmt::Display| {
+            StoreError::Backend(format!(
+                "the server was not asked whether an older transaction holds the feed back: \
+                 {error}"
+            ))
+        };
+        let client = session(&self.database, runtime).map_err(|error| asked(&error))?;
+        let (schema, prefix) = (&self.database.schema, &self.prefix);
+        let statement = format!(
+            "SET statement_timeout = {wait}; SELECT EXISTS (SELECT 1 FROM {schema}.{prefix}_events \
+             WHERE global_seq <= {position} AND global_seq > (SELECT COALESCE(MAX(settled_through), \
+             0) FROM {schema}.{prefix}_settlement_floor) \
+             AND committed_xid >= pg_snapshot_xmin(pg_current_snapshot()))",
+            wait = HELD_WAIT.as_millis()
+        );
+        let messages = runtime
+            .block_on(client.simple_query(&statement))
+            .map_err(|error| asked(&error))?;
+        let answer = messages.iter().find_map(|message| match message {
+            tokio_postgres::SimpleQueryMessage::Row(row) => Some(row.get(0)),
+            _ => None,
+        });
+        match answer {
+            Some(Some("t")) => Ok(true),
+            Some(Some("f")) => Ok(false),
+            _ => Err(asked(&"the server answered no row")),
+        }
+    }
+}
+
+/// The longest the question of [`Server::held_back`] waits for its statement.
+const HELD_WAIT: Duration = Duration::from_secs(5);
+
 /// The whole log, read only to scan a log holding writes that name no instances (marked so, or
 /// found in the entity's stream), at one snapshot taken once this component's appends in flight
 /// have committed ([`ConsistentTenantCapture`]). Unlike eventlog's feed, which hides a commit
@@ -1391,9 +1460,17 @@ impl Log for PostgresEventStore {
     /// into.
     const UNMARKED: bool = false;
 
-    /// eventlog's feed answers an event only once every transaction older than its append has
-    /// ended anywhere on the server, and no event after one it withholds.
+    /// eventlog's feed answers an event only once every write transaction older than its append
+    /// has ended anywhere on the server, and no event after one it withholds ([`Server`]).
     const WITHHOLDS: bool = true;
+
+    /// Asks the server on a connection of its own, made for the one statement ([`Server`]).
+    fn held_back(store: &LogStore<Self>, position: u64) -> Result<bool, StoreError> {
+        let server = store.server().ok_or_else(|| {
+            StoreError::Backend("the store names no server to ask about its feed".to_owned())
+        })?;
+        server.held_back(store.runtime(), position)
+    }
 
     fn each_event(
         &self,

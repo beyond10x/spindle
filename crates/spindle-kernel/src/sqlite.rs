@@ -174,9 +174,19 @@ mod sealed {
         const UNMARKED: bool;
 
         /// Whether the tenant's feed may withhold an event after its append committed
-        /// ([`super::LogStore::published`]): PostgreSQL's does while any transaction older than
-        /// the append is open on the server.
+        /// ([`super::LogStore::published`]): PostgreSQL's does while a write transaction older
+        /// than the append is open on the server.
         const WITHHOLDS: bool;
+
+        /// Whether a transaction older than the store's write at `position` still holds the
+        /// tenant's feed back there: what a read of a feed that withholds ([`Log::WITHHOLDS`])
+        /// asks once it waited its bound ([`super::LogStore::published`]).
+        ///
+        /// # Errors
+        /// [`StoreError::Backend`] when it cannot be asked.
+        fn held_back(store: &LogStore<Self>, position: u64) -> Result<bool, StoreError>
+        where
+            Self: Sized;
 
         /// Every event of `tenant`, in commit order, to `visit`, blocking on `runtime`.
         ///
@@ -231,6 +241,14 @@ pub struct LogStore<L> {
     /// How far the feed holds this store's own appends, shared with its reading handle where
     /// that reads through the same event store ([`LogStore::published`]).
     own: Arc<Own>,
+    /// How long a read of the feed waits for it to answer the store's own writes
+    /// ([`LogStore::feed_wait`]), shared with its reading handle once made.
+    wait: FeedWait,
+    /// The server a PostgreSQL store's tables are on, which a read of the feed that waited its
+    /// bound asks whether an older transaction holds the feed back ([`Log::held_back`]); set by
+    /// `PostgresStore::open`.
+    #[cfg(feature = "postgres")]
+    server: Option<Arc<crate::postgres::Server>>,
     /// How far this store read the stream [`DEAD_LETTERS`] for the ids it continues, and the
     /// greatest `after` of the [`CONTINUED`] events up to there ([`LogStore::offset_before`]).
     continued: (u64, u64),
@@ -415,6 +433,9 @@ impl<L: Log> LogStore<L> {
             origin: None,
             outcome: None,
             own: Arc::default(),
+            wait: FeedWait::default(),
+            #[cfg(feature = "postgres")]
+            server: None,
             continued: (0, 0),
             fence: None,
             #[cfg(feature = "postgres")]
@@ -440,6 +461,8 @@ impl<L: Log> LogStore<L> {
             origin: None,
             outcome: None,
             own: Arc::clone(&self.own),
+            wait: self.wait,
+            server: self.server.clone(),
             continued: (0, 0),
             fence: self.fence.clone(),
             #[cfg(feature = "postgres")]
@@ -457,6 +480,35 @@ impl<L: Log> LogStore<L> {
     #[cfg(feature = "postgres")]
     pub(crate) fn tenant(&self) -> &TenantId {
         &self.tenant
+    }
+
+    /// The runtime the store's calls block on.
+    #[cfg(feature = "postgres")]
+    pub(crate) fn runtime(&self) -> &tokio::runtime::Runtime {
+        &self.runtime
+    }
+
+    /// The server the store's tables are on, where it was opened on one ([`LogStore::on_server`]).
+    #[cfg(feature = "postgres")]
+    pub(crate) fn server(&self) -> Option<&crate::postgres::Server> {
+        self.server.as_deref()
+    }
+
+    /// Names the server the store's tables are on ([`Log::held_back`]).
+    #[cfg(feature = "postgres")]
+    pub(crate) fn on_server(&mut self, server: crate::postgres::Server) {
+        self.server = Some(Arc::new(server));
+    }
+
+    /// Sets how long a read of the feed waits for it to answer this store's own writes: `bound`
+    /// while no transaction older than the write holds the feed back, `ceiling` in all while one
+    /// does (at least `bound`); 30 s and 120 s unless set. A reading handle made after the call
+    /// waits as long; one made before keeps its wait.
+    pub fn feed_wait(&mut self, bound: std::time::Duration, ceiling: std::time::Duration) {
+        self.wait = FeedWait {
+            bound,
+            ceiling: ceiling.max(bound),
+        };
     }
 
     /// Every write from now on runs `fence` inside its own append transaction and lands only where
@@ -1208,9 +1260,14 @@ impl<L: Log> LogStore<L> {
     /// Returns once the tenant's feed answers every append this store, or the store its reading
     /// handle reads ([`LogStore::shared`]), committed before the call: what a read of the feed
     /// waits for, so that a writer reads back every event it committed. A feed that may withhold
-    /// a committed event ([`Log::WITHHOLDS`]: PostgreSQL's, while any transaction older than the
-    /// append is open anywhere on the server, and every event after one it withholds) is asked,
-    /// one event at a time, until it answers the last such append or [`PUBLISH_WAIT`] passed.
+    /// a committed event ([`Log::WITHHOLDS`]: PostgreSQL's, while a write transaction older than
+    /// the append is open anywhere on the server, and every event after one it withholds) is
+    /// asked, one event at a time, until it answers the last such append. Once the read waited
+    /// its bound ([`FeedWait`], [`PUBLISH_WAIT`] unless set) the server is asked whether an older
+    /// transaction still holds the feed back there ([`Log::held_back`]): while one does, the bound
+    /// counts again from that answer, up to the ceiling in all ([`PUBLISH_CEILING`]); where none
+    /// does, or the server does not answer, the read fails. A bulk write of another component on
+    /// the same server so delays the read and does not fail it.
     /// Where `stop` is given it is looked at after each ask the feed did not answer, and once it is
     /// set the wait is given up: `false`, where the feed answering the appends is `true`; a read
     /// that does not wait is never given up. A reader stopped at exit so leaves within one pause
@@ -1219,7 +1276,8 @@ impl<L: Log> LogStore<L> {
     ///
     /// # Errors
     /// [`StoreError::Backend`] when the feed cannot be read, or still withholds the append after
-    /// [`PUBLISH_WAIT`].
+    /// the bound with no older transaction holding it back, or after the ceiling; each names the
+    /// position, the time waited and whether an older transaction held it back.
     fn published(&self, stop: Option<&AtomicBool>) -> Result<bool, StoreError> {
         if !L::WITHHOLDS {
             return Ok(true);
@@ -1228,25 +1286,51 @@ impl<L: Log> LogStore<L> {
         if self.own.published.load(Ordering::SeqCst) >= committed {
             return Ok(true);
         }
+        let FeedWait { bound, ceiling } = self.wait;
+        let withheld = |after: std::time::Duration, why: &str| {
+            StoreError::Backend(format!(
+                "the feed still withholds this store's write at position {committed} after {} \
+                 s{why}",
+                after.as_secs_f64()
+            ))
+        };
         let started = std::time::Instant::now();
+        // When the server is asked next: once the read waited its bound, and a bound after each
+        // answer that an older transaction still holds the feed back.
+        let mut deadline = bound;
         let mut pause = std::time::Duration::from_millis(5);
         loop {
-            // The feed answers a prefix of the committed events, so it answers the one at
-            // `committed` where it answers any at or past it.
-            let page = self
-                .call(self.log.read_feed(&self.tenant, committed - 1, 1))
-                .map_err(backend)?;
-            if !page.events.is_empty() {
-                self.own.published.fetch_max(committed, Ordering::SeqCst);
+            if self.answers(committed)? {
                 return Ok(true);
             }
-            if started.elapsed() >= PUBLISH_WAIT {
-                return Err(StoreError::Backend(format!(
-                    "the feed still withholds this store's write at position {committed} after \
-                     {PUBLISH_WAIT:?}: PostgreSQL publishes an event only once every \
-                     transaction older than its write has ended, and one is still open on the \
-                     server (pg_stat_activity names it)"
-                )));
+            let waited = started.elapsed();
+            if waited >= ceiling {
+                return Err(withheld(
+                    ceiling,
+                    ": an older transaction held it back, still open on the server \
+                     (pg_stat_activity names it); PostgreSQL publishes an event only once every \
+                     write transaction older than its write has ended",
+                ));
+            }
+            if waited >= deadline {
+                match L::held_back(self, committed) {
+                    Ok(true) => deadline = waited + bound,
+                    // Nothing holds the write back any more, and nothing can again: the feed
+                    // answers it now or not at all.
+                    Ok(false) if self.answers(committed)? => return Ok(true),
+                    Ok(false) => {
+                        return Err(withheld(bound, ", and no older transaction held it back"));
+                    }
+                    Err(error) => {
+                        return Err(withheld(
+                            bound,
+                            &format!(
+                                ", and whether an older transaction held it back was not \
+                                 answered: {error}"
+                            ),
+                        ));
+                    }
+                }
             }
             // Only a read that has to wait is given up: one the feed answers is answered.
             if stop.is_some_and(|stop| stop.load(Ordering::SeqCst)) {
@@ -1256,15 +1340,54 @@ impl<L: Log> LogStore<L> {
             pause = (pause * 2).min(std::time::Duration::from_millis(100));
         }
     }
+
+    /// Whether the feed answers the store's write at `committed`, which it then records as
+    /// answered ([`LogStore::published`]). The feed answers a prefix of the committed events, so
+    /// it answers the one at `committed` where it answers any at or past it.
+    fn answers(&self, committed: u64) -> Result<bool, StoreError> {
+        let page = self
+            .call(self.log.read_feed(&self.tenant, committed - 1, 1))
+            .map_err(backend)?;
+        if page.events.is_empty() {
+            return Ok(false);
+        }
+        self.own.published.fetch_max(committed, Ordering::SeqCst);
+        Ok(true)
+    }
 }
 
-/// How long a read of the feed waits for it to answer the store's own writes
+/// How long a read of the feed waits for it to answer the store's own writes while no older
+/// transaction holds the feed back, and between two asks of the server whether one does
 /// ([`LogStore::published`]): as long as a read of a reading handle waits for its turn
 /// (`TURN_WAIT`), three times eventlog's longest transaction of a store
 /// (`PoolOptions::transaction_timeout`, 10 s), so a transaction of any Spindle store on the same
-/// server delays the read and does not fail it, and a bulk write of another owner fails it only
-/// once it held the server that long.
+/// server delays the read and does not fail it.
 const PUBLISH_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The longest a read of the feed waits in all while a write transaction older than the store's
+/// write holds the feed back ([`LogStore::published`]): a bulk write of another component on the
+/// same server holds it back for as long as its transaction runs, and the store's write is
+/// committed, so the read waits for it rather than fail.
+const PUBLISH_CEILING: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How long a read of the feed waits for it to answer the store's own writes
+/// ([`LogStore::published`], [`LogStore::feed_wait`]).
+#[derive(Clone, Copy, Debug)]
+struct FeedWait {
+    /// [`PUBLISH_WAIT`]: the wait while no older transaction holds the feed back.
+    bound: std::time::Duration,
+    /// [`PUBLISH_CEILING`]: the wait in all while one does.
+    ceiling: std::time::Duration,
+}
+
+impl Default for FeedWait {
+    fn default() -> Self {
+        Self {
+            bound: PUBLISH_WAIT,
+            ceiling: PUBLISH_CEILING,
+        }
+    }
+}
 
 /// The reading handle of a store whose event store reads from any thread through a pool of its
 /// own: another [`LogStore`] on the same event store and runtime ([`LogStore::shared`]), and the
@@ -2300,6 +2423,11 @@ impl Log for SqliteEventStore {
     /// SQLite has one writer: an append is in the feed once it committed.
     const WITHHOLDS: bool = false;
 
+    /// Nothing holds a SQLite feed back.
+    fn held_back(_: &LogStore<Self>, _: u64) -> Result<bool, StoreError> {
+        Ok(false)
+    }
+
     fn each_event(
         &self,
         runtime: &tokio::runtime::Runtime,
@@ -2991,6 +3119,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use std::time::Duration;
+
     use crate::store::Sender;
 
     const TASK: &str = "a.Task";
@@ -3545,6 +3675,379 @@ mod tests {
             calls <= 8,
             "a scan of {INSTANCES} instances by the entity's stream made {calls} calls of the \
              event store"
+        );
+    }
+
+    /// A log whose feed withholds a committed write as PostgreSQL's does ([`Log::WITHHOLDS`]):
+    /// it answers nothing while `withheld` is set, and the feed of the SQLite store that holds
+    /// the write once it is not; it reports an older transaction holding the feed back while
+    /// `older` is set ([`Log::held_back`]). Nothing but the feed is asked of it.
+    struct Withholding {
+        feed: Arc<SqliteEventStore>,
+        withheld: Arc<AtomicBool>,
+        older: Arc<AtomicBool>,
+    }
+
+    /// The body of every call of a [`Withholding`] log but its feed's.
+    macro_rules! unasked {
+        () => {
+            unreachable!("only the feed of the stub log is read")
+        };
+    }
+
+    impl EventStore for Withholding {
+        fn append<'a>(
+            &'a self,
+            _: &'a StreamId,
+            _: Expected,
+            _: &'a [NewEvent],
+            _: &'a CommandMeta,
+        ) -> eventlog_core::BoxFuture<'a, Result<eventlog_core::AppendResult, EventLogError>>
+        {
+            unasked!()
+        }
+
+        fn recorded_claim<'a>(
+            &'a self,
+            _: &'a TenantId,
+            _: &'a eventlog_core::Claim,
+        ) -> eventlog_core::BoxFuture<
+            'a,
+            Result<Option<eventlog_core::ClaimedCommand>, EventLogError>,
+        > {
+            unasked!()
+        }
+
+        fn recorded_command<'a>(
+            &'a self,
+            _: &'a StreamId,
+            _: &'a str,
+            _: &'a str,
+        ) -> eventlog_core::BoxFuture<'a, Result<Option<eventlog_core::AppendResult>, EventLogError>>
+        {
+            unasked!()
+        }
+
+        fn read_stream<'a>(
+            &'a self,
+            _: &'a StreamId,
+            _: u64,
+            _: usize,
+        ) -> eventlog_core::BoxFuture<'a, Result<eventlog_core::StreamSlice, EventLogError>>
+        {
+            unasked!()
+        }
+
+        fn stream_version<'a>(
+            &'a self,
+            _: &'a StreamId,
+        ) -> eventlog_core::BoxFuture<'a, Result<Option<u64>, EventLogError>> {
+            unasked!()
+        }
+
+        fn read_feed<'a>(
+            &'a self,
+            tenant: &'a TenantId,
+            after_position: u64,
+            limit: usize,
+        ) -> eventlog_core::BoxFuture<'a, Result<eventlog_core::FeedPage, EventLogError>> {
+            if self.withheld.load(Ordering::SeqCst) {
+                return Box::pin(async move {
+                    Ok(eventlog_core::FeedPage {
+                        events: Vec::new(),
+                        next_position: after_position,
+                        has_more: false,
+                    })
+                });
+            }
+            self.feed.read_feed(tenant, after_position, limit)
+        }
+
+        fn redact<'a>(
+            &'a self,
+            _: &'a StreamId,
+            _: u64,
+            _: &'a str,
+        ) -> eventlog_core::BoxFuture<'a, Result<RecordedEvent, EventLogError>> {
+            unasked!()
+        }
+
+        fn save_snapshot<'a>(
+            &'a self,
+            _: &'a StreamId,
+            _: &'a eventlog_core::Snapshot,
+        ) -> eventlog_core::BoxFuture<'a, Result<(), EventLogError>> {
+            unasked!()
+        }
+
+        fn load_snapshot<'a>(
+            &'a self,
+            _: &'a StreamId,
+        ) -> eventlog_core::BoxFuture<'a, Result<Option<eventlog_core::Snapshot>, EventLogError>>
+        {
+            unasked!()
+        }
+
+        fn forget_tenant<'a>(
+            &'a self,
+            _: &'a TenantId,
+        ) -> eventlog_core::BoxFuture<'a, Result<(), EventLogError>> {
+            unasked!()
+        }
+
+        fn append_guarded<'a>(
+            &'a self,
+            _: &'a StreamId,
+            _: Expected,
+            _: &'a [NewEvent],
+            _: &'a CommandMeta,
+            _: Arc<dyn Guard>,
+        ) -> eventlog_core::BoxFuture<'a, Result<eventlog_core::AppendResult, EventLogError>>
+        {
+            unasked!()
+        }
+
+        fn create_projections(
+            &self,
+            _: Arc<dyn eventlog_core::Projector>,
+        ) -> eventlog_core::BoxFuture<'_, Result<(), EventLogError>> {
+            unasked!()
+        }
+
+        fn register_inline(
+            &self,
+            _: Arc<dyn eventlog_core::Projector>,
+        ) -> eventlog_core::BoxFuture<'_, Result<(), EventLogError>> {
+            unasked!()
+        }
+
+        fn is_inline<'a>(&'a self, _: &'a str) -> eventlog_core::BoxFuture<'a, bool> {
+            unasked!()
+        }
+
+        fn run_catch_up<'a>(
+            &'a self,
+            _: Arc<dyn eventlog_core::Projector>,
+            _: &'a TenantId,
+            _: usize,
+        ) -> eventlog_core::BoxFuture<'a, Result<eventlog_core::CatchUpProgress, EventLogError>>
+        {
+            unasked!()
+        }
+
+        fn rebuild_projection<'a>(
+            &'a self,
+            _: Arc<dyn eventlog_core::Projector>,
+            _: &'a TenantId,
+        ) -> eventlog_core::BoxFuture<'a, Result<u64, EventLogError>> {
+            unasked!()
+        }
+
+        fn projection_get<'a>(
+            &'a self,
+            _: &'a eventlog_core::ProjectionSpec,
+            _: &'a TenantId,
+            _: &'a str,
+        ) -> eventlog_core::BoxFuture<'a, Result<Option<Value>, EventLogError>> {
+            unasked!()
+        }
+
+        fn projection_find<'a>(
+            &'a self,
+            _: &'a eventlog_core::ProjectionSpec,
+            _: &'a TenantId,
+            _: &'a str,
+            _: &'a str,
+            _: usize,
+        ) -> eventlog_core::BoxFuture<'a, Result<Vec<Value>, EventLogError>> {
+            unasked!()
+        }
+
+        fn projection_list<'a>(
+            &'a self,
+            _: &'a eventlog_core::ProjectionSpec,
+            _: &'a TenantId,
+            _: Option<&'a str>,
+            _: usize,
+        ) -> eventlog_core::BoxFuture<'a, Result<Vec<(String, Value)>, EventLogError>> {
+            unasked!()
+        }
+
+        fn stream_identity<'a>(
+            &'a self,
+            _: &'a TenantId,
+        ) -> eventlog_core::BoxFuture<'a, Result<String, EventLogError>> {
+            unasked!()
+        }
+
+        fn put_blob<'a>(
+            &'a self,
+            _: &'a TenantId,
+            _: &'a str,
+            _: &'a [u8],
+        ) -> eventlog_core::BoxFuture<'a, Result<(), EventLogError>> {
+            unasked!()
+        }
+
+        fn get_blob<'a>(
+            &'a self,
+            _: &'a TenantId,
+            _: &'a str,
+        ) -> eventlog_core::BoxFuture<'a, Result<Option<Vec<u8>>, EventLogError>> {
+            unasked!()
+        }
+
+        fn delete_blob<'a>(
+            &'a self,
+            _: &'a TenantId,
+            _: &'a str,
+        ) -> eventlog_core::BoxFuture<'a, Result<(), EventLogError>> {
+            unasked!()
+        }
+    }
+
+    impl AtomicEventStore for Withholding {
+        fn append_group_guarded<'a>(
+            &'a self,
+            _: &'a AppendGroup,
+            _: Arc<dyn Guard>,
+        ) -> eventlog_core::BoxFuture<'a, Result<AppendGroupResult, EventLogError>> {
+            unasked!()
+        }
+    }
+
+    impl Log for Withholding {
+        const UNMARKED: bool = false;
+        const WITHHOLDS: bool = true;
+
+        fn held_back(store: &LogStore<Self>, _: u64) -> Result<bool, StoreError> {
+            Ok(store.log.older.load(Ordering::SeqCst))
+        }
+
+        fn each_event(
+            &self,
+            _: &tokio::runtime::Runtime,
+            _: &TenantId,
+            _: &mut Visit<'_>,
+        ) -> Result<(), StoreError> {
+            unasked!()
+        }
+
+        fn reading(_: &LogStore<Self>) -> Option<Arc<dyn Reading>> {
+            None
+        }
+    }
+
+    /// A store on a [`Withholding`] log that committed one write, its feed waiting `bound` and
+    /// `ceiling` for it; the flag withholding the write and the one reporting an older
+    /// transaction, both set; and the write's feed position.
+    fn withholding(
+        bound: Duration,
+        ceiling: Duration,
+    ) -> (LogStore<Withholding>, Arc<AtomicBool>, Arc<AtomicBool>, u64) {
+        let mut written = store();
+        written
+            .commit(&change("a", None, "Open"))
+            .expect("the write lands");
+        let position = written.own.committed.load(Ordering::SeqCst);
+        assert!(position > 0, "the write has a feed position");
+        let withheld = Arc::new(AtomicBool::new(true));
+        let older = Arc::new(AtomicBool::new(true));
+        let mut store = LogStore::on(
+            Withholding {
+                feed: Arc::clone(&written.log),
+                withheld: Arc::clone(&withheld),
+                older: Arc::clone(&older),
+            },
+            Arc::clone(&written.runtime),
+            None,
+        )
+        .expect("the store on the stub log");
+        store.own.committed.store(position, Ordering::SeqCst);
+        store.feed_wait(bound, ceiling);
+        (store, withheld, older, position)
+    }
+
+    /// `story:feed-wait-under-load`: a read of the feed whose write an older transaction holds
+    /// back keeps waiting past its bound, and returns once that transaction ends and the feed
+    /// answers the write.
+    #[test]
+    fn a_feed_read_waits_while_an_older_transaction_is_open() {
+        let bound = Duration::from_millis(100);
+        let (store, withheld, older, _) = withholding(bound, Duration::from_secs(5));
+        let open = Duration::from_millis(400);
+        let started = std::time::Instant::now();
+        let closing = std::thread::spawn(move || {
+            std::thread::sleep(open);
+            // The transaction ends: the feed answers the write, and nothing holds it back.
+            withheld.store(false, Ordering::SeqCst);
+            older.store(false, Ordering::SeqCst);
+        });
+        let answered = store.published(None);
+        let waited = started.elapsed();
+        closing.join().expect("the older transaction ends");
+        assert!(
+            matches!(answered, Ok(true)),
+            "the read answers once the older transaction ended: {answered:?}"
+        );
+        assert!(
+            waited >= open,
+            "the read returned after {waited:?}, before the older transaction ended at {open:?}"
+        );
+    }
+
+    /// `story:feed-wait-under-load`: a read of the feed whose write an older transaction holds
+    /// back to the end fails at its ceiling, naming the position, the ceiling and the older
+    /// transaction.
+    #[test]
+    fn a_feed_read_fails_at_its_ceiling_while_an_older_transaction_stays_open() {
+        let (bound, ceiling) = (Duration::from_millis(50), Duration::from_millis(300));
+        let (store, _withheld, _older, position) = withholding(bound, ceiling);
+        let started = std::time::Instant::now();
+        let failed = store.published(None);
+        let waited = started.elapsed();
+        let Err(error) = failed else {
+            panic!("the read answered {failed:?} while the feed withholds the write");
+        };
+        let text = error.to_string();
+        for named in [
+            format!("position {position}"),
+            "after 0.3 s".to_owned(),
+            "an older transaction held it back".to_owned(),
+        ] {
+            assert!(text.contains(&named), "{named:?} is not in: {text}");
+        }
+        assert!(
+            waited >= ceiling,
+            "the read failed after {waited:?}, before its ceiling {ceiling:?}"
+        );
+    }
+
+    /// `story:feed-wait-under-load`: a read of the feed whose write no older transaction holds
+    /// back fails at its bound, as before, naming the position and the bound and saying no older
+    /// transaction held it back.
+    #[test]
+    fn a_feed_read_without_an_older_transaction_fails_at_its_bound() {
+        let (bound, ceiling) = (Duration::from_millis(100), Duration::from_secs(5));
+        let (store, _withheld, older, position) = withholding(bound, ceiling);
+        older.store(false, Ordering::SeqCst);
+        let started = std::time::Instant::now();
+        let failed = store.published(None);
+        let waited = started.elapsed();
+        let Err(error) = failed else {
+            panic!("the read answered {failed:?} while the feed withholds the write");
+        };
+        let text = error.to_string();
+        for named in [
+            format!("position {position}"),
+            "after 0.1 s".to_owned(),
+            "no older transaction held it back".to_owned(),
+        ] {
+            assert!(text.contains(&named), "{named:?} is not in: {text}");
+        }
+        assert!(
+            waited >= bound && waited < Duration::from_secs(1),
+            "the read failed after {waited:?}, not at its bound {bound:?}"
         );
     }
 }

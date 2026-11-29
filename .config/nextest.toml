@@ -14,6 +14,10 @@ postgres-heavy = { max-threads = 3 }
 test-threads = 8
 
 [[profile.postgres.overrides]]
+filter = "binary_id(=spindle-host::spindle-host) and test(=postgres::the_head_reads_no_event_of_a_long_log)"
+priority = 40
+
+[[profile.postgres.overrides]]
 filter = "binary_id(=spindle-kernel::spindle-kernel) and (test(=adversary_postgres_named::adv3_drawn_command_sequences_scan_as_sqlite_does) or test(=adversary_postgres_named::adv3_one_group_of_many_writes_lands_as_on_sqlite))"
 priority = 30
 test-group = "postgres-heavy"
