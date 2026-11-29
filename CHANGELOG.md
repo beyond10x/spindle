@@ -37,6 +37,12 @@ are Spindle's releases.
   default action and left the directory holding the database file and its WAL and shared-memory
   files, although the run prints that the state is removed when the run ends
   (`story:stdin-sigterm-cleanup-steady`).
+- A PostgreSQL feed read (`GET /api/events`, the events head, an egress lane's read) whose
+  store's own write an older write transaction on the server still holds back keeps waiting, up
+  to 120 s in all, instead of failing after 30 s; with no older transaction holding it back it
+  still fails after 30 s. The error names the position, the time waited and whether an older
+  transaction held it back. A transaction that only reads holds no feed back
+  (`story:feed-wait-under-load`).
 
 ## [0.32.0] - 2026-11-29
 

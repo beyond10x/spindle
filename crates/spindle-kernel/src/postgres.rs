@@ -1391,9 +1391,32 @@ impl Log for PostgresEventStore {
     /// into.
     const UNMARKED: bool = false;
 
-    /// eventlog's feed answers an event only once every transaction older than its append has
-    /// ended anywhere on the server, and no event after one it withholds.
+    /// eventlog's feed answers an event only once every write transaction older than its append
+    /// has ended anywhere on the server, and no event after one it withholds
+    /// ([`Log::held_back`]).
     const WITHHOLDS: bool = true;
+
+    /// Whether the store's write at `position` is in its stream, read through the store's own
+    /// pool ([`LogStore::kept`]): a committed write the stream holds and the feed withholds is one
+    /// an older write transaction holds back. The read takes a connection of the pool for one
+    /// statement, as every read does, and the reader holds none between its asks, so the store
+    /// opens no connection beyond its pool for it.
+    ///
+    /// Which transactions hold the feed back, settled from the server's behaviour: only a write
+    /// transaction older than the write, one that took a transaction id before it, not any
+    /// older transaction. eventlog's feed answers an event only where its `committed_xid` is
+    /// below `pg_snapshot_xmin(pg_current_snapshot())` (and every event before it is answered),
+    /// and PostgreSQL takes a snapshot's xmin from the transaction ids of the transactions
+    /// running on the whole server, every database included; a transaction takes one at its
+    /// first write or row lock, so one that only read took none and holds no feed back however
+    /// long it stays open
+    /// (`postgres::a_feed_read_does_not_wait_for_an_older_read_only_transaction`), while one
+    /// that wrote before the store's write holds it back until it ends
+    /// (`postgres::a_feed_read_outlasts_its_bound_while_an_older_transaction_runs`). The stream
+    /// read has no such predicate, so it answers the write once it committed.
+    fn held_back(store: &LogStore<Self>, position: u64) -> Result<bool, StoreError> {
+        store.kept(position)
+    }
 
     fn each_event(
         &self,
