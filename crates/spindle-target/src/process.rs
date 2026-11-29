@@ -112,8 +112,8 @@ impl ProcessLauncher {
     /// Hands the instance `instance_id` the bound listeners `listen`, for its peers' links, and
     /// `ingress`, for its ingress, so no other process can take their addresses before it serves
     /// them. The next [`launch`](Launcher::launch) of that instance takes them, whether it starts
-    /// it or not: the child gets `listen` on descriptor 3 and `ingress` on descriptor 4, named by
-    /// [`ENV_LISTEN_FD`] and [`ENV_INGRESS_FD`], and the launcher closes its own copies once the
+    /// it or not: the child gets `listen` on descriptor 3, named by [`ENV_LISTEN_FD`], and
+    /// `ingress`, when given, on descriptor 4, named by [`ENV_INGRESS_FD`], and the launcher closes its own copies once the
     /// child is spawned or the launch fails. Handing an instance listeners again replaces those
     /// not yet taken.
     pub fn hand(&mut self, instance_id: &str, listen: TcpListener, ingress: Option<TcpListener>) {
@@ -177,7 +177,8 @@ static TAKEN: Mutex<Vec<RawFd>> = Mutex::new(Vec::new());
 /// # Errors
 /// [`std::io::ErrorKind::InvalidInput`], naming the variable and the descriptor, when the value is
 /// not a descriptor above 2, when it is not open, already taken by an earlier call, or not a
-/// listening TCP socket, and, naming both addresses, when the socket listens elsewhere than at
+/// listening TCP socket (on Apple systems, which do not say whether a socket listens, not a
+/// stream socket), and, naming both addresses, when the socket listens elsewhere than at
 /// `planned`, the address the instance was given beside it.
 pub fn inherited_listener(
     variable: &str,
@@ -209,7 +210,7 @@ pub fn inherited_listener(
         .map_err(|error| refused(format!("descriptor {descriptor} is not open: {error}")))?;
     let listening = rustix::net::sockopt::socket_type(borrowed)
         .is_ok_and(|kind| kind == rustix::net::SocketType::STREAM)
-        && rustix::net::sockopt::socket_acceptconn(borrowed).unwrap_or(false);
+        && accepts_connections(borrowed);
     if !listening {
         return Err(refused(format!(
             "descriptor {descriptor} is not a listening stream socket"
@@ -231,6 +232,19 @@ pub fn inherited_listener(
         )));
     }
     Ok(Some(listener))
+}
+
+/// Whether the socket on `descriptor` listens (`SO_ACCEPTCONN`).
+#[cfg(not(target_vendor = "apple"))]
+fn accepts_connections(descriptor: BorrowedFd<'_>) -> bool {
+    rustix::net::sockopt::socket_acceptconn(descriptor).unwrap_or(false)
+}
+
+/// Apple systems declare `SO_ACCEPTCONN` but do not answer it, so a stream socket is taken as
+/// listening there; one that is not still fails on its address or at its first `accept`.
+#[cfg(target_vendor = "apple")]
+fn accepts_connections(_descriptor: BorrowedFd<'_>) -> bool {
+    true
 }
 
 impl Launcher for ProcessLauncher {

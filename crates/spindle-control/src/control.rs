@@ -91,6 +91,20 @@ pub enum ControlError {
         /// The setting.
         setting: &'static str,
     },
+    /// The placement needs more open descriptors than the control process may hold, even with its
+    /// soft limit raised to its hard limit: refused before any listener is bound.
+    #[error(
+        "a placement of {instances} instances needs {needed} open descriptors, more than the \
+         limit of {limit} (RLIMIT_NOFILE)"
+    )]
+    Descriptors {
+        /// The instances in the placement.
+        instances: usize,
+        /// The descriptors the control process needs to hold every planned listener at once.
+        needed: u64,
+        /// The limit on open descriptors.
+        limit: u64,
+    },
     /// The operating system refused.
     #[error("{what}: {source}")]
     Io {
@@ -167,6 +181,56 @@ fn held_address() -> Result<(TcpListener, SocketAddr), ControlError> {
         .map_err(io("binding a loopback port"))
 }
 
+/// Descriptors kept beside the planned listeners for the rest of the start: the telemetry socket,
+/// the server, the runtime, and the pipes, consoles and `/dev/null` of a launch.
+const DESCRIPTOR_RESERVE: u64 = 64;
+
+/// Raises this process's soft limit on open descriptors to its hard limit, then refuses a
+/// placement of `instances` whose `listeners`, all held at once from the plan until each
+/// instance's launch, do not fit under the limit beside the descriptors already open and
+/// [`DESCRIPTOR_RESERVE`]. Nothing is bound yet when it refuses.
+fn make_room_for(listeners: u64, instances: usize) -> Result<(), ControlError> {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let limit = getrlimit(Resource::Nofile);
+    if limit.current != limit.maximum {
+        // Best effort: Apple systems refuse an unlimited soft limit, and the check below then
+        // reads the soft limit left in place.
+        let _ = setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: limit.maximum,
+                maximum: limit.maximum,
+            },
+        );
+    }
+    let Some(limit) = getrlimit(Resource::Nofile).current else {
+        return Ok(());
+    };
+    let needed = open_descriptors()
+        .saturating_add(listeners)
+        .saturating_add(DESCRIPTOR_RESERVE);
+    if needed > limit {
+        return Err(ControlError::Descriptors {
+            instances,
+            needed,
+            limit,
+        });
+    }
+    Ok(())
+}
+
+/// How many descriptors this process holds open.
+fn open_descriptors() -> u64 {
+    let listed = if cfg!(target_os = "linux") {
+        "/proc/self/fd"
+    } else {
+        "/dev/fd"
+    };
+    std::fs::read_dir(listed).map_or(0, |entries| {
+        u64::try_from(entries.count()).unwrap_or(u64::MAX)
+    })
+}
+
 /// Where each view of `component` is served by its ingress: a `GET` route with no path variable.
 fn view_paths(ir: &EssIr, component: &str) -> BTreeMap<String, String> {
     let Ok(surface) = spindle_ingress::Surface::new(ir, &[component.to_owned()], None) else {
@@ -226,9 +290,8 @@ fn plan(
     placement: &PlacementDocument,
     components: &[crate::answer::Component],
 ) -> Result<Plan, ControlError> {
-    let mut planned = Vec::new();
-    let mut instances = Vec::new();
-    let mut views: ViewPaths = BTreeMap::new();
+    let mut listeners = 0u64;
+    let mut reached = BTreeMap::new();
     for entry in &placement.instances {
         if !components.iter().any(|known| known.name == entry.component) {
             return Err(ControlError::UnknownComponent {
@@ -244,6 +307,17 @@ fn plan(
                 });
             }
         }
+        let network = *reached
+            .entry(entry.component.as_str())
+            .or_insert_with(|| reached_over_the_network(ir, &entry.component));
+        listeners += 1 + u64::from(network);
+    }
+    make_room_for(listeners, placement.instances.len())?;
+
+    let mut planned = Vec::new();
+    let mut instances = Vec::new();
+    let mut views: ViewPaths = BTreeMap::new();
+    for entry in &placement.instances {
         let declared = placement
             .target(&entry.target)
             .expect("the placement document checks every instance's target");
@@ -256,7 +330,7 @@ fn plan(
         };
         let requirements =
             spindle_capability::derive(ir, Some(&entry.component)).unwrap_or_default();
-        let ingress = if reached_over_the_network(ir, &entry.component) {
+        let ingress = if reached[entry.component.as_str()] {
             views
                 .entry(entry.component.clone())
                 .or_insert_with(|| view_paths(ir, &entry.component));
@@ -302,6 +376,11 @@ impl Control {
     /// launcher refuses or fails, is not run: it is listed by [`Control::not_run`] and its state
     /// is `Refused` or `Exited`. This build launches on `Process` targets; an instance on another
     /// kind is not run.
+    ///
+    /// Every planned listener is held from the plan until its instance's launch, so before
+    /// planning this raises the process's soft limit on open descriptors to its hard limit, and
+    /// refuses ([`ControlError::Descriptors`]) a placement that still does not fit, before any
+    /// listener is bound.
     pub fn start(
         ir: EssIr,
         environment: Environment,

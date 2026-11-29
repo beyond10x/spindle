@@ -735,10 +735,12 @@ pub enum Command {
     /// token in the setting `ingress_token` (as `?t=` or `Authorization: Bearer`) or whose `Host` is
     /// not `127.0.0.1:<port>` or `localhost:<port>`; `ingress` without `ingress_token` exits 1.
     /// Where its launcher handed it the listeners already bound, `SPINDLE_LISTEN_FD` and
-    /// `SPINDLE_INGRESS_FD` name their descriptors (`deploy` sets both), and it serves its links
-    /// and its ingress on them instead of binding the addresses; a descriptor that is not a
-    /// listening socket at the address `--listen` or `ingress` gives exits 1 naming the descriptor
-    /// and both addresses.
+    /// `SPINDLE_INGRESS_FD` name their descriptors (`deploy` sets `SPINDLE_LISTEN_FD` for every
+    /// component and `SPINDLE_INGRESS_FD` for one reached over the network), and it serves its
+    /// links and its ingress on them instead of binding the addresses. A descriptor that is not a
+    /// listening socket exits 1 naming the descriptor and the planned address (`--listen` or
+    /// `ingress`); one that listens at another address exits 1 naming the descriptor and both
+    /// addresses.
     ///
     /// Play submits no seed and answers no external cause from a file: an environment document
     /// with a `[seed]` or a `[decisions]` table exits 1, with or without `--component`, before
