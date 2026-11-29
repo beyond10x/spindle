@@ -1,0 +1,410 @@
+//! The tick driver of every loop that fires periodic bindings: the served `run`, `run --component`
+//! and `play --component` (`story:periodic-bindings-in-run`). Each binding's host context is read
+//! from the settings `host_context_<field>`, its start and its due ticks go through the functions
+//! here, so the loops cannot drift apart.
+
+use std::fmt;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context as _, Result};
+use ess_compiler::ir::{ResolvedBody, ResolvedTypeRef};
+use ess_domain::types::Primitive;
+use serde_json::{Map, Value};
+use spindle_host::{Host, HostError, Report};
+use spindle_spec::EssIr;
+use spindle_target::{ENV_SETTING_PREFIX, env_name};
+
+/// The prefix of the setting that carries one host context field: `host_context_<field>`.
+pub(crate) const SETTING_PREFIX: &str = "host_context_";
+
+/// How deep a chain of newtypes is followed to its base type.
+const MAX_TYPE_DEPTH: usize = 64;
+
+/// The setting that carries the host context field `field`: `host_context_<field>`.
+pub(crate) fn setting(field: &str) -> String {
+    format!("{SETTING_PREFIX}{field}")
+}
+
+/// The variable the setting of the host context field `field` arrives in:
+/// `SPINDLE_SETTING_HOST_CONTEXT_<FIELD>`.
+pub(crate) fn variable(field: &str) -> String {
+    format!("{ENV_SETTING_PREFIX}{}", env_name(&setting(field)))
+}
+
+/// What a run is, as far as its periodic bindings go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// A served `run` on the system clock.
+    Served,
+    /// `run --component`.
+    Component,
+    /// `run --stdin`, or a run of a specification nothing in which requires `ingress.network`.
+    Stdin,
+    /// `run --scenario`.
+    Scenario,
+    /// `run --clock`: a manual clock.
+    Clock,
+}
+
+impl Mode {
+    /// The mode of a `run` given `--component`, `--stdin`, `--scenario` and `--clock` as these
+    /// say.
+    pub(crate) fn of(component: bool, stdin: bool, scenario: bool, clock: bool) -> Self {
+        if scenario {
+            Self::Scenario
+        } else if stdin {
+            Self::Stdin
+        } else if clock {
+            Self::Clock
+        } else if component {
+            Self::Component
+        } else {
+            Self::Served
+        }
+    }
+}
+
+/// Whether a run in `mode` starts its periodic bindings: only one on the wall clock, served or
+/// `--component`.
+pub(crate) fn starts_bindings(mode: Mode) -> bool {
+    matches!(mode, Mode::Served | Mode::Component)
+}
+
+/// Why a periodic binding has no host context: the field that has no value, and the variable it
+/// is read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Missing {
+    /// The binding.
+    pub binding: String,
+    /// The host context field without a value.
+    pub field: String,
+    /// The variable it is read from.
+    pub variable: String,
+    /// Where the variable is set but does not parse by the field's type: why.
+    pub unparsed: Option<String>,
+}
+
+impl fmt::Display for Missing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            binding,
+            field,
+            variable,
+            unparsed,
+        } = self;
+        let setting = setting(field);
+        match unparsed {
+            None => write!(
+                f,
+                "periodic binding {binding} is not started: its host context field {field} has no \
+                 value; give it in the setting {setting} ({variable})"
+            ),
+            Some(why) => write!(
+                f,
+                "periodic binding {binding} is not started: its host context field {field}, read \
+                 from the setting {setting} ({variable}), {why}"
+            ),
+        }
+    }
+}
+
+/// One periodic binding's host context: its fields by name, each value read from its setting.
+pub(crate) type Context = Map<String, Value>;
+
+/// The host context of each periodic binding of `ir`, by binding, in name order: one JSON object
+/// of its fields, each read through `lookup` from its variable ([`variable`]) and parsed by its
+/// type ([`field_value`]), or the first field that has no value or does not parse. An empty value
+/// counts as none.
+pub(crate) fn contexts(
+    ir: &EssIr,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Vec<(String, Result<Context, Missing>)> {
+    ir.bindings()
+        .values()
+        .filter_map(|binding| {
+            let periodic = binding.cause.periodic()?;
+            let name = binding.name.as_str().to_owned();
+            let mut context = Map::new();
+            for field in &periodic.context {
+                let variable = variable(&field.name);
+                let missing = |unparsed| Missing {
+                    binding: name.clone(),
+                    field: field.name.clone(),
+                    variable: variable.clone(),
+                    unparsed,
+                };
+                let Some(raw) = lookup(&variable).filter(|raw| !raw.is_empty()) else {
+                    return Some((name.clone(), Err(missing(None))));
+                };
+                match field_value(ir, &field.type_ref, &raw) {
+                    Ok(value) => {
+                        context.insert(field.name.clone(), value);
+                    }
+                    Err(error) => {
+                        return Some((name.clone(), Err(missing(Some(format!("{error:#}"))))));
+                    }
+                }
+            }
+            Some((name, Ok(context)))
+        })
+        .collect()
+}
+
+/// The value of one host context field of type `type_ref` given as `raw`: the text as given where
+/// the type is `String` underneath `Optional` and every newtype, else `raw` parsed as JSON.
+///
+/// # Errors
+/// `raw` that does not parse as JSON, for a field whose type is not `String`.
+pub(crate) fn field_value(ir: &EssIr, type_ref: &ResolvedTypeRef, raw: &str) -> Result<Value> {
+    if base(ir, type_ref) == Some(Primitive::String) {
+        return Ok(Value::String(raw.to_owned()));
+    }
+    serde_json::from_str(raw).context("does not parse as JSON")
+}
+
+/// The primitive `type_ref` is underneath `Optional` and every newtype; `None` for an enum, a
+/// struct, a list or anything else that is not a primitive.
+fn base(ir: &EssIr, type_ref: &ResolvedTypeRef) -> Option<Primitive> {
+    let mut current = type_ref.required();
+    for _ in 0..=MAX_TYPE_DEPTH {
+        match current {
+            ResolvedTypeRef::Primitive { name } => return Some(*name),
+            ResolvedTypeRef::Declared { name } => match &ir.named_type(name).body {
+                ResolvedBody::Newtype { of, .. } => current = of.required(),
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Starts the periodic binding `binding` of `host` at its clock's instant, with `context` as its
+/// host context.
+///
+/// # Errors
+/// As [`Host::start`].
+pub(crate) fn start(
+    host: &mut Host,
+    binding: &str,
+    context: Map<String, Value>,
+) -> Result<(), HostError> {
+    host.start(binding, context)
+}
+
+/// One periodic binding a run did not start, and the line that says why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NotStarted {
+    /// The binding.
+    pub binding: String,
+    /// The host context field without a value, where that is why.
+    pub missing: Option<Missing>,
+    /// The line that says why.
+    pub line: String,
+}
+
+/// Starts each periodic binding `host` hosts whose host context `lookup` gives in full
+/// ([`contexts`]); answers each it did not start, with why. A binding the IR declares that
+/// `host` does not host (another component's, in `run --component`) is left out.
+pub(crate) fn start_hosted(
+    host: &mut Host,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Vec<NotStarted> {
+    let hosted = host.periodic();
+    let mut not_started = Vec::new();
+    for (binding, context) in contexts(host.ir(), lookup) {
+        if !hosted.contains(&binding) {
+            continue;
+        }
+        let started = match context {
+            Ok(context) => start(host, &binding, context),
+            Err(missing) => {
+                not_started.push(NotStarted {
+                    binding,
+                    line: missing.to_string(),
+                    missing: Some(missing),
+                });
+                continue;
+            }
+        };
+        if let Err(error) = started {
+            not_started.push(NotStarted {
+                line: format!("periodic binding {binding} is not started: {error}"),
+                binding,
+                missing: None,
+            });
+        }
+    }
+    not_started
+}
+
+/// The setting `lookup` reads from this process's environment: the variable's value, where it is
+/// set and UTF-8.
+pub(crate) fn environment(variable: &str) -> Option<String> {
+    std::env::var(variable).ok()
+}
+
+/// Runs the ticks of `host` due at `now`, read from the clock the host was built with, and
+/// answers their report; `None` where no tick is due.
+///
+/// # Errors
+/// As [`Host::advance`].
+pub(crate) fn due(host: &mut Host, now: Instant) -> Result<Option<Report>, HostError> {
+    if host.next_deadline().is_some_and(|deadline| deadline <= now) {
+        host.advance().map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+/// How long a wall-clock loop may wait at `now` before it looks again: `poll`, or less where the
+/// next deadline, `deadline`, comes sooner; zero once it has passed.
+pub(crate) fn wait(deadline: Option<Instant>, now: Instant, poll: Duration) -> Duration {
+    deadline.map_or(poll, |deadline| {
+        deadline.saturating_duration_since(now).min(poll)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    use ess_compiler::ir::ResolvedTypeRef;
+    use ess_domain::types::Primitive;
+    use serde_json::json;
+
+    use super::{Mode, contexts, field_value, starts_bindings, wait};
+
+    const VARIABLE: &str = "SPINDLE_SETTING_HOST_CONTEXT_MATCH_ID";
+
+    fn rally() -> spindle_spec::EssIr {
+        spindle_spec::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/rally/ess"))
+            .expect("rally compiles")
+            .ir
+    }
+
+    /// The type rally's `tick` declares for its host context field `match_id`.
+    fn match_id_type(ir: &spindle_spec::EssIr) -> ResolvedTypeRef {
+        ir.bindings()
+            .values()
+            .find(|binding| binding.name.as_str() == "tick")
+            .and_then(|binding| binding.cause.periodic())
+            .and_then(|periodic| {
+                periodic
+                    .context
+                    .iter()
+                    .find(|field| field.name == "match_id")
+            })
+            .map(|field| field.type_ref.clone())
+            .expect("tick declares match_id")
+    }
+
+    /// story:periodic-bindings-in-run, D1 and D2: the setting gives `tick` its context; an empty
+    /// value or none names the binding, the field and the variable.
+    #[test]
+    fn a_context_is_read_from_settings() {
+        let ir = rally();
+        let given = contexts(&ir, |variable| {
+            (variable == VARIABLE).then(|| "m1".to_owned())
+        });
+        assert_eq!(given.len(), 1, "rally has one periodic binding: {given:?}");
+        let (binding, context) = &given[0];
+        assert_eq!(binding, "tick");
+        let context = context.as_ref().expect("tick has its context");
+        assert_eq!(json!(context), json!({"match_id": "m1"}));
+
+        for lookup in [Some(String::new()), None] {
+            let given = contexts(&ir, |_| lookup.clone());
+            assert_eq!(given.len(), 1);
+            let (binding, context) = &given[0];
+            assert_eq!(binding, "tick");
+            let missing = context.as_ref().expect_err("no value, no context");
+            assert_eq!(missing.binding, "tick");
+            assert_eq!(missing.field, "match_id");
+            assert_eq!(missing.variable, VARIABLE);
+            let line = missing.to_string();
+            for named in ["tick", "match_id", VARIABLE] {
+                assert!(line.contains(named), "{line:?} names {named}");
+            }
+        }
+    }
+
+    /// D1: a newtype of `String` resolves to `String`, and takes the value as given.
+    #[test]
+    fn a_newtype_of_string_takes_the_value_as_given() {
+        let ir = rally();
+        let match_id = match_id_type(&ir);
+        assert!(
+            matches!(match_id, ResolvedTypeRef::Declared { .. }),
+            "match_id is the declared rally.table.MatchId: {match_id:?}"
+        );
+        assert_eq!(
+            field_value(&ir, &match_id, "m1").expect("a MatchId"),
+            json!("m1")
+        );
+    }
+
+    /// D1: `String` takes the value as given, any other type parses it as JSON, and a value that
+    /// does not parse names the parse.
+    #[test]
+    fn a_value_is_parsed_by_its_field_type() {
+        let ir = rally();
+        let string = ResolvedTypeRef::Primitive {
+            name: Primitive::String,
+        };
+        let integer = ResolvedTypeRef::Primitive {
+            name: Primitive::Integer,
+        };
+        assert_eq!(
+            field_value(&ir, &string, "m1").expect("a String"),
+            json!("m1")
+        );
+        assert_eq!(
+            field_value(&ir, &integer, "3").expect("an Integer"),
+            json!(3)
+        );
+        let error = field_value(&ir, &integer, "three").expect_err("three is no JSON");
+        let said = format!("{error:#}");
+        assert!(
+            said.contains("does not parse as JSON") && said.contains("expected"),
+            "{said:?} names the parse"
+        );
+    }
+
+    /// D3: the wait is the smaller of the poll and the time to the next deadline, and zero once
+    /// the deadline has passed.
+    #[test]
+    fn the_wait_ends_at_the_next_deadline() {
+        let now = Instant::now();
+        let poll = Duration::from_millis(50);
+        assert_eq!(wait(None, now, poll), poll);
+        assert_eq!(wait(Some(now + Duration::from_secs(1)), now, poll), poll);
+        assert_eq!(
+            wait(Some(now + Duration::from_millis(20)), now, poll),
+            Duration::from_millis(20)
+        );
+        assert_eq!(wait(Some(now), now, poll), Duration::ZERO);
+        assert_eq!(
+            wait(Some(now), now + Duration::from_millis(5), poll),
+            Duration::ZERO
+        );
+    }
+
+    /// D5: only a wall-clock run starts its bindings.
+    #[test]
+    fn only_a_wall_clock_run_starts_bindings() {
+        assert!(starts_bindings(Mode::of(false, false, false, false)));
+        assert!(starts_bindings(Mode::of(true, false, false, false)));
+        assert_eq!(Mode::of(false, false, false, false), Mode::Served);
+        assert_eq!(Mode::of(true, false, false, false), Mode::Component);
+        for (mode, named) in [
+            (Mode::of(false, true, false, false), Mode::Stdin),
+            (Mode::of(false, false, true, false), Mode::Scenario),
+            (Mode::of(false, false, false, true), Mode::Clock),
+        ] {
+            assert_eq!(mode, named);
+            assert!(!starts_bindings(mode), "{mode:?} starts no binding");
+        }
+    }
+}

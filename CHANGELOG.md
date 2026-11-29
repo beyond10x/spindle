@@ -61,6 +61,19 @@ are Spindle's releases.
   143. The set-up `play --component` and `run --component` share is one set of functions in
   `component.rs` (`story:run-one-component`).
 
+- A served `run` and `run --component` fire the periodic bindings they host on the wall clock: the
+  served run starts each once its stores are open (a run standing by, once it leads), `run
+  --component` once every link is up. Each host context field a binding declares is read from the
+  setting `host_context_<field>` (`SPINDLE_SETTING_HOST_CONTEXT_<FIELD>`, a placement's instance
+  settings included): the text as given for a field whose type is `String` through its newtypes,
+  JSON for any other. A binding with a field unset, empty or not parsing is not started, and one
+  stderr line names the binding, the field and the variable; the run goes on. `run --component`
+  prints a tick that ran as a `{"ran", "cause": "tick", "outcome"}` line; a served run prints
+  nothing for it, and one stderr line for a refused tick. `--stdin`, `--scenario` and `--clock`
+  fire none, and a pending tick is not kept across a restart. The served loop, `run
+  --component` and `play --component` share one tick driver, `crates/spindle-cli/src/ticks.rs`
+  (`story:periodic-bindings-in-run`).
+
 ### Fixed
 
 - `deploy` no longer loses an instance to a port another process takes between the control

@@ -268,6 +268,18 @@ pub enum Command {
     /// refuses an `[egress]`. A reset stops the posting while it empties the stores and goes on
     /// with the events after it.
     ///
+    /// A served run on the system clock starts each periodic binding once its stores are open (a
+    /// run standing by, once it leads) and fires it on the wall clock, between two requests. Each
+    /// host context field a binding declares (`host.context_fields`) is read from the setting
+    /// `host_context_<field>`, the variable `SPINDLE_SETTING_HOST_CONTEXT_<FIELD>`: a field whose
+    /// type is `String`, through its newtypes, takes the value as given, any other parses it as
+    /// JSON. A binding with a field whose setting is unset, empty or does not parse is not started:
+    /// one line on stderr names the binding, the field and the variable, and the run goes on. A
+    /// tick that ran prints nothing; one its command refused prints one line on stderr naming the
+    /// binding and the refusal. A pending tick is not kept: a restart starts each binding again,
+    /// and a reset keeps them running. With `--stdin`, `--scenario` or `--clock` no periodic
+    /// binding fires.
+    ///
     /// `POST /api/reset` may carry a world as its JSON body, each key optional: `{"rows":
     /// [{"entity", "identity", "state", "fields"}], "decisions": {...}, "mint": <seed>, "clock":
     /// "<RFC 3339>"}`. Every
@@ -318,8 +330,12 @@ pub enum Command {
     /// up, and `GET /__spindle/ready` answers `503` with `"linking": true` until then; each
     /// command then runs with everything its events lead to on every process before it is
     /// answered, and each command it runs is printed as one JSON line, `{"ran", "cause",
-    /// "outcome"}`. No periodic binding fires. Its state is kept in a temporary directory removed
-    /// when it ends, and an environment document with a `[seed]` or a `[decisions]` table exits 1.
+    /// "outcome"}`. Each periodic binding the component hosts starts once every link is up, its
+    /// host context read from the settings `host_context_<field>` as a served run reads them
+    /// (above), and fires on the wall clock: a tick that ran is printed as such a line with
+    /// `"cause": "tick"`, and one refused on stderr as every refusal is. Its state is kept in a
+    /// temporary directory removed when it ends, and an environment document with a `[seed]` or a
+    /// `[decisions]` table exits 1.
     /// A link that closes, or a peer that breaks the link protocol, exits 1 naming the peer;
     /// SIGINT or SIGTERM exits 130 or 143. However it ends, a request still waiting, before or
     /// after the links are up, is answered `503`.
@@ -695,8 +711,8 @@ pub enum Command {
         /// where it stands; an instant before the clock's is refused `409` and moves nothing, and
         /// without `--clock` both answer `409`. A reset world's `"clock"` moves it as well. With
         /// `--scenario` (each replay's host; ESS's runner keeps its own clock for the document),
-        /// the clock stands at the instant for the whole run. No run fires a periodic binding, and
-        /// moving the clock fires none.
+        /// the clock stands at the instant for the whole run. A run on this clock fires no periodic
+        /// binding, and moving the clock fires none.
         #[arg(long, value_name = "RFC3339", value_parser = clock)]
         clock: Option<SystemTime>,
         /// Mint every identity and generated value from this seed, from the first command on:

@@ -25,7 +25,7 @@ use spindle_spec::EssIr;
 use crate::decisions::{self, Run};
 use crate::log;
 use crate::seed::Seeding;
-use crate::{REFUSED, SIGNAL_POLL, SIGNALLED, signals, stopping_on};
+use crate::{REFUSED, SIGNAL_POLL, SIGNALLED, signals, stopping_on, ticks};
 
 /// The components of `ir` that require `ingress.network` when each runs on its own.
 pub(crate) fn networked(ir: &EssIr) -> Vec<String> {
@@ -161,6 +161,10 @@ pub(crate) struct Serving<'a> {
     /// The environment's `[egress]`, checked and its calls resolved: each bound event is posted
     /// to its call beside the run's thread once the host is open ([`crate::egress`]).
     pub egress: Option<crate::egress::Plan>,
+    /// Whether the run starts the periodic bindings it hosts ([`ticks::starts_bindings`]): each
+    /// whose host context the settings `host_context_<field>` give in full starts once the host
+    /// opens, and fires on the wall clock (`story:periodic-bindings-in-run`).
+    pub ticking: bool,
 }
 
 /// The secret in the file `path` (`--trusted-caller-secret`), one trailing newline (`\n` or
@@ -292,6 +296,11 @@ fn carried(caller: &Caller) -> String {
 /// in that header beside the proxy's secret, `serving.proxy_secret` ([`Surface::proving_callers`]);
 /// the header's name and the secret's file, never a value, are printed on stderr before
 /// listening, and a name that is no HTTP field name stops the run.
+///
+/// Where `serving.ticking` holds, each periodic binding starts once the host opens, its host
+/// context read from the settings `host_context_<field>` ([`ticks::contexts`]), and one whose
+/// context is not given in full is named on stderr and not started; the ticks due run on this
+/// thread between two exchanges, and a refused one is named on stderr ([`ticked`]).
 ///
 /// With `serving.seed`, its entries are submitted once listening, on this thread, one before each
 /// wait for the next exchange, so a request never waits for the whole seed; while one is left the
@@ -578,6 +587,20 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
     for component in host.unrecorded() {
         log::info(crate::database::unrecorded(component)).write();
     }
+    // The periodic bindings start once the host opens: a run standing by opens it only once it
+    // leads, so only the leader ticks (`story:periodic-bindings-in-run`, D4).
+    if serving.ticking {
+        for not_started in ticks::start_hosted(&mut host, ticks::environment) {
+            let mut line =
+                log::warn(not_started.line).field("binding", not_started.binding.as_str());
+            if let Some(missing) = &not_started.missing {
+                line = line
+                    .field("field", missing.field.as_str())
+                    .field("variable", missing.variable.as_str());
+            }
+            line.write();
+        }
+    }
     // Each bound event is posted beside this thread; the cursors are saved on it, between two
     // exchanges and once more as the run ends (`story:event-egress-webhook`).
     let mut egress = serving
@@ -709,10 +732,21 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
                 continue;
             }
         }
+        // A tick due runs between two exchanges, never once the run drains (D5); the wait for
+        // the next exchange ends at the next tick's deadline.
+        if draining.is_none() {
+            match ticks::due(&mut host, Instant::now()) {
+                Ok(Some(report)) => ticked(&report),
+                Ok(None) => {}
+                Err(error) => {
+                    log::error(format!("a periodic tick did not complete: {error}")).write()
+                }
+            }
+        }
         let wait = if draining.is_some() || seeding.as_ref().is_some_and(Seeding::pending) {
             Duration::ZERO
         } else {
-            SIGNAL_POLL
+            ticks::wait(host.next_deadline(), Instant::now(), SIGNAL_POLL)
         };
         let Some(exchange) = listener.next(wait) else {
             match draining {
@@ -1060,6 +1094,40 @@ fn did_not_run(failed: &Failed, binding: &str, escalated: Option<&Escalated>) ->
         "{} did not run {} ({binding}), {fate}{attempts}{unkept}: {}",
         failed.component, failed.command, failed.error
     )
+}
+
+/// Writes what `report`, the ticks one turn of a served run ran, says went wrong: one line per
+/// command a tick invoked that its model refused, naming the binding and the refusal, and one per
+/// command a tick led to that did not run. A tick that ran writes nothing; its effect shows in the
+/// views and metrics (`story:periodic-bindings-in-run`, D6).
+fn ticked(report: &spindle_host::Report) {
+    for refused in &report.refused {
+        let Cause::Tick { binding } = &refused.cause else {
+            continue;
+        };
+        log::warn(format!(
+            "{} refused {} ({binding}) with {}: {}",
+            refused.component, refused.command, refused.outcome, refused.error.name
+        ))
+        .field("component", refused.component.as_str())
+        .field("command", refused.command.as_str())
+        .field("binding", binding.as_str())
+        .field("outcome", refused.outcome.as_str())
+        .field("error", refused.error.name.as_str())
+        .write();
+    }
+    for failed in &report.failed {
+        let binding = match &failed.cause {
+            Cause::Delivered { binding } | Cause::Tick { binding } => binding.as_str(),
+            Cause::Submitted => "the tick",
+        };
+        log::warn(did_not_run(failed, binding, None))
+            .field("component", failed.component.as_str())
+            .field("command", failed.command.as_str())
+            .field("binding", binding)
+            .field("error", failed.error.as_str())
+            .write();
+    }
 }
 
 /// The line a served run prints for `refused`, a command `binding` invoked that its model refused
