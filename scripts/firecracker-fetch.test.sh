@@ -171,6 +171,146 @@ if sh "$fetch" "$work/pins.short" "$out/short" >"$work/short.log" 2>&1; then
     fail "the fetch passed a pin line without a digest"
 fi
 
+# --- Adversary, wave 42 U2 (story:firecracker-vm-cases-measured) --------------------------------
+# Each case builds its own release and kernel under $work/adv: the cases above change $src.
+
+adv=$work/adv
+mkdir -p "$adv"
+
+# release <dir> <version> <text>: <dir>/firecracker-v<version>-x86_64.tgz, whose binary prints <text>.
+release() {
+    mkdir -p "$1/release-v$2-x86_64"
+    printf '#!/bin/sh\necho %s\n' "$3" >"$1/release-v$2-x86_64/firecracker-v$2-x86_64"
+    tar -czf "$1/firecracker-v$2-x86_64.tgz" -C "$1" "release-v$2-x86_64"
+}
+
+# adv_pins <file> <release tgz> <kernel>: a pin file naming both, each with its own digest.
+adv_pins() {
+    {
+        echo "firecracker file://$2 $(digest "$2")"
+        echo "vmlinux file://$3 $(digest "$3")"
+    } >"$1"
+}
+
+# A kernel whose URL ends in vmlinux: a fetch that passes leaves vmlinux reading as that kernel,
+# not a link to itself. (On 4bc2e0c29 GNU mv refuses the link step, "are the same file", and the
+# fetch fails with the kernel in place; a link step that replaced the file would pass here.)
+cases=$((cases + 1))
+d=$adv/named-vmlinux
+mkdir -p "$d/kernel"
+release "$d" 9.9.9 "firecracker named-vmlinux"
+printf 'a kernel named vmlinux\n' >"$d/kernel/vmlinux"
+adv_pins "$d/pins" "$d/firecracker-v9.9.9-x86_64.tgz" "$d/kernel/vmlinux"
+if sh "$fetch" "$d/pins" "$d/out" >"$d.log" 2>&1; then
+    [ "$(cat "$d/out/vmlinux" 2>&1)" = "a kernel named vmlinux" ] ||
+        fail "adversary: a kernel URL ending in /vmlinux: the fetch exited 0 and $d/out/vmlinux is not the kernel ($(ls -l "$d/out/vmlinux" 2>&1); cat: $(cat "$d/out/vmlinux" 2>&1)): $(cat "$d.log")"
+fi
+
+# A kernel pin moved to another kernel over a directory that holds the old one: vmlinux is the new one.
+cases=$((cases + 1))
+d=$adv/bump-kernel
+release "$d" 9.9.9 "firecracker bump-kernel"
+printf 'kernel one\n' >"$d/vmlinux-6.1.1"
+printf 'kernel two\n' >"$d/vmlinux-6.1.2"
+adv_pins "$d/pins.1" "$d/firecracker-v9.9.9-x86_64.tgz" "$d/vmlinux-6.1.1"
+adv_pins "$d/pins.2" "$d/firecracker-v9.9.9-x86_64.tgz" "$d/vmlinux-6.1.2"
+if sh "$fetch" "$d/pins.1" "$d/out" >"$d.1.log" 2>&1 && sh "$fetch" "$d/pins.2" "$d/out" >"$d.2.log" 2>&1; then
+    [ "$(cat "$d/out/vmlinux")" = "kernel two" ] ||
+        fail "adversary: after a kernel pin moved to vmlinux-6.1.2, vmlinux is still $(cat "$d/out/vmlinux")"
+else
+    fail "adversary: a fetch of a moved kernel pin failed: $(cat "$d.1.log" "$d.2.log")"
+fi
+
+# A release pin moved to a newer release over a directory that holds the old binary: firecracker
+# is the new release's binary.
+cases=$((cases + 1))
+d=$adv/bump-release
+release "$d" 9.9.9 "firecracker old"
+release "$d" 9.9.10 "firecracker new"
+printf 'a guest kernel\n' >"$d/vmlinux-6.1.1"
+adv_pins "$d/pins.1" "$d/firecracker-v9.9.9-x86_64.tgz" "$d/vmlinux-6.1.1"
+adv_pins "$d/pins.2" "$d/firecracker-v9.9.10-x86_64.tgz" "$d/vmlinux-6.1.1"
+if sh "$fetch" "$d/pins.1" "$d/out" >"$d.1.log" 2>&1 && sh "$fetch" "$d/pins.2" "$d/out" >"$d.2.log" 2>&1; then
+    [ "$("$d/out/firecracker")" = "firecracker new" ] ||
+        fail "adversary: after the release pin moved to v9.9.10, firecracker is still: $("$d/out/firecracker")"
+else
+    fail "adversary: a fetch of a moved release pin failed: $(cat "$d.1.log" "$d.2.log")"
+fi
+
+# A release whose digest is the pinned one and that holds no firecracker binary fails and writes none.
+cases=$((cases + 1))
+d=$adv/no-member
+mkdir -p "$d/release-v9.9.9-x86_64"
+printf 'only the jailer\n' >"$d/release-v9.9.9-x86_64/jailer-v9.9.9-x86_64"
+tar -czf "$d/firecracker-v9.9.9-x86_64.tgz" -C "$d" release-v9.9.9-x86_64
+printf 'a guest kernel\n' >"$d/vmlinux-6.1.1"
+adv_pins "$d/pins" "$d/firecracker-v9.9.9-x86_64.tgz" "$d/vmlinux-6.1.1"
+if sh "$fetch" "$d/pins" "$d/out" >"$d.log" 2>&1; then
+    fail "adversary: the fetch passed a release that holds no firecracker binary: $(cat "$d.log")"
+fi
+[ ! -e "$d/out/firecracker" ] || fail "adversary: a release without its binary left $d/out/firecracker"
+
+# A release whose firecracker binary is empty fails and writes none.
+cases=$((cases + 1))
+d=$adv/empty-member
+mkdir -p "$d/release-v9.9.9-x86_64"
+: >"$d/release-v9.9.9-x86_64/firecracker-v9.9.9-x86_64"
+tar -czf "$d/firecracker-v9.9.9-x86_64.tgz" -C "$d" release-v9.9.9-x86_64
+printf 'a guest kernel\n' >"$d/vmlinux-6.1.1"
+adv_pins "$d/pins" "$d/firecracker-v9.9.9-x86_64.tgz" "$d/vmlinux-6.1.1"
+if sh "$fetch" "$d/pins" "$d/out" >"$d.log" 2>&1; then
+    fail "adversary: the fetch passed a release whose firecracker binary is empty: $(cat "$d.log")"
+fi
+[ ! -e "$d/out/firecracker" ] || fail "adversary: a release with an empty binary left $d/out/firecracker"
+
+# A pin file without the kernel line is refused before anything is downloaded.
+cases=$((cases + 1))
+d=$adv/no-kernel
+release "$d" 9.9.9 "firecracker no-kernel"
+echo "firecracker file://$d/firecracker-v9.9.9-x86_64.tgz $(digest "$d/firecracker-v9.9.9-x86_64.tgz")" >"$d/pins"
+if sh "$fetch" "$d/pins" "$d/out" >"$d.log" 2>&1; then
+    fail "adversary: the fetch passed a pin file without a vmlinux line"
+fi
+[ ! -e "$d/out/firecracker-v9.9.9-x86_64.tgz" ] && [ ! -e "$d/out/firecracker" ] ||
+    fail "adversary: a pin file without a vmlinux line still downloaded the release: $(ls "$d/out")"
+
+# A pin line with a fourth field is refused.
+cases=$((cases + 1))
+d=$adv/four-fields
+release "$d" 9.9.9 "firecracker four-fields"
+printf 'a guest kernel\n' >"$d/vmlinux-6.1.1"
+adv_pins "$d/pins.good" "$d/firecracker-v9.9.9-x86_64.tgz" "$d/vmlinux-6.1.1"
+sed '2s/$/ extra/' "$d/pins.good" >"$d/pins"
+if sh "$fetch" "$d/pins" "$d/out" >"$d.log" 2>&1; then
+    fail "adversary: the fetch passed a pin line with a fourth field: $(sed -n 2p "$d/pins")"
+fi
+
+# A third line under another name is refused: the pin file is one firecracker and one vmlinux line.
+cases=$((cases + 1))
+d=$adv/third-name
+release "$d" 9.9.9 "firecracker third-name"
+printf 'a guest kernel\n' >"$d/vmlinux-6.1.1"
+adv_pins "$d/pins" "$d/firecracker-v9.9.9-x86_64.tgz" "$d/vmlinux-6.1.1"
+echo "jailer file://$d/vmlinux-6.1.1 $(digest "$d/vmlinux-6.1.1")" >>"$d/pins"
+if sh "$fetch" "$d/pins" "$d/out" >"$d.log" 2>&1; then
+    fail "adversary: the fetch passed a pin file with a third line named jailer"
+fi
+
+# A binary that lost its execute bit, with the release's bytes, is executable after the next fetch.
+cases=$((cases + 1))
+d=$adv/mode
+release "$d" 9.9.9 "firecracker mode"
+printf 'a guest kernel\n' >"$d/vmlinux-6.1.1"
+adv_pins "$d/pins" "$d/firecracker-v9.9.9-x86_64.tgz" "$d/vmlinux-6.1.1"
+if sh "$fetch" "$d/pins" "$d/out" >"$d.1.log" 2>&1; then
+    chmod 644 "$d/out/firecracker"
+    sh "$fetch" "$d/pins" "$d/out" >"$d.2.log" 2>&1 || fail "adversary: the second fetch failed: $(cat "$d.2.log")"
+    [ -x "$d/out/firecracker" ] ||
+        fail "adversary: a fetch over a firecracker without its execute bit left it not executable"
+else
+    fail "adversary: the fetch failed: $(cat "$d.1.log")"
+fi
+
 rm -rf "$work"
 if [ "$failures" -ne 0 ]; then
     echo "firecracker-fetch-test: $failures of $cases case(s) failed" >&2
