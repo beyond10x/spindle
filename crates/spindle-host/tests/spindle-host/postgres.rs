@@ -12,7 +12,7 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use spindle_host::{Host, ManualClock, Stores};
@@ -122,10 +122,10 @@ fn a_reader_counts_a_set_removal_whole() {
 /// 500 loans and no deadline; `story:small-view-writer-test-within-lane-bound`). At 500 loans
 /// the reset alone took the whole deadline with 10 ms more a round trip
 /// (`adversary_w40_u6_a_loaded_runner_keeps_the_verdict_of_a_writer_that_does_not_pay`).
-/// Measured on 2026-11-29 at 200 loans, each block running one command untimed after its
-/// switch: the case took 1.7 to 2.4 s alone, 5 runs of 5, the writer 1.15 to 1.36 times its
-/// idle time; a write that copied every loan while a read ran cost 5.2 to 5.5 times its own
-/// time against the comparison's bound of 4 times plus 2 ms, and failed the case 3 runs of 3.
+/// Measured on 2026-11-29 at 200 loans, each block starting once the thread beside took its
+/// switch and running one command untimed: the case took 1.2 to 1.5 s in the lane, 5 runs of
+/// 5; a write that copied every loan while a read ran cost 5.2 to 6.4 times its own time
+/// against the comparison's bound of 4 times plus 2 ms, and failed the case 3 runs of 3.
 #[test]
 #[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
 fn reading_a_small_view_does_not_make_the_writer_pay() {
@@ -243,19 +243,20 @@ fn text_filters_agree_with_the_interpreter() {
     crate::text_filters::agree_on("postgres", Box::new(store));
 }
 
-/// Adversary, wave 40 U6: what each round trip to PostgreSQL costs on top on a loaded runner.
-/// Calibrated on 0.33.0's pull request, where the case with 500 loans and no deadline took
-/// 15.7 s against 2.4 s alone here (`story:small-view-writer-test-within-lane-bound`): its
-/// reset makes two round trips a loan (a load and a commit, `Host::reset_to`), 1,000 for 500
-/// loans, and its 80 joins about 160 more, so 13.3 s over about 1,160 round trips is 11 ms
-/// each; 10 ms is taken. Under it the case with no deadline took 14.4 s here, 11.5 s of them
-/// the reset (2026-11-29).
-const LOADED: Duration = Duration::from_millis(10);
+/// Adversary, wave 40 U6: the least time each round trip to PostgreSQL takes on a runner as
+/// loaded as 0.33.0's pull request's, where the case with 500 loans and no deadline took 15.7 s
+/// (`story:small-view-writer-test-within-lane-bound`): its reset made two round trips a loan (a
+/// load and a commit, `Host::reset_to`), 1,000 for 500 loans, and its 80 joins about 160 more,
+/// so the 14.7 s beside its 16 switches of 60 ms are 12.7 ms a round trip. A floor rather than a
+/// time added on top: a round trip on a runner already that slow waits for nothing more, so the
+/// case is as loaded on every runner. 10 ms on top of CI's own round trips left one block of 5
+/// commands each way in the 8 s (run 46235172258).
+const LOADED: Duration = Duration::from_millis(13);
 
-/// A host of the rows fixture on a PostgreSQL store each of whose round trips waits `each`
-/// first, as a loaded runner's do. Reads beside the host go through the store's own reading
+/// A host of the rows fixture on a PostgreSQL store each of whose round trips takes at least
+/// `floor`, as a loaded runner's do. Reads beside the host go through the store's own reading
 /// handle and wait for nothing.
-fn loaded(pool: usize, each: Duration) -> Host {
+fn loaded(pool: usize, floor: Duration) -> Host {
     let url = std::env::var("SPINDLE_TEST_DATABASE_URL")
         .expect("SPINDLE_TEST_DATABASE_URL names a loopback PostgreSQL (task check:postgres)");
     let mut database = Database::new(url);
@@ -266,7 +267,7 @@ fn loaded(pool: usize, each: Duration) -> Host {
     let mut stores = Stores::new();
     stores.insert(
         "desk".to_owned(),
-        Box::new(Loaded { inner, each }) as Box<dyn Store>,
+        Box::new(Loaded { inner, floor }) as Box<dyn Store>,
     );
     Host::supplied(
         rows_fixture(),
@@ -278,15 +279,21 @@ fn loaded(pool: usize, each: Duration) -> Host {
     .unwrap_or_else(|error| panic!("the postgres host opens: {error}"))
 }
 
-/// A PostgreSQL store whose round trips each wait [`Loaded::each`] first.
+/// A PostgreSQL store each of whose round trips takes at least [`Loaded::floor`].
 struct Loaded {
     inner: PostgresStore,
-    each: Duration,
+    floor: Duration,
 }
 
 impl Loaded {
-    fn trip(&self) {
-        std::thread::sleep(self.each);
+    /// `call` on the store, then a wait for what is left of the floor.
+    fn trip<T>(&mut self, call: impl FnOnce(&mut PostgresStore) -> T) -> T {
+        let started = Instant::now();
+        let answer = call(&mut self.inner);
+        if let Some(left) = self.floor.checked_sub(started.elapsed()) {
+            std::thread::sleep(left);
+        }
+        answer
     }
 }
 
@@ -296,36 +303,30 @@ impl Store for Loaded {
         entity: &str,
         identity: &Value,
     ) -> Result<Option<spindle_kernel::Stored>, StoreError> {
-        self.trip();
-        self.inner.load(entity, identity)
+        self.trip(|inner| inner.load(entity, identity))
     }
 
     fn commit(&mut self, change: &spindle_kernel::Change) -> Result<(), StoreError> {
-        self.trip();
-        self.inner.commit(change)
+        self.trip(|inner| inner.commit(change))
     }
 
     fn remove(&mut self, removal: &spindle_kernel::Removal) -> Result<(), StoreError> {
-        self.trip();
-        self.inner.remove(removal)
+        self.trip(|inner| inner.remove(removal))
     }
 
     fn commit_all(&mut self, writes: &[spindle_kernel::Write]) -> Result<(), StoreError> {
-        self.trip();
-        self.inner.commit_all(writes)
+        self.trip(|inner| inner.commit_all(writes))
     }
 
     fn scan(&mut self, entity: &str) -> Result<spindle_kernel::Scan, StoreError> {
-        self.trip();
-        self.inner.scan(entity)
+        self.trip(|inner| inner.scan(entity))
     }
 
     fn counts(
         &mut self,
         entities: &[String],
     ) -> Result<std::collections::BTreeMap<String, usize>, StoreError> {
-        self.trip();
-        self.inner.counts(entities)
+        self.trip(|inner| inner.counts(entities))
     }
 
     fn reading(&mut self) -> Option<Arc<dyn spindle_kernel::Reading>> {
@@ -345,13 +346,11 @@ impl Store for Loaded {
         events: &[spindle_kernel::Event],
         scanned: &[spindle_kernel::Scanned],
     ) -> Result<(), StoreError> {
-        self.trip();
-        self.inner.commit_events(events, scanned)
+        self.trip(|inner| inner.commit_events(events, scanned))
     }
 
     fn forget_events(&mut self) -> Result<(), StoreError> {
-        self.trip();
-        self.inner.forget_events()
+        self.trip(PostgresStore::forget_events)
     }
 
     fn events_after(
@@ -371,23 +370,14 @@ impl Store for Loaded {
     }
 }
 
-/// Adversary, wave 40 U6: on a runner as loaded as 0.33.0's ([`LOADED`]), a writer that pays
-/// nothing for the read keeps its verdict, with the loans the case holds ([`SMALL_VIEW_HELD`]).
-/// The reset is two round trips a loan and the blocks' joins about 2 a command: at 500 loans
-/// the reset held about six of every seven round trips of the case and took the whole 8 s
-/// deadline there, so no block started and the case failed with 0 idle and 0 reading commands
-/// on a writer that does not pay.
+/// Adversary, wave 40 U6: on a runner as loaded as 0.33.0's ([`LOADED`] a round trip at
+/// least), a writer that pays nothing for the read keeps its verdict, with the loans the case
+/// holds ([`SMALL_VIEW_HELD`]) and inside its deadline. The reset is two round trips a loan and
+/// each join about two: at 500 loans the reset held about six of every seven round trips of the
+/// case and took the whole 8 s deadline, so no block started and the case failed with 0 idle
+/// and 0 reading commands on a writer that does not pay.
 #[test]
 #[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
 fn adversary_w40_u6_a_loaded_runner_keeps_the_verdict_of_a_writer_that_does_not_pay() {
     small_view_not_paid_for(loaded(4, LOADED), SMALL_VIEW_HELD, SMALL_VIEW_WITHIN);
-}
-
-/// The same load with the story's 200 loans (D1 A): the reset leaves the blocks most of the
-/// deadline and the case keeps its verdict. Beside the case above it, the 500 loans are what
-/// fails, not the deadline.
-#[test]
-#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
-fn adversary_w40_u6_a_loaded_runner_keeps_the_verdict_with_200_loans() {
-    small_view_not_paid_for(loaded(4, LOADED), 200, SMALL_VIEW_WITHIN);
 }
