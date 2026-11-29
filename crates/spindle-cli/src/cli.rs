@@ -492,7 +492,8 @@ pub enum Command {
         /// `not-granted`, `not-served`, `failed`, `unrouted`) and the last records, newest first;
         /// `?class=<class>`, repeatable, keeps only those classes; answer `GET /__spindle/metrics`
         /// with the run's metrics in the Prometheus text format (`text/plain; version=0.0.4`),
-        /// the families of `ess/fixtures/observe/metrics/families.json`; answer
+        /// the families of `ess/fixtures/observe/metrics/families.json`, which
+        /// `GET /__spindle/metrics/families` answers as a `spindle.observe.MetricFamilies`; answer
         /// `GET /__spindle/topology` with a `spindle-topology/1` graph derived from the
         /// specification, each edge but `contains` with live numbers from the same counters and
         /// log; a `POST /api/reset` keeps every count and the log. Without it every path under

@@ -45,10 +45,11 @@ const OWNER: &str = "0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0";
 const OTHER: &str = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 const NOTEBOOK: &str = "5b2d8f14-3c6a-4e7b-9d1f-2a3b4c5d6e7f";
 
-/// Every route of the reserved prefix the epic lays out.
-const RESERVED_ROUTES: [&str; 4] = [
+/// Every route of the reserved prefix the epic lays out, and the metrics' families.
+const RESERVED_ROUTES: [&str; 5] = [
     "/__spindle/requests",
     "/__spindle/metrics",
+    "/__spindle/metrics/families",
     "/__spindle/ui",
     "/__spindle/topology",
 ];
@@ -1043,6 +1044,127 @@ fn the_exposed_families_are_the_specified_families() {
         sampled.contains("spindle_http_requests_total"),
         "the label order is checked on the request family: {sampled:?}"
     );
+}
+
+/// The route that describes the metric families.
+const FAMILIES_ROUTE: &str = "/__spindle/metrics/families";
+/// The schema of its answer.
+const FAMILIES_SCHEMA: &str =
+    "ess/generated/jsonschema/schema/types/spindle.observe.MetricFamilies.schema.json";
+
+/// `GET /__spindle/metrics/families` with `query` (with its `?`, or empty), answered `200`.
+fn described(served: &Served, query: &str) -> Value {
+    let (status, body) = exchange(
+        served.address,
+        "GET",
+        &format!("{FAMILIES_ROUTE}{query}"),
+        None,
+    );
+    assert_eq!(status, 200, "the families are answered: {body}");
+    body
+}
+
+/// `method path` on its own connection, sent without a body: the status and the `Allow` header.
+fn allowed(address: SocketAddr, method: &str, path: &str) -> (u16, Option<String>) {
+    let mut stream = TcpStream::connect_timeout(&address, ANSWER).expect("the listener accepts");
+    stream
+        .set_read_timeout(Some(ANSWER))
+        .expect("a read timeout");
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    )
+    .expect("the request is written");
+    let mut answer = Vec::new();
+    stream
+        .read_to_end(&mut answer)
+        .expect("the answer is read before the timeout");
+    let answer = String::from_utf8(answer).expect("the answer is UTF-8");
+    let (head, _) = answer
+        .split_once("\r\n\r\n")
+        .unwrap_or_else(|| panic!("an answer with a head: {answer:?}"));
+    let mut lines = head.split("\r\n");
+    let status = lines
+        .next()
+        .and_then(|line| line.split(' ').nth(1))
+        .and_then(|status| status.parse().ok())
+        .unwrap_or_else(|| panic!("a status line: {head:?}"));
+    let allow = lines
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case("allow"))
+        .map(|(_, value)| value.trim().to_owned());
+    (status, allow)
+}
+
+/// story:metric-families-route: every family a `# TYPE` line of the metrics names is listed by
+/// `GET /__spindle/metrics/families` with the same kind, in the exposition's order, and no other.
+#[test]
+fn the_families_route_lists_what_the_metrics_expose() {
+    let served = serve(RALLY, &["--observe"]);
+    let typed = scrape(&served)
+        .lines()
+        .filter_map(|line| line.strip_prefix("# TYPE "))
+        .map(|rest| {
+            let (name, kind) = rest.split_once(' ').expect("a TYPE line names a kind");
+            (name.to_owned(), kind.to_owned())
+        })
+        .collect::<Vec<_>>();
+    assert!(!typed.is_empty(), "the metrics name their families");
+    let answered = described(&served, "");
+    let listed = answered["families"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the answer lists families: {answered}"))
+        .iter()
+        .map(|family| {
+            (
+                family["name"].as_str().expect("a name").to_owned(),
+                family["kind"].as_str().expect("a kind").to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(listed, typed, "{answered}");
+}
+
+/// story:metric-families-route: the answer is a `spindle.observe.MetricFamilies`, the specified
+/// families themselves, and a query changes nothing of it.
+#[test]
+fn the_families_answer_reads_as_its_specified_type() {
+    let served = serve(INGRESS, &["--observe"]);
+    let answered = described(&served, "");
+    let typed: spindle_observe_api::MetricFamilies = serde_json::from_value(answered.clone())
+        .unwrap_or_else(|error| panic!("{error}: {answered}"));
+    assert_eq!(typed.families.len(), families().len(), "{answered}");
+    let specified: Value = serde_json::from_str(
+        &std::fs::read_to_string(root().join(FAMILIES)).expect("the families are read"),
+    )
+    .expect("the families are JSON");
+    assert_eq!(answered, specified);
+    let schema: Value = serde_json::from_str(
+        &std::fs::read_to_string(root().join(FAMILIES_SCHEMA)).expect("the schema is read"),
+    )
+    .expect("the schema is JSON");
+    let validator = jsonschema::draft202012::new(&schema).expect("the schema compiles");
+    assert!(
+        !validator.is_valid(&json!({"families": [{"name": "spindle_resets_total"}]})),
+        "the schema refuses a family without its fields, so it checks something"
+    );
+    let errors = validator
+        .iter_errors(&answered)
+        .map(|error| format!("{error} at {}", error.instance_path()))
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "{answered}: {errors:?}");
+    assert_eq!(described(&served, "?class=served&x=1"), answered);
+}
+
+/// story:metric-families-route: the route answers `GET` only.
+#[test]
+fn the_families_route_refuses_other_methods_with_405() {
+    let served = serve(INGRESS, &["--observe"]);
+    for method in ["POST", "PUT", "DELETE"] {
+        let (status, allow) = allowed(served.address, method, FAMILIES_ROUTE);
+        assert_eq!(status, 405, "{method}");
+        assert_eq!(allow.as_deref(), Some("GET"), "{method}");
+    }
 }
 
 /// story:metrics-observed-series: a catalogue counter is exposed once it counted anything, and

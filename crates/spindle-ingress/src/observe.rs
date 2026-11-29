@@ -76,8 +76,8 @@ pub const PANEL_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; 
 /// Where the observe panel's page is built, as a `503` without it names it.
 const PANEL_BUILT: &str = "ui/dist-panel/panel.html";
 
-/// A route under the reserved prefix: the epic lays out four, and a served run's health adds
-/// three; every other path under it is [`Reserved::Other`].
+/// A route under the reserved prefix: the epic lays out four, the metrics' families add one and
+/// a served run's health adds three; every other path under it is [`Reserved::Other`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reserved {
     /// `/__spindle/seed`: the state of the run's seed, a `spindle.observe.SeedState`, answered
@@ -95,6 +95,9 @@ pub enum Reserved {
     Requests,
     /// `/__spindle/metrics`: the metrics, as the Prometheus text format ([`metrics`]).
     Metrics,
+    /// `/__spindle/metrics/families`: every family the metrics expose, a
+    /// `spindle.observe.MetricFamilies` ([`metrics::families`]).
+    Families,
     /// `/__spindle/ui`, the observe panel ([`crate::Surface::with_panel`]), and every path under
     /// it, which answers `404`.
     Ui,
@@ -117,6 +120,7 @@ impl Reserved {
         Some(match rest.as_slice() {
             ["requests"] => Self::Requests,
             ["metrics"] => Self::Metrics,
+            ["metrics", "families"] => Self::Families,
             ["topology"] => Self::Topology,
             ["seed"] => Self::Seed,
             ["ready"] => Self::Ready,
@@ -1250,6 +1254,8 @@ fn starts_word(kept: &str) -> bool {
 /// the `?`, still percent-encoded): without a recorder every path under the prefix but the three
 /// health routes answers `404`; with one, `GET /__spindle/requests` answers the request log, each
 /// `class=<class>` pair of the query keeping only that class, and any other method `405`;
+/// `GET /__spindle/metrics/families` answers every family the metrics expose
+/// ([`metrics::families`]), whatever the query, and any other method `405`;
 /// `GET /__spindle/ui` answers the panel's page `panel`, `503` naming it without one;
 /// `GET /__spindle/metrics` and `GET /__spindle/topology` read the host's counters and kept rows,
 /// beside its thread through its reader ([`read_hosted`]) or on it ([`hosted`]), so they answer
@@ -1309,9 +1315,19 @@ pub(crate) fn reserved(
             },
             Err(why) => Answer::refusal(400, why).into(),
         },
-        Reserved::Requests | Reserved::Metrics | Reserved::Topology if method != "GET" => {
+        Reserved::Requests | Reserved::Metrics | Reserved::Families | Reserved::Topology
+            if method != "GET" =>
+        {
             only_get()
         }
+        Reserved::Families => Response {
+            status: 200,
+            allow: None,
+            panel: false,
+            metrics: false,
+            headers: Vec::new(),
+            body: metrics::families().to_string(),
+        },
         Reserved::Metrics | Reserved::Topology => return None,
         Reserved::Ui => self::panel(panel, method, path).unwrap_or_else(not_found),
         Reserved::Requests
@@ -1535,6 +1551,14 @@ mod tests {
             Some(Reserved::Metrics)
         );
         assert_eq!(Reserved::of("/__spindle/ui/app.js"), Some(Reserved::Ui));
+        assert_eq!(
+            Reserved::of("/__spindle/metrics/families"),
+            Some(Reserved::Families)
+        );
+        assert_eq!(
+            Reserved::of("/__spindle/metrics/families/x"),
+            Some(Reserved::Other)
+        );
         assert_eq!(Reserved::of("/__spindle"), Some(Reserved::Other));
         assert_eq!(Reserved::of("/__spindle/requests/x"), Some(Reserved::Other));
         assert_eq!(Reserved::of("/x/__spindle"), None);
