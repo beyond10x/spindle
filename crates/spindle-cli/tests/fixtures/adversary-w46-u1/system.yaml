@@ -1,0 +1,48 @@
+format: ess/34
+system: beat
+version: v1
+summary: One component with one periodic binding whose host context holds two fields, a newtype of a newtype of String and a newtype of Integer (story:periodic-bindings-in-run, adversary).
+domains:
+  - beat.clock
+components:
+  - component: clock
+    summary: Counts pulses.
+    owns:
+      domains:
+        - beat.clock
+    accepts:
+      commands:
+        - beat.clock.Pulse
+    publishes:
+      events:
+        - beat.clock.Pulsed
+    reached_by: in_process
+bindings:
+  - id: pulse
+    when:
+      periodic:
+        every: PT1S
+        anchor: host_activation
+        first: after_period
+        cadence: fixed_rate
+        overlap: serial_per_instance
+        missed: one_pending_drop_excess
+        lifetime: host_instance
+        cancellation: stop_acknowledged
+        host:
+          owner: clock
+          authority: beat-clock
+          eligibility: host_boolean
+          context_fields:
+            - name: tag
+              type: beat.clock.Tag
+            - name: count
+              type: beat.clock.Count
+          read_fields: []
+    invoke:
+      command: beat.clock.Pulse
+    mapping:
+      tag: host_context.tag
+      count: host_context.count
+    delivery: at_most_once
+    on_failure: drop
