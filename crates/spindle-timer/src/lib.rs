@@ -317,6 +317,21 @@ impl Timer {
             .min()
     }
 
+    /// The instant from which `binding` has a tick pending: the deadline of its pending tick when
+    /// one is set, else its next grid deadline; `None` while its tick is open, while it is
+    /// stopping or inactive, and when it is not periodic. The rule of [`Self::next_deadline`], for
+    /// one binding. Reads only: a deadline passed since the last [`Self::due`] is answered and not
+    /// taken in, so an instant at or before now means a tick is pending now.
+    pub fn pending_from(&self, binding: &BindingName) -> Option<Instant> {
+        let schedule = self.schedules.get(binding)?;
+        match &schedule.run {
+            Run::Active(grid) if grid.open.is_none() => grid
+                .pending
+                .or_else(|| grid.deadline(schedule.period, grid.next)),
+            _ => None,
+        }
+    }
+
     /// Reports that `tick` has finished, closing exactly that tick.
     ///
     /// A tick that is not the open one — completed already, or from an earlier lifetime — is

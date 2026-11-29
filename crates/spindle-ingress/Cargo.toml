@@ -34,6 +34,8 @@ jsonschema = { version = "0.52.1", default-features = false }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
 spindle-capability = { path = "../spindle-capability" }
+spindle-channel = { path = "../spindle-channel" }
 spindle-host = { path = "../spindle-host" }
 spindle-spec = { path = "../spindle-spec" }
+spindle-timer = { path = "../spindle-timer" }
 tempfile = "3"

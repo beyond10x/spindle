@@ -105,6 +105,38 @@
       "unit": "seconds"
     },
     {
+      "name": "spindle_outbox_envelopes",
+      "kind": "gauge",
+      "labels": ["component"],
+      "summary": "Envelopes of event bindings a component staged and has not sent, held in its outbox until the state that produced them is durable or waiting for another attempt, as the host last left them; written from the first scrape that finds one, then on every scrape.",
+      "level": "queue",
+      "unit": "envelopes"
+    },
+    {
+      "name": "spindle_outbox_oldest_age_seconds",
+      "kind": "gauge",
+      "labels": ["component"],
+      "summary": "How long the oldest envelope a component staged and has not sent has waited: the scrape's civil time less the instant it was staged, 0 when none waits; envelopes sent and not acknowledged do not count; written from the first scrape that finds it above 0, then on every scrape.",
+      "level": "queue",
+      "unit": "seconds"
+    },
+    {
+      "name": "spindle_binding_unacknowledged_envelopes",
+      "kind": "gauge",
+      "labels": ["component", "domain", "kind", "name"],
+      "summary": "Envelopes of an at_least_once event binding sent and not yet acknowledged, as the host last left them, by component, the sender, domain of the invoked command, kind binding and name, the binding id; written from the first scrape that finds one, then on every scrape.",
+      "level": "queue",
+      "unit": "envelopes"
+    },
+    {
+      "name": "spindle_timer_pending_ticks",
+      "kind": "gauge",
+      "labels": ["component", "domain", "kind", "name"],
+      "summary": "1 while a periodic binding has a tick pending, its deadline at or before the run's clock and the tick not yet run, else 0, by component, the one that accepts its command, domain of the invoked command, kind binding and name, the binding id; written from the first scrape that finds one pending, then on every scrape.",
+      "level": "queue",
+      "unit": "ticks"
+    },
+    {
       "name": "spindle_store_rows_written_total",
       "kind": "counter",
       "labels": ["component"],

@@ -99,8 +99,12 @@ fn sending_and_delivering_are_counted_by_binding() {
     let mut west =
         Receiver::new("rally-player-west", far).with_telemetry(Sink::new(delivered.clone()));
 
-    table.publish(1, ball_moved()).expect("staged");
-    table.publish(1, ball_moved()).expect("staged");
+    table
+        .publish(1, ball_moved(), SystemTime::UNIX_EPOCH)
+        .expect("staged");
+    table
+        .publish(1, ball_moved(), SystemTime::UNIX_EPOCH)
+        .expect("staged");
     table.mark_durable(1);
     assert_eq!(table.flush(SystemTime::now()).expect("sent"), 4);
     assert_eq!(
@@ -150,7 +154,9 @@ fn a_redelivery_is_counted_as_redelivered_not_sent() {
     source.connect("relay-sink", near);
     let mut sink = Receiver::new("relay-sink", LoseAcknowledgements(far));
 
-    source.publish(1, pulsed()).expect("staged");
+    source
+        .publish(1, pulsed(), SystemTime::UNIX_EPOCH)
+        .expect("staged");
     source.mark_durable(1);
     assert_eq!(source.flush(SystemTime::now()).expect("sent"), 1);
     let first = sink.receive(PATIENCE).expect("open").expect("delivered");
@@ -181,7 +187,9 @@ fn an_at_most_once_envelope_lost_on_send_is_counted_dropped() {
     table.connect("rally-player-east", east_near);
     drop(far);
 
-    table.publish(1, ball_moved()).expect("staged");
+    table
+        .publish(1, ball_moved(), SystemTime::UNIX_EPOCH)
+        .expect("staged");
     table.mark_durable(1);
     assert!(table.flush(SystemTime::now()).is_err(), "west is gone");
     assert_eq!(
@@ -210,7 +218,9 @@ fn a_discarded_envelope_is_counted_dropped_not_delivered() {
         Receiver::new("rally-player-west", far).with_telemetry(Sink::new(recorded.clone()));
 
     for _ in 0..3 {
-        table.publish(1, ball_moved()).expect("staged");
+        table
+            .publish(1, ball_moved(), SystemTime::UNIX_EPOCH)
+            .expect("staged");
     }
     table.mark_durable(1);
     table.flush(SystemTime::now()).expect("sent");

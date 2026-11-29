@@ -66,6 +66,20 @@ are Spindle's releases.
   run's alone. `GET /__spindle/metrics/families` lists 28 families, and the
   `spindle.observe.MetricLabel` description counts 28. `FRAME_LIMIT`'s derivation counts 720
   histograms and 3,500 counters (`story:binding-external-timer-durations`).
+- Four gauges at level `queue` a served run writes of what waits: `spindle_outbox_envelopes` and
+  `spindle_outbox_oldest_age_seconds`, labelled `component`, the envelopes a component staged and
+  has not sent and how long the oldest has waited; `spindle_binding_unacknowledged_envelopes`, the
+  envelopes of an `at_least_once` binding sent and not acknowledged; `spindle_timer_pending_ticks`,
+  1 while a periodic binding has a tick pending; the last two labelled `component`, `domain`,
+  `kind` (`binding`) and `name`. The scrape reads them beside the host's thread from a snapshot
+  the host publishes after each publish and flush, settle, `advance`, `start` and `stop`
+  (`spindle_host::queues`, `Queues`, `Reader::queues`, `Reader::clock`), only while a reader
+  holds it (`Reader::without_queues`, `Host::queue_snapshots`), and writes a series from
+  the first scrape that finds it non-zero, then at 0 too. `spindle_channel::Sender::publish` takes
+  the staging instant, which the outbox and retry queue keep (`Sender::oldest_staged`,
+  `Sender::unacknowledged_by_binding`, `Outbox::oldest`); `spindle_timer::Timer::pending_from`
+  reads a binding's pending instant. `GET /__spindle/metrics/families` lists 32 families. A
+  deployed run does not write them (`story:queue-families`).
 
 ### Fixed
 

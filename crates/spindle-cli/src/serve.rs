@@ -613,10 +613,20 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
         )?),
         _ => None,
     };
+    // Only a run that writes metrics reads the host's queue snapshot: without `--observe` the
+    // listener's reader holds none, and the host builds none (`story:queue-families`).
+    let reader = || {
+        let reader = host.reader();
+        if recorder.is_some() {
+            reader
+        } else {
+            reader.without_queues()
+        }
+    };
     let listener = match (standing, surface) {
         (Some(standing), _) => {
             // The listener standing by leads: it reads through the host from now on.
-            standing.lead(host.reader());
+            standing.lead(reader());
             standing
         }
         (None, surface) => {
@@ -626,12 +636,10 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
                     serving.address,
                     serving.port,
                     surface,
-                    host.reader(),
+                    reader(),
                     tls,
                 ),
-                None => {
-                    Listener::bind_reading_on(serving.address, serving.port, surface, host.reader())
-                }
+                None => Listener::bind_reading_on(serving.address, serving.port, surface, reader()),
             }
             .context("binding the HTTP listener")?;
             // The signal itself stops the listener taking work, while a command may hold this

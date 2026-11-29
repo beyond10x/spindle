@@ -776,7 +776,20 @@ impl Host {
 
     /// [`Host::settle`] where one component runs: runs what arrives and, when `waiting`, returns
     /// only once every envelope sent before the call has settled (see the module documentation).
+    /// It publishes the queue snapshot as it returns, whatever it answers.
     pub(super) fn settle_remote(
+        &mut self,
+        report: &mut Report,
+        deliveries: &mut Deliveries,
+        waiting: bool,
+    ) -> Result<(), HostError> {
+        let settled = self.settle_links(report, deliveries, waiting);
+        self.publish_queues();
+        settled
+    }
+
+    /// [`Host::settle_remote`], before its snapshot is published.
+    fn settle_links(
         &mut self,
         report: &mut Report,
         deliveries: &mut Deliveries,

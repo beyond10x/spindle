@@ -1644,7 +1644,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
     "contract_digest": "slice-sha256/2:0a820d868759667d6f7d99898ccc104e593dc847421cd0aae826ea843ff012ac",
-    "source_digest": "d2c046c43b0ce9c5c5d6ee8cffebc57f13200d483e39fdc18c709c73db11babb",
+    "source_digest": "d8a9fec4b22275644c2e5c5a171991af25bda47006013d3381ffdd96d935197b",
     "specification_version": "v1",
     "system": "spindle"
   }
