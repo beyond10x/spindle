@@ -7,15 +7,18 @@ mod rally_cases;
 mod absent_optional;
 mod absent_optional_guard;
 mod absent_row_field;
+#[cfg(feature = "sqlite")]
 mod adversary;
 mod adversary_admission;
 mod adversary_admission_checked;
+#[cfg(feature = "sqlite")]
 mod adversary_append;
 mod adversary_boolean;
 mod adversary_bytes;
 // `adversary_counts` moved to the unit tests of `src/sqlite.rs`, held in calls of the event
 // store instead of time (story:ci-tests-deterministic).
 mod adversary_creation_unknown;
+#[cfg(feature = "sqlite")]
 mod adversary_deletes;
 mod adversary_environment;
 mod adversary_existing_instance;
@@ -38,22 +41,30 @@ mod adversary_related_guards;
 mod adversary_related_values;
 mod adversary_responses;
 mod adversary_row_set;
+#[cfg(feature = "sqlite")]
 mod adversary_scan_version;
+#[cfg(feature = "sqlite")]
 mod adversary_secondary_effects;
+#[cfg(feature = "sqlite")]
 mod adversary_set_outcomes;
+#[cfg(all(feature = "postgres", feature = "sqlite"))]
 mod adversary_state_move;
+#[cfg(feature = "sqlite")]
 mod adversary_store_contract;
 mod adversary_structured_responses;
 #[cfg(feature = "postgres")]
 mod adversary_w21_store;
 mod adversary_w25_guard;
 mod adversary_w25_mint;
+#[cfg(feature = "sqlite")]
 mod adversary_w25_mint_r2;
+#[cfg(feature = "sqlite")]
 mod adversary_w26_u1;
 mod adversary_w27_u4;
 mod adversary_w27_u5;
 #[cfg(feature = "sqlite")]
 mod adversary_w28_u5;
+#[cfg(feature = "sqlite")]
 mod adversary_w30_u11;
 mod adversary_w30_u3;
 mod adversary_w30_u4;
@@ -64,18 +75,24 @@ mod adversary_w31_u1;
 mod adversary_w31_u5;
 #[cfg(all(feature = "postgres", feature = "sqlite"))]
 mod adversary_w31_u8;
+#[cfg(feature = "sqlite")]
 mod adversary_w32_u3;
 mod adversary_w32_u4;
 #[cfg(feature = "sqlite")]
 mod adversary_w33_u4;
 #[cfg(feature = "postgres")]
 mod adversary_w39_u3_postgres;
+#[cfg(feature = "postgres")]
+mod adversary_w40_u1_postgres;
+#[cfg(feature = "sqlite")]
 mod affects_each;
 mod before_row;
 mod caller;
 mod creation_takes_unknown_row;
 mod decimal_identity;
+#[cfg(feature = "sqlite")]
 mod deletes;
+#[cfg(feature = "sqlite")]
 mod deployment;
 mod error_fields;
 mod existing_instance;
@@ -85,6 +102,7 @@ mod fit;
 mod generated;
 mod guard_reads_now;
 mod guards;
+#[cfg(feature = "sqlite")]
 mod held_null;
 mod integer_identity;
 mod list_append;
@@ -108,17 +126,24 @@ mod related_rows_quantifier;
 mod related_values;
 mod response_source;
 mod responses;
+#[cfg(feature = "sqlite")]
 mod resting_rows;
 mod review_undecidable_disclosure;
 mod row_set_guards;
+#[cfg(feature = "sqlite")]
 mod scan;
+#[cfg(feature = "sqlite")]
 mod secondary_effects;
+#[cfg(feature = "sqlite")]
 mod set_outcomes;
+#[cfg(feature = "sqlite")]
 mod state_change;
 #[cfg(all(feature = "postgres", feature = "sqlite"))]
 mod state_move;
+#[cfg(feature = "sqlite")]
 mod store_contract;
 mod structured_responses;
 mod unsupported;
 mod upsert_creation_related_refusal;
+#[cfg(feature = "sqlite")]
 mod where_selected_values;

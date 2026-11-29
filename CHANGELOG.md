@@ -6,6 +6,47 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Changed
+
+- `spindle_http_request_duration_seconds` is labelled `method`, `route`, `domain`, `kind` and
+  `name`: beside the method and route template, the domain, kind (`command` or `view`) and
+  qualified name of the operation a request routed to, so ingress time splits by command or view.
+  An unrouted request has an empty `route`, `domain`, `kind` and `name`; a request to the console has the `kind`
+  `console` and an empty `domain` and `name`. `--observe-series aggregated` writes `domain` and
+  `name` empty, as for every family. Queries on `{method, route}` still match; summing over the
+  new labels gives the series of before. The `spindle.observe.MetricLabel` description counts
+  the 21 families now specified with the vocabulary
+  (`story:request-histogram-operation-labels`).
+
+### Fixed
+
+- `spindle-qemu-probe serve` exits once the caller has acknowledged its reply and its close
+  (`SIOCOUTQ` reads 0, at most 5 s; after that it fails and names the caller) and no longer
+  waits for the caller to close the connection: nothing sends a lost close again once the
+  caller's guest has powered off, and the server failed after 30 s.
+  The QEMU tcp pair case waits for both microVMs under one 50 s deadline, and each of its
+  assertions prints both consoles, both `qemu.log` files and each microVM's boot and exit times
+  (`story:qemu-tcp-test-intermittent`).
+- `spindle-kernel` and its tests build without a warning with the `postgres` feature alone and
+  with the `sqlite` feature alone; with `postgres` alone the library failed on a constant gated on
+  `sqlite`. `task check` runs `check:the_kernel_builds_on_one_backend`, a clippy run of each
+  feature set, so a break of either shows in the gate (`story:kernel-single-backend-features-build`).
+- A read of a PostgreSQL store's reading handle that waits for the feed to answer the store's own
+  writes holds no turn while it waits: each question it asks the server takes a turn of its own,
+  and the read after the wait another. A read, scan or position check in line behind a read an
+  older write transaction holds back, up to the 120 s ceiling, so no longer fails at the 30 s wait
+  for its turn; with `database_pool = 1` one held-back read no longer blocks every other read of
+  the handle (`story:feed-turn-wait-under-long-hold`).
+- `task check:vm` builds the static musl guest binaries of both launchers once, release and
+  stripped, before the VM tests (`task vm:guest-binaries`, which runs alone too), and sets
+  `SPINDLE_GUEST_BIN_DIR` on the test command to where they are, over any value of the caller. The
+  VM tests of `spindle-qemu` and `spindle-firecracker` no longer start a nested `cargo build`:
+  they read the binaries from `SPINDLE_GUEST_BIN_DIR` (default
+  `target/x86_64-unknown-linux-musl/release`), do not check that they are current, and fail naming
+  the missing path and `task check:vm`. `StaticBinaries::build` and `BuildError` of
+  `spindle-qemu` give way to `StaticBinaries::locate` and `MissingBinaries`; the QEMU guests are
+  release builds now, like the Firecracker ones (`story:vm-guest-binaries-built-by-check-vm`).
+
 ## [0.33.0] - 2026-11-29
 
 ### Added

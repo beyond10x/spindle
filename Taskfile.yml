@@ -36,7 +36,14 @@ tasks:
       - sh scripts/within.sh 120 {{.TASK_EXE}} check:node_serves_a_specification
       - cargo fmt -- --check
       - cargo clippy --workspace --all-targets --locked -- -D warnings
+      - task: check:the_kernel_builds_on_one_backend
       - task: check:the_tests_pass_within_the_budget
+
+  check:the_kernel_builds_on_one_backend:
+    desc: spindle-kernel and its tests build without a warning with the postgres feature alone and with the sqlite feature alone, which the workspace build never selects
+    cmds:
+      - cargo clippy -p spindle-kernel --no-default-features --features postgres --all-targets --locked -- -D warnings
+      - cargo clippy -p spindle-kernel --no-default-features --features sqlite --all-targets --locked -- -D warnings
 
   check:the_ess_pin_is_one_release:
     desc: ess/ess-inputs.yaml requires one exact ESS release, and ESS_TOOLCHAIN in Taskfile.yml and .cargo/config.toml and ESS_VERSION in the CI workflow name the same one
@@ -231,10 +238,16 @@ tasks:
     cmds:
       - sh scripts/postgres-lane.adversary-test.sh lane
 
-  check:vm:
-    desc: The VM tests, on a host with KVM
+  vm:guest-binaries:
+    desc: One release build of the static musl guest binaries of both launchers into target/x86_64-unknown-linux-musl/release, the VM tests' default SPINDLE_GUEST_BIN_DIR; the tests do not check that the binaries are current, so a VM run outside check:vm runs this first
     cmds:
-      - cargo test --locked -p spindle-qemu -p spindle-firecracker -- --include-ignored
+      - cargo build --locked --release --target x86_64-unknown-linux-musl --config profile.release.strip=true -p spindle-cli --bin b10x-spindle -p spindle-qemu --bin spindle-qemu-init --bin spindle-qemu-probe -p spindle-firecracker --bin spindle-guest-init
+
+  check:vm:
+    desc: The VM tests, on a host with KVM, after vm:guest-binaries, with SPINDLE_GUEST_BIN_DIR set to the directory it wrote over any value of the caller
+    cmds:
+      - task: vm:guest-binaries
+      - SPINDLE_GUEST_BIN_DIR='{{.ROOT_DIR}}/target/x86_64-unknown-linux-musl/release' cargo test --locked -p spindle-qemu -p spindle-firecracker -- --include-ignored
 
   check:ui:
     desc: The observe UI's tests, typecheck and build, the UI and the panel

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
-use spindle_qemu::{BuildError, GuestImage, HostKernel, Network, QemuLauncher, StaticBinaries};
+use spindle_qemu::{GuestImage, HostKernel, Network, QemuLauncher, StaticBinaries};
 use spindle_target::{Artifact, LaunchPlan, Launcher, Peer, Resources, Running};
 
 /// How long the table's VM may take to boot, link and play the match to its end.
@@ -298,33 +298,26 @@ pub fn play(launcher: &mut dyn Launcher, plans: &[LaunchPlan]) -> Played {
 }
 
 /// What a host needs to boot the rally on QEMU microVMs: QEMU, the host kernel and the static
-/// guest binaries, built once per test process.
+/// guest binaries `task check:vm` built.
 pub struct Qemu {
     qemu: PathBuf,
     kernel: HostKernel,
     binaries: StaticBinaries,
 }
 
-/// The QEMU host, or a panic naming what this host lacks to boot a QEMU microVM (`/dev/kvm`,
-/// `qemu-system-x86_64`, the host kernel and its modules, the musl target) or why the static
-/// guest build failed, as `tests/spindle-qemu/microvm.rs` does: these cases run only when asked for.
+/// The QEMU host, or a panic naming what this host lacks to boot a QEMU microVM: the static
+/// guest binaries (looked up first, in `SPINDLE_GUEST_BIN_DIR`), then `/dev/kvm`,
+/// `qemu-system-x86_64`, the host kernel and its modules, as `tests/spindle-qemu/microvm.rs`
+/// does: these cases run only when asked for.
 pub fn qemu() -> Qemu {
+    let binaries = StaticBinaries::locate(&root())
+        .unwrap_or_else(|missing| panic!("this host cannot boot a QEMU microVM: {missing}"));
     let (qemu, kernel) = spindle_qemu::vm_prerequisites()
         .unwrap_or_else(|reason| panic!("this host cannot boot a QEMU microVM: {reason}"));
-    let work = std::env::var_os("SPINDLE_QEMU_WORK_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_TARGET_TMPDIR")).join("spindle-qemu"));
-    std::fs::create_dir_all(&work).unwrap_or_else(|error| panic!("{}: {error}", work.display()));
-    match StaticBinaries::build(&root(), &work.join("musl-target")) {
-        Ok(binaries) => Qemu {
-            qemu,
-            kernel,
-            binaries,
-        },
-        Err(BuildError::TargetMissing(reason)) => {
-            panic!("this host cannot boot a QEMU microVM: {reason}")
-        }
-        Err(error) => panic!("the static guest build failed: {error}"),
+    Qemu {
+        qemu,
+        kernel,
+        binaries,
     }
 }
 

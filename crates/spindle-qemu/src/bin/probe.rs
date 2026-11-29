@@ -1,6 +1,6 @@
 //! `spindle-qemu-probe`: a guest-side probe of a microVM's network and resources.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -9,6 +9,9 @@ use clap::{Parser, Subcommand};
 
 /// How long one side of an exchange waits for the other before it fails.
 const EXCHANGE: Duration = Duration::from_secs(30);
+
+/// How long the serving side waits for the caller to acknowledge its reply.
+const LINGER: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Parser)]
 #[command(name = "spindle-qemu-probe", about = "Probe a spindle microVM guest")]
@@ -88,23 +91,55 @@ fn serve(listen: SocketAddr) -> Result<(), String> {
     stream
         .set_read_timeout(Some(EXCHANGE))
         .map_err(|error| format!("read timeout: {error}"))?;
-    let mut reader = BufReader::new(&stream);
     let mut line = String::new();
-    reader
+    BufReader::new(&stream)
         .read_line(&mut line)
         .map_err(|error| format!("read: {error}"))?;
     writeln!(&stream, "pong {}", line.trim()).map_err(|error| format!("write: {error}"))?;
     stream
         .shutdown(Shutdown::Write)
         .map_err(|error| format!("shutdown: {error}"))?;
-    // The guest powers off once this probe exits, and a segment it never sent or never
-    // retransmitted would leave the caller waiting: return only when the caller has closed.
-    let mut rest = Vec::new();
-    reader
-        .read_to_end(&mut rest)
-        .map_err(|error| format!("waiting for {peer} to close: {error}"))?;
+    // The guest powers off once this probe exits, so the reply must reach the caller first: wait
+    // until the caller has acknowledged every byte of it, at most `LINGER`, and fail naming the
+    // caller if it has not. Do not wait for the caller to close its own side: the caller's guest
+    // powers off once it has the reply, and nothing sends that close again if it is lost.
+    let deadline = Instant::now() + LINGER;
+    loop {
+        let unacknowledged = unacknowledged(&stream)?;
+        if unacknowledged == 0 {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "{unacknowledged} bytes of the reply to {peer} not acknowledged within {LINGER:?}"
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(stream);
     println!("served {peer}");
     Ok(())
+}
+
+/// The bytes written to `stream` that its peer has not acknowledged yet (`SIOCOUTQ`).
+#[cfg(target_os = "linux")]
+fn unacknowledged(stream: &TcpStream) -> Result<usize, String> {
+    use std::os::fd::AsRawFd;
+
+    let mut queued: libc::c_int = 0;
+    // SAFETY: ioctl(2) SIOCOUTQ (`TIOCOUTQ` on a socket) on a descriptor `stream` owns, writing
+    // one c_int.
+    let done = unsafe { libc::ioctl(stream.as_raw_fd(), libc::TIOCOUTQ, &mut queued) };
+    if done != 0 {
+        return Err(format!("SIOCOUTQ: {}", std::io::Error::last_os_error()));
+    }
+    Ok(usize::try_from(queued).unwrap_or_default())
+}
+
+/// The probe runs in Linux guests only; elsewhere it cannot tell what the peer acknowledged.
+#[cfg(not(target_os = "linux"))]
+fn unacknowledged(_stream: &TcpStream) -> Result<usize, String> {
+    Err("the unacknowledged bytes of a connection are read on Linux only".to_owned())
 }
 
 fn call(address: SocketAddr, message: &str, within: Duration) -> Result<(), String> {

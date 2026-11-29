@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(target_os = "linux")]
 use std::sync::Barrier;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
@@ -233,27 +233,60 @@ pub(crate) fn purge_counted_whole(mut host: Host, rounds_at_most: usize, lent: u
 }
 
 /// What the thread beside the writer does while a command is timed.
-const NOTHING: u8 = 0;
-const READING: u8 = 1;
+const NOTHING: u64 = 0;
+const READING: u64 = 1;
 
-/// How many commands each block times, how many blocks each way, and how long a switch of the
-/// thread beside waits for the read it was running to end.
+/// How many commands each block times, and how many blocks each way.
 const BLOCK: usize = 5;
 const BLOCKS: usize = 8;
-const SWITCH: Duration = Duration::from_millis(60);
 
-/// Times `Join` commands on `host`, in blocks that alternate between a thread beside it that
-/// reads through `reader` with `read` and the same thread burning the processor and reading
-/// nothing, so that the load of the machine falls on both alike. Answers the times beside no
-/// read, then those beside a read.
-fn joins(host: &mut Host, reader: &Reader, read: fn(&Reader)) -> (Vec<Duration>, Vec<Duration>) {
-    let mode = Arc::new(AtomicU8::new(NOTHING));
+/// How a command is run on the host, answering the time it took: [`timed`], or one a test slows
+/// or prices.
+type Submit = fn(&mut Host, &str, Value) -> Duration;
+
+/// [`submit`], answering the time it took.
+fn timed(host: &mut Host, command: &str, input: Value) -> Duration {
+    let started = Instant::now();
+    submit(host, command, input);
+    started.elapsed()
+}
+
+/// Times `Join` commands on `host`, each run with `submit`, in blocks that alternate between a
+/// thread beside it that reads through `reader` with `read` and the same thread burning the
+/// processor and reading nothing, so that the load of the machine falls on both alike.
+///
+/// A block starts once the thread beside has taken its switch, which it does only between two
+/// of its reads: the read it was running has ended, and in a block that reads nothing no other
+/// starts. The block then runs one command untimed, which pays for what the block before left,
+/// as a write after a read pays for that read, and times [`BLOCK`].
+///
+/// The blocks stop after their count or at `deadline`, whichever comes first: a block started
+/// before it runs to its end, and none starts after it. Answers the times beside no read, then
+/// those beside a read.
+fn joins(
+    host: &mut Host,
+    reader: &Reader,
+    read: fn(&Reader),
+    submit: Submit,
+    deadline: Instant,
+) -> (Vec<Duration>, Vec<Duration>) {
+    // The number of the switch in all but the lowest bit, what the thread beside does from it on
+    // in the lowest; and the number of the switch the thread beside has taken.
+    let mode = Arc::new(AtomicU64::new(NOTHING));
+    let taken = Arc::new(AtomicU64::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     let beside = {
-        let (reader, mode, stop) = (reader.clone(), Arc::clone(&mode), Arc::clone(&stop));
+        let (reader, mode, taken, stop) = (
+            reader.clone(),
+            Arc::clone(&mode),
+            Arc::clone(&taken),
+            Arc::clone(&stop),
+        );
         std::thread::spawn(move || {
             while !stop.load(Ordering::SeqCst) {
-                if mode.load(Ordering::SeqCst) == READING {
+                let word = mode.load(Ordering::SeqCst);
+                taken.store(word >> 1, Ordering::SeqCst);
+                if word & 1 == READING {
                     read(&reader);
                 } else {
                     let mut sum = 0_u64;
@@ -266,23 +299,34 @@ fn joins(host: &mut Host, reader: &Reader, read: fn(&Reader)) -> (Vec<Duration>,
     };
     let (mut idle, mut reading) = (Vec::new(), Vec::new());
     let mut member = 0;
+    let mut join = |host: &mut Host| {
+        member += 1;
+        submit(
+            host,
+            "lending.loans.Join",
+            json!({"member_id": format!("member-{member}"), "name": "N"}),
+        )
+    };
     for block in 0..BLOCKS * 2 {
+        if Instant::now() >= deadline {
+            break;
+        }
         let now = if block % 2 == 0 { NOTHING } else { READING };
-        mode.store(now, Ordering::SeqCst);
-        std::thread::sleep(SWITCH);
+        let switch = u64::try_from(block).expect("a few blocks") + 1;
+        mode.store(switch << 1 | now, Ordering::SeqCst);
+        while taken.load(Ordering::SeqCst) < switch && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        if taken.load(Ordering::SeqCst) < switch {
+            break;
+        }
+        join(host);
         for _ in 0..BLOCK {
-            member += 1;
-            let started = Instant::now();
-            submit(
-                host,
-                "lending.loans.Join",
-                json!({"member_id": format!("member-{member}"), "name": "N"}),
-            );
-            let taken = started.elapsed();
+            let time = join(host);
             if now == READING {
-                reading.push(taken);
+                reading.push(time);
             } else {
-                idle.push(taken);
+                idle.push(time);
             }
         }
     }
@@ -312,7 +356,23 @@ fn trimmed_mean(mut durations: Vec<Duration>) -> Duration {
 const SLOWER: u32 = 4;
 const SLACK: Duration = Duration::from_millis(2);
 
-fn assert_not_paid_for(what: &str, (idle, reading): (Vec<Duration>, Vec<Duration>)) {
+/// How many commands each mode must have timed for the comparison to mean anything: two blocks.
+const MIN_COMMANDS: usize = BLOCK * 2;
+
+/// The comparison of the command times `joins` took under the deadline `within`: it fails,
+/// naming both counts, where either mode timed fewer than [`MIN_COMMANDS`], rather than skip.
+fn assert_not_paid_for(
+    what: &str,
+    (idle, reading): (Vec<Duration>, Vec<Duration>),
+    within: Duration,
+) {
+    assert!(
+        idle.len() >= MIN_COMMANDS && reading.len() >= MIN_COMMANDS,
+        "{what}: {} idle and {} reading commands ran within the deadline of {within:?}, fewer \
+         than the {MIN_COMMANDS} each mode needs to compare them",
+        idle.len(),
+        reading.len()
+    );
     let count = reading.len();
     let (idle, reading) = (trimmed_mean(idle), trimmed_mean(reading));
     assert!(
@@ -330,18 +390,200 @@ fn assert_not_paid_for(what: &str, (idle, reading): (Vec<Duration>, Vec<Duration
 #[test]
 fn adversary_reading_a_small_view_does_not_make_each_write_copy_the_whole_store() {
     let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state");
-    small_view_not_paid_for(host("memory", state.path()), 20_000);
+    small_view_not_paid_for(host("memory", state.path()), 20_000, IN_MEMORY);
 }
 
+/// The deadline of a memory store's case: its blocks of fast commands end long before it.
+const IN_MEMORY: Duration = Duration::from_secs(30);
+
 /// [`adversary_reading_a_small_view_does_not_make_each_write_copy_the_whole_store`] on `host`,
-/// with `held` loans.
-pub(crate) fn small_view_not_paid_for(mut host: Host, held: usize) {
+/// with `held` loans, the reset and the blocks of commands under one deadline `within` from the
+/// start: the blocks stop at it, and the comparison uses those that ran.
+pub(crate) fn small_view_not_paid_for(mut host: Host, held: usize, within: Duration) {
+    let deadline = Instant::now() + within;
     host.reset_to(world("held", held, "reader-0"))
         .expect("the world loads");
     let reader = host.reader();
     assert_not_paid_for(
         &format!("joining a member beside a read of the members, with {held} loans held"),
-        joins(&mut host, &reader, read_members),
+        joins(&mut host, &reader, read_members, timed, deadline),
+        within,
+    );
+}
+
+/// What each command of [`the_blocks_stop_at_their_deadline`] waits before it runs.
+const SLOW: Duration = Duration::from_millis(200);
+
+/// [`submit`], [`SLOW`] later: a command on a runner so loaded that the blocks cannot all run.
+fn slowly(host: &mut Host, command: &str, input: Value) -> Duration {
+    let started = Instant::now();
+    std::thread::sleep(SLOW);
+    submit(host, command, input);
+    started.elapsed()
+}
+
+/// The blocks of commands stop at their deadline: the one that starts before it ends, no other
+/// starts. Without the deadline the 96 commands of 200 ms (80 timed, one untimed a block) take
+/// 19 s.
+#[test]
+fn the_blocks_stop_at_their_deadline() {
+    let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state");
+    let mut host = host("memory", state.path());
+    let reader = host.reader();
+    let within = Duration::from_secs(2);
+    let started = Instant::now();
+    let (idle, reading) = joins(&mut host, &reader, read_members, slowly, started + within);
+    let taken = started.elapsed();
+    // One block: the waits of its untimed command and its timed ones; and a margin for the 6
+    // commands themselves, the switch, the start and the end of the thread beside.
+    let block = SLOW * u32::try_from(BLOCK + 1).expect("a few commands");
+    let margin = Duration::from_millis(500);
+    assert!(
+        taken <= within + block + margin,
+        "the blocks took {taken:?} under a deadline of {within:?}: more than the deadline and \
+         one block ({block:?}, with {margin:?} of margin)"
+    );
+    let blocks = (idle.len() + reading.len()) / BLOCK;
+    assert!(
+        blocks < BLOCKS * 2,
+        "{blocks} blocks ran under a deadline of {within:?}, every one of the {}: the deadline \
+         stopped none",
+        BLOCKS * 2
+    );
+}
+
+/// Too few commands in a mode fail the comparison, naming both counts, the minimum and the
+/// deadline: a case that skipped there would pass a writer that pays for the read.
+#[test]
+fn too_few_commands_fail_naming_the_counts() {
+    let times = |count: usize| vec![Duration::from_millis(1); count];
+    let within = Duration::from_secs(8);
+    let panic = std::panic::catch_unwind(|| {
+        assert_not_paid_for("a few joins", (times(3), times(7)), within);
+    })
+    .expect_err("3 idle and 7 reading times are too few to compare, and the comparison passed");
+    let message = panic
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+        .unwrap_or_default();
+    for part in [
+        "3 idle".to_owned(),
+        "7 reading".to_owned(),
+        MIN_COMMANDS.to_string(),
+        "8s".to_owned(),
+    ] {
+        assert!(
+            message.contains(&part),
+            "the comparison of 3 idle and 7 reading times under {within:?} answered {message:?}, \
+             which does not name {part:?}"
+        );
+    }
+}
+
+/// Adversary, wave 40 U6: one mode a command short of [`MIN_COMMANDS`] fails the comparison
+/// however many the other mode timed, and two full blocks each are enough. The case above gives
+/// both modes too few, so it stays green where the count check reads `||` for `&&` or `>` for
+/// `>=`: then 9 idle times beside 40 reading ones reach the trimmed mean, which drops none of 9.
+#[test]
+fn adversary_w40_u6_one_mode_short_of_the_minimum_fails_whatever_the_other_timed() {
+    let times = |count: usize| vec![Duration::from_millis(1); count];
+    let within = Duration::from_secs(8);
+    let short = MIN_COMMANDS - 1;
+    for (idle, reading) in [(short, BLOCK * BLOCKS), (BLOCK * BLOCKS, short)] {
+        let panic = std::panic::catch_unwind(|| {
+            assert_not_paid_for("one mode short", (times(idle), times(reading)), within);
+        })
+        .expect_err("one mode a command short of the minimum, and the comparison passed");
+        let message = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+            .unwrap_or_default();
+        assert!(
+            message.contains(&format!("{idle} idle"))
+                && message.contains(&format!("{reading} reading")),
+            "{idle} idle and {reading} reading times failed for another reason: {message:?}"
+        );
+    }
+    assert_not_paid_for(
+        "two blocks each",
+        (times(MIN_COMMANDS), times(MIN_COMMANDS)),
+        within,
+    );
+}
+
+/// Whether the thread beside read since [`paying`] last ran a command.
+static READ_SINCE_WRITE: AtomicBool = AtomicBool::new(false);
+
+/// [`read_members`], noting that a read ran.
+fn read_noted(reader: &Reader) {
+    READ_SINCE_WRITE.store(true, Ordering::SeqCst);
+    read_members(reader);
+}
+
+/// What a command of [`paying`] costs, and what it costs on top where a read ran since the last.
+const OWN: Duration = Duration::from_millis(10);
+const PAID: Duration = Duration::from_millis(40);
+
+/// How long a command of [`paying`] waits for a read beside it before it counts as one beside
+/// no read.
+const NO_READ: Duration = Duration::from_millis(50);
+
+/// A writer that pays for the read beside it, as the reviewed mutant of the reading handle
+/// does (a read makes the next write copy every entity): a command answers [`OWN`], and
+/// [`OWN`] + [`PAID`] where a read ran since the last command. It answers those times rather
+/// than taking them, so that what a loaded runner adds to every command (on macOS's runner a
+/// command meant to take 50 ms took 142 ms) does not decide the case; it waits up to
+/// [`NO_READ`] for a read, so that a thread beside that the runner held back still reads.
+fn paying(host: &mut Host, command: &str, input: Value) -> Duration {
+    let started = Instant::now();
+    while !READ_SINCE_WRITE.load(Ordering::SeqCst) && started.elapsed() < NO_READ {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let paid = READ_SINCE_WRITE.swap(false, Ordering::SeqCst);
+    submit(host, command, input);
+    if paid { OWN + PAID } else { OWN }
+}
+
+/// Adversary, wave 40 U6: a writer whose every command beside a read takes 5 times its own
+/// time (50 ms against 10 ms, over the bound of 4 times plus 2 ms, 42 ms) fails the comparison
+/// over all `BLOCKS * 2` blocks. Before each block ran a command untimed after its switch, it
+/// passed: the first command of each idle block paid for the read the block before it ended
+/// with, so 7 of the 40 idle times were paid, the trim dropped 4 and the idle mean rose to
+/// about 13.3 ms, a bound of about 55 ms. The reviewed mutant on PostgreSQL did the same: each
+/// idle block's first command took 17 to 27 ms against about 2.5 ms, the idle mean rose from
+/// about 2.5 to 4.0 to 4.8 ms, and 200 loans passed. With the command untimed but the switch
+/// slept rather than observed, a read the thread beside had started could still land in an
+/// idle block, and wall times decided the case: on macOS's runner 16 of the 40 idle commands
+/// took 50 ms or more, and it passed.
+#[test]
+fn adversary_w40_u6_a_writer_paying_five_times_its_time_for_each_read_fails() {
+    let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state");
+    let mut host = host("memory", state.path());
+    let reader = host.reader();
+    READ_SINCE_WRITE.store(false, Ordering::SeqCst);
+    let deadline = Instant::now() + IN_MEMORY;
+    let (idle, reading) = joins(&mut host, &reader, read_noted, paying, deadline);
+    assert_eq!(
+        (idle.len(), reading.len()),
+        (BLOCK * BLOCKS, BLOCK * BLOCKS),
+        "every block ran"
+    );
+    let verdict = std::panic::catch_unwind(|| {
+        assert_not_paid_for(
+            "a writer paying 5 times its time for each read",
+            (idle.clone(), reading.clone()),
+            IN_MEMORY,
+        );
+    });
+    let paid_idle = idle.iter().filter(|taken| **taken >= OWN + PAID).count();
+    assert!(
+        verdict.is_err(),
+        "a writer whose commands beside a read take {:?} against {OWN:?} passed the comparison: \
+         {paid_idle} of the {} idle commands paid for the read before their block",
+        reading.iter().sum::<Duration>() / u32::try_from(reading.len()).expect("a few"),
+        idle.len()
     );
 }
 
@@ -349,6 +591,7 @@ pub(crate) fn small_view_not_paid_for(mut host: Host, held: usize) {
 /// readers share, so a command that publishes while a read holds it copies the whole history.
 #[test]
 fn adversary_reading_the_events_does_not_make_each_command_copy_every_event_published() {
+    let deadline = Instant::now() + IN_MEMORY;
     let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state");
     let mut host = host("memory", state.path());
     for index in 0..20_000 {
@@ -365,7 +608,8 @@ fn adversary_reading_the_events_does_not_make_each_command_copy_every_event_publ
     );
     assert_not_paid_for(
         "joining a member beside a read of the events, with 20000 events published",
-        joins(&mut host, &reader, read_events),
+        joins(&mut host, &reader, read_events, timed, deadline),
+        IN_MEMORY,
     );
 }
 

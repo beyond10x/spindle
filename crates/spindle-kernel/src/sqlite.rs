@@ -42,6 +42,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(feature = "sqlite")]
 use std::sync::{Condvar, Mutex, PoisonError};
 
+#[cfg(feature = "sqlite")]
 use eventlog_core::EventStore;
 use eventlog_core::{
     AppendGroup, AppendGroupResult, CommandMeta, EventLogError, Expected, Guard, MAX_READ_LIMIT,
@@ -149,8 +150,7 @@ const FIRST_READ_BATCH: usize = 64;
 /// About how many bytes of rows one call reads, by the largest row read so far ([`weight`]): a
 /// statement reading rows of a mebibyte 1,000 at a time outlasts the store's deadline.
 const READ_BYTES: usize = 32 << 20;
-/// How many feed events one read of a SQLite scan asks for.
-#[cfg(feature = "sqlite")]
+/// How many feed events one read of a scan asks for.
 const FEED_PAGE: usize = 500;
 
 /// What a scan reads the log through: every event of the tenant, in commit order.
@@ -1296,7 +1296,8 @@ impl<L: Log> LogStore<L> {
     /// question, and once it is set the wait is given up: `false`, where the feed answering the
     /// appends is `true`; a read that does not wait is never given up. A reader stopped at exit
     /// so leaves within one pause between two asks, at most 100 ms, and one ask
-    /// (`story:leader-exits-promptly-on-sigterm`).
+    /// (`story:leader-exits-promptly-on-sigterm`). A read of a reading handle waits holding no
+    /// turn, each question on a turn of its own (`LogStore::published_on`).
     ///
     /// # Errors
     /// [`StoreError::Backend`] when the feed cannot be read, or still withholds the append after
@@ -1304,6 +1305,37 @@ impl<L: Log> LogStore<L> {
     /// position, the limit, the time the read waited and whether an older transaction held it
     /// back.
     fn published(&self, stop: Option<&AtomicBool>) -> Result<bool, StoreError> {
+        self.published_asking(stop, || Ok(Some(())))
+    }
+
+    /// [`LogStore::published`] for a read of a reading handle that takes `turns`
+    /// ([`SharedReading`]): the read holds no turn while it waits, and each question it asks the
+    /// server takes a turn of its own, so a read the feed holds back up to the ceiling does not
+    /// keep the reads in line behind it past their turn wait. A turn not had within the turn
+    /// wait fails the read; one still awaited once `stop` is set gives it up.
+    ///
+    /// # Errors
+    /// As [`LogStore::published`], and [`StoreError::Backend`] where a question waited the
+    /// turn wait for its turn ([`Turns::take_unless`]).
+    #[cfg(feature = "postgres")]
+    fn published_on(&self, stop: Option<&AtomicBool>, turns: &Turns) -> Result<bool, StoreError> {
+        self.published_asking(stop, || turns.take_unless(stop))
+    }
+
+    /// [`LogStore::published`], each question to the server asked while it holds what `turn`
+    /// takes: `false` where `turn` takes nothing, the read given up.
+    fn published_asking<T>(
+        &self,
+        stop: Option<&AtomicBool>,
+        turn: impl Fn() -> Result<Option<T>, StoreError>,
+    ) -> Result<bool, StoreError> {
+        // One question on a turn of its own: `None` where the read was given up waiting for it.
+        let on_turn = |question: &dyn Fn() -> Result<bool, StoreError>| {
+            let Some(_turn) = turn()? else {
+                return Ok(None);
+            };
+            Ok::<_, StoreError>(Some(question()))
+        };
         if !L::WITHHOLDS {
             return Ok(true);
         }
@@ -1326,7 +1358,10 @@ impl<L: Log> LogStore<L> {
         let mut deadline = bound;
         let mut pause = std::time::Duration::from_millis(5);
         loop {
-            if self.answers(committed)? {
+            let Some(answered) = on_turn(&|| self.answers(committed))? else {
+                return Ok(false);
+            };
+            if answered? {
                 return Ok(true);
             }
             let waited = started.elapsed();
@@ -1343,12 +1378,20 @@ impl<L: Log> LogStore<L> {
                 return Ok(false);
             }
             if waited >= deadline {
-                match L::held_back(self, committed) {
+                let Some(older) = on_turn(&|| L::held_back(self, committed))? else {
+                    return Ok(false);
+                };
+                match older {
                     Ok(true) => deadline = started.elapsed() + bound,
                     // Nothing holds the write back any more, and nothing can again: the feed
                     // answers it now or not at all.
-                    Ok(false) if self.answers(committed)? => return Ok(true),
                     Ok(false) => {
+                        let Some(answered) = on_turn(&|| self.answers(committed))? else {
+                            return Ok(false);
+                        };
+                        if answered? {
+                            return Ok(true);
+                        }
                         return Err(withheld(bound, ", and no older transaction held it back"));
                     }
                     Err(error) => {
@@ -1384,10 +1427,11 @@ impl<L: Log> LogStore<L> {
 
 /// How long a read of the feed waits for it to answer the store's own writes while no older
 /// transaction holds the feed back, and between two asks of the server whether one does
-/// ([`LogStore::published`]): as long as a read of a reading handle waits for its turn
-/// (`TURN_WAIT`), three times eventlog's longest transaction of a store
+/// ([`LogStore::published`]): three times eventlog's longest transaction of a store
 /// (`PoolOptions::transaction_timeout`, 10 s), so a transaction of any Spindle store on the same
-/// server delays the read and does not fail it.
+/// server delays the read and does not fail it. It bounds the wait for the feed; how long a read
+/// of a reading handle, or one question of its wait for the feed, waits for a turn is
+/// `TURN_WAIT`, a bound of its own.
 const PUBLISH_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The longest a read of the feed waits in all while a write transaction older than the store's
@@ -1422,7 +1466,7 @@ impl Default for FeedWait {
 #[cfg(feature = "postgres")]
 pub(crate) struct SharedReading<L> {
     store: LogStore<L>,
-    turns: Turns,
+    turns: Arc<Turns>,
 }
 
 #[cfg(feature = "postgres")]
@@ -1432,16 +1476,26 @@ impl<L> SharedReading<L> {
     pub(crate) fn new(store: LogStore<L>, cap: usize) -> Self {
         Self {
             store,
-            turns: Turns::new(cap, TURN_WAIT),
+            turns: Arc::new(Turns::new(cap, TURN_WAIT)),
+        }
+    }
+
+    /// [`SharedReading::new`], each read waiting its turn for at most `wait`.
+    #[cfg(all(test, feature = "sqlite"))]
+    pub(crate) fn waiting(store: LogStore<L>, cap: usize, wait: std::time::Duration) -> Self {
+        Self {
+            store,
+            turns: Arc::new(Turns::new(cap, wait)),
         }
     }
 }
 
 #[cfg(feature = "postgres")]
 impl<L: Log> SharedReading<L> {
-    /// The events placed after `position` on a turn, the lease checked before the read and after
-    /// it where the store is fenced; no event once `stop`, where given, is set while the read
-    /// waits for its turn or for the feed.
+    /// The events placed after `position`, read on a turn once the feed answers the store's own
+    /// writes, waited for on no turn ([`LogStore::placed_after`]); the lease checked before the
+    /// read and after it where the store is fenced; no event once `stop`, where given, is set
+    /// while the read waits for its turn or for the feed.
     fn placed_unless(
         &self,
         position: u64,
@@ -1449,17 +1503,23 @@ impl<L: Log> SharedReading<L> {
         stop: Option<&AtomicBool>,
     ) -> Result<Vec<(u64, Committed)>, StoreError> {
         self.store.current()?;
-        let Some(_turn) = self.turns.take_unless(stop)? else {
-            return Ok(Vec::new());
-        };
         // A read given up answers no event: the egress lane that asked leaves.
         let placed = self
             .store
-            .placed_after(position, limit, stop)?
+            .placed_after(position, limit, stop, &self.turns)?
             .unwrap_or_default();
         self.store.current()?;
         Ok(placed)
     }
+}
+
+/// The answer of a read given no stop flag, which is never given up.
+///
+/// # Errors
+/// [`StoreError::Backend`] where it was given up all the same.
+#[cfg(feature = "postgres")]
+fn unstopped<T>(read: Option<T>) -> Result<T, StoreError> {
+    read.ok_or_else(|| StoreError::Backend("a read with no stop flag was stopped".to_owned()))
 }
 
 #[cfg(feature = "postgres")]
@@ -1480,10 +1540,17 @@ impl<L: Log> Reading for SharedReading<L> {
         Ok(Box::new(Checked::new(&self.store, &self.turns, entities)))
     }
 
-    /// Reads the feed through the store's own pool on a turn, as a scan does.
+    /// Reads the feed through the store's own pool on a turn, as a scan does, once the feed
+    /// answers the store's own writes: that wait holds no turn while it sleeps, and each
+    /// question it asks takes one ([`LogStore::published_on`]).
     fn events_after(&self, position: u64, limit: usize) -> Result<Vec<Committed>, StoreError> {
-        let _turn = self.turns.take()?;
-        self.store.committed_after(position, limit)
+        Ok(unstopped(
+            self.store
+                .placed_after(position, limit, None, &self.turns)?,
+        )?
+        .into_iter()
+        .map(|(_, committed)| committed)
+        .collect())
     }
 
     /// Reads the feed through the store's own pool on a turn, as a scan does. Where the store is
@@ -1517,28 +1584,22 @@ impl<L: Log> Reading for SharedReading<L> {
         limit: usize,
         stop: &AtomicBool,
     ) -> Result<Option<Vec<Committed>>, StoreError> {
-        let Some(_turn) = self.turns.take_unless(Some(stop))? else {
-            return Ok(None);
-        };
         Ok(self
             .store
-            .placed_after(position, limit, Some(stop))?
+            .placed_after(position, limit, Some(stop), &self.turns)?
             .map(|placed| placed.into_iter().map(|(_, committed)| committed).collect()))
     }
 
-    /// Reads the feed through the store's own pool on a turn, as a scan does.
+    /// Reads the feed through the store's own pool on a turn, as a scan does, once the feed
+    /// answers the store's own writes, waited for as [`SharedReading::events_after`] waits.
     fn events_head(&self) -> Result<u64, StoreError> {
-        let _turn = self.turns.take()?;
-        self.store.feed_end()
+        unstopped(self.store.feed_end_on(None, &self.turns)?)
     }
 
     /// [`SharedReading::events_head`], whose wait for its turn and for the feed looks at `stop`:
     /// `None` where it was given up while it waited.
     fn events_head_unless_stopped(&self, stop: &AtomicBool) -> Result<Option<u64>, StoreError> {
-        let Some(_turn) = self.turns.take_unless(Some(stop))? else {
-            return Ok(None);
-        };
-        self.store.feed_end_unless(stop)
+        self.store.feed_end_on(Some(stop), &self.turns)
     }
 
     fn events_id(&self) -> Result<u64, StoreError> {
@@ -1547,7 +1608,10 @@ impl<L: Log> Reading for SharedReading<L> {
     }
 }
 
-/// How long a read of a [`SharedReading`] waits for its turn before it is refused.
+/// How long a read of a [`SharedReading`] waits for its turn before it is refused: each turn it
+/// takes, one for each question of its wait for the feed ([`LogStore::published_on`]) and one for
+/// the read after it. It bounds the wait in line; the wait for the feed is bounded by
+/// [`PUBLISH_WAIT`] and [`PUBLISH_CEILING`].
 #[cfg(feature = "postgres")]
 const TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -1805,22 +1869,28 @@ impl<L: Log> LogStore<L> {
         self.placed_read(position, limit)
     }
 
-    /// [`LogStore::placed`], `None` where `stop` is given and is set while the read waits for the
-    /// feed to answer the store's own writes ([`LogStore::published`]): the read was given up. A
-    /// read that does not wait answers its events, the flag set or not.
+    /// [`LogStore::placed`] for a read of a reading handle that takes `turns`: it waits for the
+    /// feed holding no turn ([`LogStore::published_on`]), then reads on a turn of its own, at
+    /// the position that wait answered. `None` where `stop` is given and is set while the read
+    /// waits for the feed or for a turn: the read was given up. A read that does not wait
+    /// answers its events, the flag set or not.
     #[cfg(feature = "postgres")]
     fn placed_after(
         &self,
         position: u64,
         limit: usize,
         stop: Option<&AtomicBool>,
+        turns: &Turns,
     ) -> Result<Option<Vec<(u64, Committed)>>, StoreError> {
         if limit == 0 {
             return Ok(Some(Vec::new()));
         }
-        if !self.published(stop)? {
+        if !self.published_on(stop, turns)? {
             return Ok(None);
         }
+        let Some(_turn) = turns.take_unless(stop)? else {
+            return Ok(None);
+        };
         self.placed_read(position, limit).map(Some)
     }
 
@@ -1898,14 +1968,22 @@ impl<L: Log> LogStore<L> {
         self.feed_last()
     }
 
-    /// [`LogStore::feed_end`], `None` where `stop` is set while the read waits for the feed to
-    /// answer the store's own writes: the read was given up. A read that does not wait answers the
-    /// head, the flag set or not.
+    /// [`LogStore::feed_end`] for a read of a reading handle that takes `turns`: it waits for the
+    /// feed holding no turn ([`LogStore::published_on`]), then reads on a turn of its own.
+    /// `None` where `stop` is given and is set while the read waits for the feed or for a turn:
+    /// the read was given up. A read that does not wait answers the head, the flag set or not.
     #[cfg(feature = "postgres")]
-    fn feed_end_unless(&self, stop: &AtomicBool) -> Result<Option<u64>, StoreError> {
-        if !self.published(Some(stop))? {
+    fn feed_end_on(
+        &self,
+        stop: Option<&AtomicBool>,
+        turns: &Turns,
+    ) -> Result<Option<u64>, StoreError> {
+        if !self.published_on(stop, turns)? {
             return Ok(None);
         }
+        let Some(_turn) = turns.take_unless(stop)? else {
+            return Ok(None);
+        };
         self.feed_last().map(Some)
     }
 
@@ -3714,8 +3792,65 @@ mod tests {
         withheld: Arc<AtomicBool>,
         older: Arc<AtomicBool>,
         asking: Duration,
-        /// When each answer was asked for and given.
-        asked: Mutex<Vec<(std::time::Instant, std::time::Instant)>>,
+        /// Each question asked of it, in the order they were answered.
+        asked: Mutex<Vec<Asked>>,
+        /// How many turns of a reading handle on it are in use, once a test set it
+        /// ([`withholding_reading`]).
+        in_use: std::sync::OnceLock<Box<dyn Fn() -> usize + Send + Sync>>,
+    }
+
+    /// What a [`Withholding`] log was asked.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Question {
+        /// A read of its feed.
+        Feed,
+        /// Whether an older transaction holds the feed back ([`Log::held_back`]).
+        HeldBack,
+    }
+
+    /// One question a [`Withholding`] log answered.
+    #[derive(Clone, Debug)]
+    struct Asked {
+        question: Question,
+        /// The thread that asked it.
+        #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
+        reader: std::thread::ThreadId,
+        /// When it was asked and answered.
+        started: std::time::Instant,
+        ended: std::time::Instant,
+        /// The turns of the reading handle in use while it was answered, where a test counts
+        /// them.
+        #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
+        in_use: Option<usize>,
+    }
+
+    impl Withholding {
+        /// Records `question`, asked at `started` and answered now.
+        fn record(&self, question: Question, started: std::time::Instant) {
+            let in_use = self.in_use.get().map(|count| count());
+            self.asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(Asked {
+                    question,
+                    reader: std::thread::current().id(),
+                    started,
+                    ended: std::time::Instant::now(),
+                    in_use,
+                });
+        }
+
+        /// When each question whether an older transaction holds the feed back was asked and
+        /// answered.
+        fn held_back_asked(&self) -> Vec<(std::time::Instant, std::time::Instant)> {
+            self.asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .filter(|asked| asked.question == Question::HeldBack)
+                .map(|asked| (asked.started, asked.ended))
+                .collect()
+        }
     }
 
     /// The body of every call of a [`Withholding`] log but its feed's.
@@ -3781,6 +3916,7 @@ mod tests {
             after_position: u64,
             limit: usize,
         ) -> eventlog_core::BoxFuture<'a, Result<eventlog_core::FeedPage, EventLogError>> {
+            self.record(Question::Feed, std::time::Instant::now());
             if self.withheld.load(Ordering::SeqCst) {
                 return Box::pin(async move {
                     Ok(eventlog_core::FeedPage {
@@ -3953,12 +4089,7 @@ mod tests {
         fn held_back(store: &LogStore<Self>, _: u64) -> Result<bool, StoreError> {
             let started = std::time::Instant::now();
             std::thread::sleep(store.log.asking);
-            let mut asked = store
-                .log
-                .asked
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            asked.push((started, std::time::Instant::now()));
+            store.log.record(Question::HeldBack, started);
             Ok(store.log.older.load(Ordering::SeqCst))
         }
 
@@ -4008,6 +4139,7 @@ mod tests {
                 older: Arc::clone(&older),
                 asking,
                 asked: Mutex::default(),
+                in_use: std::sync::OnceLock::new(),
             },
             Arc::clone(&written.runtime),
             None,
@@ -4124,12 +4256,7 @@ mod tests {
             "the stopped read left after {took:?}"
         );
         assert!(
-            store
-                .log
-                .asked
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_empty(),
+            store.log.held_back_asked().is_empty(),
             "the stopped read asked whether an older transaction holds the feed back"
         );
     }
@@ -4158,12 +4285,7 @@ mod tests {
         ] {
             assert!(text.contains(&named), "{named:?} is not in: {text}");
         }
-        let asked = store
-            .log
-            .asked
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let asked = store.log.held_back_asked();
         assert!(asked.len() >= 2, "the read asked {} times", asked.len());
         for pair in asked.windows(2) {
             let gap = pair[1].0.saturating_duration_since(pair[0].1);
@@ -4172,6 +4294,240 @@ mod tests {
                 "the read asked again {gap:?} after the last answer, within its bound {bound:?}"
             );
         }
+    }
+
+    /// A reading handle of one turn on the [`Withholding`] `store`, each read waiting for its turn
+    /// at most `wait`; the stub counts its turns in use as it answers each question.
+    #[cfg(feature = "postgres")]
+    fn withholding_reading(
+        store: &LogStore<Withholding>,
+        wait: Duration,
+    ) -> SharedReading<Withholding> {
+        let reading = SharedReading::waiting(store.shared(), 1, wait);
+        let turns = Arc::clone(&reading.turns);
+        assert!(
+            store
+                .log
+                .in_use
+                .set(Box::new(move || turns.lock().running))
+                .is_ok(),
+            "one reading handle counts the stub's turns"
+        );
+        reading
+    }
+
+    /// `story:feed-turn-wait-under-long-hold`: a read of the reading handle that waits in line
+    /// for a turn does not fail at its turn wait while the read ahead of it waits for the feed
+    /// past it; both answer the position once the write is released.
+    #[cfg(feature = "postgres")]
+    #[test]
+    fn a_read_in_line_outlasts_its_turn_wait_while_the_read_ahead_is_held_back() {
+        let (store, withheld, older, position) =
+            withholding(Duration::from_millis(50), Duration::from_secs(3));
+        let reading = withholding_reading(&store, Duration::from_millis(100));
+        let hold = Duration::from_millis(500);
+        let started = std::time::Instant::now();
+        let (first, second) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| reading.events_head());
+            std::thread::sleep(Duration::from_millis(100));
+            let second = scope.spawn(|| reading.events_head());
+            std::thread::sleep(hold.saturating_sub(started.elapsed()));
+            withheld.store(false, Ordering::SeqCst);
+            older.store(false, Ordering::SeqCst);
+            (
+                first.join().expect("the first read ends"),
+                second.join().expect("the second read ends"),
+            )
+        });
+        assert!(
+            matches!(first, Ok(head) if head == position),
+            "the read held back answers the position {position}: {first:?}"
+        );
+        assert!(
+            matches!(second, Ok(head) if head == position),
+            "the read in line answers the position {position}: {second:?}"
+        );
+    }
+
+    /// `story:feed-turn-wait-under-long-hold`: a read waiting for the feed holds no turn while it
+    /// sleeps. Each question it asks takes a turn of its own, so a second read asks its own
+    /// questions between two of the first one's, while the write is still held back.
+    #[cfg(feature = "postgres")]
+    #[test]
+    fn each_question_inside_the_feed_wait_takes_a_turn_of_its_own() {
+        let (store, withheld, older, position) =
+            withholding(Duration::from_millis(50), Duration::from_secs(3));
+        let reading = withholding_reading(&store, Duration::from_secs(1));
+        let hold = Duration::from_millis(500);
+        let started = std::time::Instant::now();
+        let (readers, released, answers) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| reading.events_head());
+            std::thread::sleep(Duration::from_millis(100));
+            let second = scope.spawn(|| reading.events_head());
+            std::thread::sleep(hold.saturating_sub(started.elapsed()));
+            let released = std::time::Instant::now();
+            withheld.store(false, Ordering::SeqCst);
+            older.store(false, Ordering::SeqCst);
+            let readers = (first.thread().id(), second.thread().id());
+            (
+                readers,
+                released,
+                (
+                    first.join().expect("the first read ends"),
+                    second.join().expect("the second read ends"),
+                ),
+            )
+        });
+        for answer in [&answers.0, &answers.1] {
+            assert!(
+                matches!(answer, Ok(head) if *head == position),
+                "each read answers the position {position}: {answer:?}"
+            );
+        }
+        let asked = store
+            .log
+            .asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        for question in &asked {
+            assert_eq!(
+                question.in_use,
+                Some(1),
+                "a question ran on no turn of its own: {question:?}"
+            );
+        }
+        let first = |at: &dyn Fn(&Asked) -> bool| {
+            asked
+                .iter()
+                .any(|question| question.reader == readers.0 && at(question))
+        };
+        let between = asked.iter().any(|question| {
+            question.reader == readers.1
+                && question.started < released
+                && first(&|before| before.ended <= question.started)
+                && first(&|after| after.started >= question.ended)
+        });
+        assert!(
+            between,
+            "the second read asked nothing between two questions of the first before the write \
+             was released: {asked:?}"
+        );
+    }
+
+    /// `story:feed-turn-wait-under-long-hold`: a read whose turn never comes still fails at its
+    /// turn wait, which names the wait.
+    #[cfg(feature = "postgres")]
+    #[test]
+    fn a_read_whose_turn_never_comes_fails_at_its_turn_wait() {
+        let ceiling = Duration::from_secs(3);
+        let (store, _withheld, _older, _) = withholding(Duration::from_millis(50), ceiling);
+        let wait = Duration::from_millis(100);
+        let reading = withholding_reading(&store, wait);
+        let held = reading.turns.take().expect("the only turn");
+        let started = std::time::Instant::now();
+        let failed = reading.events_head();
+        let took = started.elapsed();
+        drop(held);
+        let Err(error) = failed else {
+            panic!("the read answered {failed:?} while its only turn was held");
+        };
+        let text = error.to_string();
+        for named in ["waited", "100ms"] {
+            assert!(text.contains(named), "{named:?} is not in: {text}");
+        }
+        assert!(
+            took >= wait && took < ceiling,
+            "the read failed after {took:?}, not within its turn wait {wait:?} and its ceiling \
+             {ceiling:?}"
+        );
+    }
+
+    /// `story:feed-turn-wait-under-long-hold`: an events read ([`LogStore::placed_after`]) reads
+    /// the feed after its wait on a turn of its own: once the write is released, every read of the
+    /// feed the stub answers, the read after the wait among them, runs with one turn in use.
+    #[cfg(feature = "postgres")]
+    #[test]
+    fn the_events_read_after_the_feed_wait_takes_a_turn_of_its_own() {
+        let (store, withheld, older, _) =
+            withholding(Duration::from_millis(50), Duration::from_secs(3));
+        let reading = withholding_reading(&store, Duration::from_secs(1));
+        let (released, read) = std::thread::scope(|scope| {
+            let read = scope.spawn(|| reading.events_after(0, usize::MAX));
+            std::thread::sleep(Duration::from_millis(150));
+            let released = std::time::Instant::now();
+            withheld.store(false, Ordering::SeqCst);
+            older.store(false, Ordering::SeqCst);
+            (released, read.join().expect("the read ends"))
+        });
+        assert!(read.is_ok(), "the read answers once released: {read:?}");
+        let after: Vec<Asked> = store
+            .log
+            .asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|asked| asked.question == Question::Feed && asked.started >= released)
+            .cloned()
+            .collect();
+        assert!(
+            after.len() >= 2,
+            "the feed was asked once it answered the write and read after it: {after:?}"
+        );
+        for question in &after {
+            assert_eq!(
+                question.in_use,
+                Some(1),
+                "a read of the feed after the wait ran on no turn of its own: {question:?}"
+            );
+        }
+    }
+
+    /// `story:feed-turn-wait-under-long-hold`: a feed read waiting in line for the turn of a
+    /// question of its feed wait leaves once its stop flag is set, within a look at the flag
+    /// (`STOP_LOOK`), not at its turn wait.
+    #[cfg(feature = "postgres")]
+    #[test]
+    fn a_stopped_read_in_line_for_a_questions_turn_leaves_within_its_stop_look() {
+        let (store, _withheld, _older, _) =
+            withholding(Duration::from_millis(50), Duration::from_secs(3));
+        let wait = Duration::from_secs(1);
+        let reading = withholding_reading(&store, wait);
+        let held = reading
+            .turns
+            .take()
+            .expect("another reader holds the only turn");
+        let stop = AtomicBool::new(false);
+        let (stopped, answered, returned) = std::thread::scope(|scope| {
+            let read = scope.spawn(|| {
+                let answered = reading.events_head_unless_stopped(&stop);
+                (answered, std::time::Instant::now())
+            });
+            std::thread::sleep(Duration::from_millis(100));
+            let stopped = std::time::Instant::now();
+            stop.store(true, Ordering::SeqCst);
+            let (answered, returned) = read.join().expect("the read ends");
+            (stopped, answered, returned)
+        });
+        drop(held);
+        assert!(
+            matches!(answered, Ok(None)),
+            "the read stopped in line is given up: {answered:?}"
+        );
+        let took = returned.saturating_duration_since(stopped);
+        assert!(
+            took < Duration::from_millis(200),
+            "the read left {took:?} after its stop, its turn wait {wait:?}"
+        );
+        assert!(
+            store
+                .log
+                .asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty(),
+            "the read asked the stub a question without a turn"
+        );
     }
 }
 

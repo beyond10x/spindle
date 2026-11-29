@@ -20,10 +20,16 @@ mod adversary_rally;
 #[cfg(target_os = "linux")]
 mod adversary_transport;
 #[cfg(target_os = "linux")]
+mod adversary_w40_u3;
+#[cfg(target_os = "linux")]
+mod guest_binaries;
+#[cfg(target_os = "linux")]
 mod initramfs;
 #[cfg(target_os = "linux")]
 mod microvm;
 #[cfg(not(target_os = "linux"))]
 mod off_linux;
+#[cfg(target_os = "linux")]
+mod probe;
 #[cfg(target_os = "linux")]
 mod rally;

@@ -9,12 +9,12 @@
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use spindle_capability::{Environment, derive};
 use spindle_qemu::{
-    Artifact, BuildError, Exit, GUEST_OUTPUT, GuestImage, HostKernel, LaunchError, LaunchPlan,
-    Launcher, Network, Peer, QemuLauncher, ResourceKind, Resources, StaticBinaries, TargetKind,
+    Artifact, Exit, GUEST_OUTPUT, GuestImage, HostKernel, LaunchError, LaunchPlan, Launcher,
+    Network, Peer, QemuLauncher, ResourceKind, Resources, StaticBinaries, TargetKind,
 };
 use spindle_target::{EnvironmentAdmission, StartError, Target, TargetState};
 
@@ -40,14 +40,10 @@ fn work_dir() -> PathBuf {
 }
 
 fn prepare() -> Result<Host, String> {
+    let binaries = StaticBinaries::locate(&workspace()).map_err(|missing| missing.to_string())?;
     let (qemu, kernel) = spindle_qemu::vm_prerequisites()?;
     let work = work_dir();
     std::fs::create_dir_all(&work).map_err(|error| format!("{}: {error}", work.display()))?;
-    let binaries = match StaticBinaries::build(&workspace(), &work.join("musl-target")) {
-        Ok(binaries) => binaries,
-        Err(BuildError::TargetMissing(reason)) => return Err(reason),
-        Err(error) => return Err(format!("the static guest build failed: {error}")),
-    };
     Ok(Host {
         qemu,
         kernel,
@@ -271,7 +267,7 @@ fn two_qemu_instances_reach_each_other_over_tcp() {
         guest(
             host,
             initramfs,
-            &format!("/bin/spindle-qemu-probe call {server} ping-from-east"),
+            &format!("/bin/spindle-qemu-probe call {server} ping-from-east --within 40"),
         ),
         small(),
         client,
@@ -281,28 +277,132 @@ fn two_qemu_instances_reach_each_other_over_tcp() {
         address: server,
     });
 
-    let mut west = launcher.launch(&serve).expect("the serving microVM starts");
-    let mut east = launcher.launch(&call).expect("the calling microVM starts");
-    let east_exit = finished(&mut east);
-    let west_exit = finished(&mut west);
-    let east_console = console(east.console());
-    let west_console = console(west.console());
+    let started = Instant::now();
+    let mut west = Watched::launch(&mut launcher, &serve, "the serving microVM starts");
+    let mut east = Watched::launch(&mut launcher, &call, "the calling microVM starts");
+    let deadline = started + PAIR;
+    while !(west.exited() && east.exited()) && Instant::now() < deadline {
+        west.poll();
+        east.poll();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let in_time = west.exited() && east.exited();
+    let west_exit = west.end();
+    let east_exit = east.end();
+    let report = pair_report(&[&west, &east]);
+    eprintln!("{}", west.times());
+    eprintln!("{}", east.times());
 
-    assert_eq!(
-        east_exit, OK,
-        "east:\n{east_console}\nwest:\n{west_console}"
-    );
-    assert_eq!(west_exit, OK, "west:\n{west_console}");
     assert!(
-        guest_lines(&east_console).contains(&"reply: pong ping-from-east".to_owned()),
-        "east never got the reply:\n{east_console}"
+        in_time,
+        "the pair did not finish within one deadline of {PAIR:?}\n{report}"
+    );
+    assert_eq!(east_exit, Ok(OK), "east did not exit OK\n{report}");
+    assert_eq!(west_exit, Ok(OK), "west did not exit OK\n{report}");
+    assert!(
+        guest_lines(&east.console()).contains(&"reply: pong ping-from-east".to_owned()),
+        "east never got the reply\n{report}"
     );
     assert!(
-        guest_lines(&west_console)
+        guest_lines(&west.console())
             .iter()
             .any(|line| line.starts_with("served 10.77.0.3:")),
-        "west never served east:\n{west_console}"
+        "west never served east\n{report}"
     );
+}
+
+/// The one deadline both microVMs of the tcp pair finish under, from the first launch.
+const PAIR: Duration = Duration::from_secs(50);
+
+/// The console line the guest init writes once eth0 is up, or failed: the end of its boot.
+const BOOTED: &str = "spindle-init: eth0";
+
+/// A microVM of the tcp pair, with the time it took to boot and to exit, from its launch.
+struct Watched {
+    vm: spindle_qemu::QemuInstance,
+    launched: Instant,
+    boot: Option<Duration>,
+    exit: Option<(Result<Exit, String>, Duration)>,
+}
+
+impl Watched {
+    fn launch(launcher: &mut QemuLauncher, plan: &LaunchPlan, starts: &str) -> Self {
+        let launched = Instant::now();
+        let vm = launcher.launch(plan).expect(starts);
+        Self {
+            vm,
+            launched,
+            boot: None,
+            exit: None,
+        }
+    }
+
+    fn exited(&self) -> bool {
+        self.exit.is_some()
+    }
+
+    fn console(&self) -> String {
+        console(self.vm.console())
+    }
+
+    /// Note the boot line and the exit, once each, at the time they are first seen.
+    fn poll(&mut self) {
+        if self.exit.is_none() {
+            match self.vm.wait(Duration::ZERO) {
+                Ok(None) => {}
+                Ok(Some(exit)) => self.exit = Some((Ok(exit), self.launched.elapsed())),
+                Err(error) => self.exit = Some((Err(error.to_string()), self.launched.elapsed())),
+            }
+        }
+        if self.boot.is_none() && self.console().contains(BOOTED) {
+            self.boot = Some(self.launched.elapsed());
+        }
+    }
+
+    /// How the microVM ended; one still running is stopped and reported as not finished.
+    fn end(&mut self) -> Result<Exit, String> {
+        self.poll();
+        match &self.exit {
+            Some((exit, _)) => exit.clone(),
+            None => {
+                let stopped = self.vm.stop();
+                Err(format!(
+                    "still running after {:?}, stopped: {stopped:?}",
+                    self.launched.elapsed()
+                ))
+            }
+        }
+    }
+
+    fn times(&self) -> String {
+        let since = |time: Option<Duration>| {
+            time.map_or_else(|| "never".to_owned(), |time| format!("{time:?}"))
+        };
+        format!(
+            "{}: boot {}, exit {}",
+            self.vm.instance_id(),
+            since(self.boot),
+            since(self.exit.as_ref().map(|(_, time)| *time)),
+        )
+    }
+}
+
+/// Both microVMs' boot and exit times, consoles and `qemu.log` files.
+fn pair_report(vms: &[&Watched]) -> String {
+    let mut report = String::new();
+    for vm in vms {
+        report.push_str(&vm.times());
+        report.push('\n');
+    }
+    for vm in vms {
+        let id = vm.vm.instance_id();
+        report.push_str(&format!(
+            "--- {id} console ---\n{}\n--- {id} qemu.log ---\n{}\n",
+            vm.console(),
+            console(vm.vm.log())
+        ));
+    }
+    report
 }
 
 fn facts(text: &str) -> (Option<u64>, Option<u64>, Option<String>) {

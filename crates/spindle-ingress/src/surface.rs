@@ -134,6 +134,9 @@ pub struct Route {
     pub path: String,
     /// The command or view it serves.
     pub operation: Operation,
+    /// The domain that declares the command or view, by its qualified name, as the
+    /// specification gives it.
+    pub domain: String,
     segments: Vec<Segment>,
     /// Whether an `ess-http/1` binding declares it: a declared template's literals are compared
     /// with a request segment in its [`literal_spelling`]; a derived route's path exactly.
@@ -1947,11 +1950,16 @@ fn route(
         what: format!("the path {path}: {reasons:?}"),
     })?;
     let caller = chosen(ir, &operation, callers);
+    let domain = match bound.serves {
+        ess_gen::http::Served::Command(handle) => ir.command(handle).domain.name().to_string(),
+        ess_gen::http::Served::View(handle) => ir.view(handle).domain.name().to_string(),
+    };
     let mut route = Route {
         component: component.to_owned(),
         method: bound.method.binding(),
         path,
         operation,
+        domain,
         segments,
         declared: bound.declared.is_some(),
         variables: Vec::new(),

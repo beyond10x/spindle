@@ -452,9 +452,16 @@ fn a_slow_view_read_shows_in_its_route_duration_series_only() {
     assert_eq!(status, 404, "{body}");
 
     let metrics = scraped(&listener, &mut host, address);
+    // story:request-histogram-operation-labels: a routed series names its operation, an
+    // unrouted one nothing.
     let bucket = |route: &str, le: &str| {
+        let named = if route.is_empty() {
+            "domain=\"\",kind=\"\",name=\"\""
+        } else {
+            "domain=\"study.desk\",kind=\"view\",name=\"study.desk.AllDesks\""
+        };
         format!(
-            "spindle_http_request_duration_seconds_bucket{{method=\"GET\",route=\"{route}\",le=\"{le}\"}}"
+            "spindle_http_request_duration_seconds_bucket{{method=\"GET\",route=\"{route}\",{named},le=\"{le}\"}}"
         )
     };
     let value = |series: String| {
@@ -489,6 +496,165 @@ fn the_last_scrape_duration_is_a_gauge() {
         .unwrap_or_else(|| panic!("no scrape duration:\n{metrics}"));
     let seconds: f64 = seconds.parse().expect("a number of seconds");
     assert!((0.0..10.0).contains(&seconds), "{seconds}");
+}
+
+/// Every sample line of the request histogram in `metrics` whose labels start with
+/// `method="<method>",route="<route>",`: its `_bucket`, `_sum` and `_count` lines.
+fn duration_lines<'a>(metrics: &'a str, method: &str, route: &str) -> Vec<&'a str> {
+    let opened = format!("{{method=\"{method}\",route=\"{route}\",");
+    metrics
+        .lines()
+        .filter(|line| {
+            line.strip_prefix("spindle_http_request_duration_seconds")
+                .and_then(|rest| rest.split_once('{'))
+                .is_some_and(|(suffix, _)| ["_bucket", "_sum", "_count"].contains(&suffix))
+                && line.contains(&opened)
+        })
+        .collect()
+}
+
+/// Asserts that each of `lines`, 15 of them (13 buckets, the sum and the count), carries `labels`
+/// right after its method and route, and that the count is `count`.
+fn assert_labelled(metrics: &str, lines: &[&str], method_route: &str, labels: &str, count: u64) {
+    assert_eq!(lines.len(), 15, "{method_route}:\n{metrics}");
+    for line in lines {
+        assert!(
+            line.contains(&format!("{{{method_route},{labels}")),
+            "{line} carries {labels}"
+        );
+    }
+    let counted =
+        format!("spindle_http_request_duration_seconds_count{{{method_route},{labels}}} {count}");
+    assert!(
+        lines.contains(&counted.as_str()),
+        "no {counted}:\n{metrics}"
+    );
+}
+
+/// `story:request-histogram-operation-labels`: each sample of a request that routed to a command
+/// or a view carries the `domain`, `kind` and `name` of what it routed to, after its `method` and
+/// `route`.
+#[test]
+fn the_request_histogram_names_the_routed_operation() {
+    let (listener, mut host, surface, _state) = served_desk();
+    let address = listener.local_addr();
+    let route = |name: &str| {
+        surface
+            .routes()
+            .iter()
+            .find(|route| route.operation.name() == name)
+            .unwrap_or_else(|| panic!("the surface serves {name}"))
+            .clone()
+    };
+    let view = route("study.desk.AllDesks");
+    let open = route("study.desk.OpenDesk");
+    let open_method = open.method.to_string().to_uppercase();
+    let open_path = open.path.replace("{desk_id}", "d1");
+    let mut body = serde_json::json!({ "holder": "Ada" });
+    if !open.path.contains("{desk_id}") {
+        body["desk_id"] = serde_json::json!("d1");
+    }
+
+    let view_path = view.path.clone();
+    let asked = thread::spawn(move || send(address, "GET", &view_path));
+    listener
+        .next(ARRIVAL)
+        .expect("the view read arrives as an exchange")
+        .serve(&mut host);
+    let (status, answer) = asked.join().expect("the request thread ends");
+    assert_eq!(status, 200, "{answer}");
+    let method = open_method.clone();
+    let asked = thread::spawn(move || send_json(address, &method, &open_path, &body));
+    listener
+        .next(ARRIVAL)
+        .expect("the command arrives as an exchange")
+        .serve(&mut host);
+    let (status, answer) = asked.join().expect("the request thread ends");
+    assert!((200..300).contains(&status), "{status} {answer}");
+
+    let metrics = scraped(&listener, &mut host, address);
+    assert_labelled(
+        &metrics,
+        &duration_lines(&metrics, "GET", &view.path),
+        &format!("method=\"GET\",route=\"{}\"", view.path),
+        "domain=\"study.desk\",kind=\"view\",name=\"study.desk.AllDesks\"",
+        1,
+    );
+    assert_labelled(
+        &metrics,
+        &duration_lines(&metrics, &open_method, &open.path),
+        &format!("method=\"{open_method}\",route=\"{}\"", open.path),
+        "domain=\"study.desk\",kind=\"command\",name=\"study.desk.OpenDesk\"",
+        1,
+    );
+}
+
+/// `story:request-histogram-operation-labels`: a request to no route is counted with an empty
+/// `domain`, `kind` and `name`.
+#[test]
+fn an_unrouted_request_has_an_empty_name() {
+    let (listener, mut host, _surface, _state) = served_desk();
+    let address = listener.local_addr();
+    let (status, body) = send(address, "GET", "/no/such/route");
+    assert_eq!(status, 404, "{body}");
+
+    let metrics = scraped(&listener, &mut host, address);
+    assert_labelled(
+        &metrics,
+        &duration_lines(&metrics, "GET", ""),
+        "method=\"GET\",route=\"\"",
+        "domain=\"\",kind=\"\",name=\"\"",
+        1,
+    );
+}
+
+/// `story:request-histogram-operation-labels`: a request to the console is counted with its kind
+/// `console` and an empty `domain` and `name`, since it names nothing of the model.
+#[test]
+fn a_console_request_has_an_empty_name() {
+    let ledger = Ledger::new();
+    let (status, model) = send(ledger.address, "GET", "/api/model");
+    assert_eq!(status, 200, "{model}");
+
+    let metrics = ledger.metrics();
+    assert_labelled(
+        &metrics,
+        &duration_lines(&metrics, "GET", "/api/model"),
+        "method=\"GET\",route=\"/api/model\"",
+        "domain=\"\",kind=\"console\",name=\"\"",
+        1,
+    );
+}
+
+/// `story:request-histogram-operation-labels`: the number of families the `MetricLabel`
+/// description says are specified with the vocabulary, read from the generated schema, is the
+/// number of families `ess/fixtures/observe/metrics/families.json` lists.
+#[test]
+fn the_model_counts_the_families_it_specifies() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |path: &str| -> Value {
+        let path = root.join(path);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        serde_json::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    };
+    let schema =
+        read("ess/generated/jsonschema/schema/types/spindle.observe.MetricLabel.schema.json");
+    let description = schema["$defs"]["spindle.observe.MetricLabel"]["description"]
+        .as_str()
+        .expect("MetricLabel has a description");
+    let said = description
+        .split_once(" families specified with the vocabulary")
+        .and_then(|(before, _)| before.rsplit(' ').next())
+        .and_then(|count| count.parse::<usize>().ok())
+        .unwrap_or_else(|| {
+            panic!("the description says how many families it specifies: {description}")
+        });
+    let listed = read("ess/fixtures/observe/metrics/families.json")["families"]
+        .as_array()
+        .expect("a list of families")
+        .len();
+    assert_eq!(said, listed, "{description}");
 }
 
 /// The most bytes a refused command's record adds to the request log, its reason included
