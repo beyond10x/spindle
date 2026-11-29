@@ -40,3 +40,13 @@ The story was scoped by one scoping pass. Its `## Scope` holds its surface.
 | U1 | `story:control-process-metrics` | `crates/spindle-control/src/server.rs` (`handle` `:225-277`), `crates/spindle-control/src/hub.rs`, `crates/spindle-control/src/control.rs` (`:216-224`, `:612-637`), `crates/spindle-ingress/src/observe/metrics.rs` (`counted` `:747-829`, a public writer), `crates/spindle-ingress/src/lib.rs:101`, `ess/domains/observe.yaml` (`MetricLabel` `:579-600`, `MetricFamilies` `:548-553`), the generated observe projections, the control tests, the observe docs, `CHANGELOG.md` |
 
 One unit. No unit of wave 43 runs beside it. Wave 42's `story:firecracker-vm-cases-measured` also adds a line under `[Unreleased]` `### Added` of `CHANGELOG.md`; wave/43 forks after it merges, and U1's line goes after that line.
+
+## Added during the wave
+
+U2, `story:qemu-pair-reply-acknowledged`, was added on 2026-11-29 on the operator's order after
+the QEMU pair case `microvm::two_qemu_instances_reach_each_other_over_tcp` failed on the release
+pull request of 0.36.0, its second intermittent failure after wave 40's
+`story:qemu-tcp-test-intermittent`. It is fixed in test code or quarantined in the test, never in a
+product crate. It shares only `CHANGELOG.md` with U1 (U1 under `### Added`, U2 under `### Fixed`).
+Wave 44's `story:control-binds-instance-listeners` also ends `### Fixed`; wave/44 forked before
+U2, so when wave/44 merges main its line goes after U2's.
