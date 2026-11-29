@@ -24,6 +24,10 @@ are Spindle's releases.
   compiles a guest helper with `rustc` in its body: its guest runs the new subcommand
   `spindle-qemu-probe rawbyte`, which writes `guest log: caf\xe9` and exits 0, from the probe that
   `task vm:guest-binaries` builds once for every VM test (`story:qemu-console-helper-built-once`).
+- The QEMU case `no_process_outside_the_launcher_receives_the_vm_network` takes about 6 s instead
+  of about 34 s: its guest tries to connect for 3 s (`call --within 3`) instead of 30 s, and the
+  sniffer listens until the microVM exits or 15 s have passed, instead of 40 s. A QEMU started
+  outside the launcher's namespace still fails it (`story:qemu-network-isolation-case-fast`).
 - `spindle-qemu-probe serve` exits once the caller has acknowledged its reply and its close
   (`SIOCOUTQ` reads 0, at most 5 s; after that it fails and names the caller) and no longer
   waits for the caller to close the connection: nothing sends a lost close again once the

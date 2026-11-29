@@ -398,6 +398,13 @@ fn qemu_does_not_outlive_the_process_that_launched_it() {
     );
 }
 
+/// How long the sniffer of the network-isolation case listens, from the launch, if the microVM
+/// has not exited before: its guest boots in about 3 s and tries to connect for 3 s.
+const SNIFF: Duration = Duration::from_secs(15);
+
+/// The guest calls an address nothing answers, for 3 s (`call --within 3`): each try sends frames
+/// onto the VM network (ARP for the address), so a socket outside the launcher that can receive
+/// that network sees them within the first try.
 #[test]
 fn no_process_outside_the_launcher_receives_the_vm_network() {
     let Some(host) = host() else { return };
@@ -450,7 +457,7 @@ fn no_process_outside_the_launcher_receives_the_vm_network() {
             guest(
                 host,
                 initramfs,
-                "/bin/spindle-qemu-probe call 10.77.0.9:7000 secret --within 30",
+                "/bin/spindle-qemu-probe call 10.77.0.9:7000 secret --within 3",
             ),
             guest_address(2, 7000),
         ))
@@ -459,7 +466,7 @@ fn no_process_outside_the_launcher_receives_the_vm_network() {
     let mut frame = [0u8; 2048];
     let mut received = None;
     let started = Instant::now();
-    while received.is_none() && started.elapsed() < Duration::from_secs(40) {
+    while received.is_none() && started.elapsed() < SNIFF {
         match sniffer.recv_from(&mut frame) {
             Ok((length, from)) => received = Some((length, from)),
             Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
