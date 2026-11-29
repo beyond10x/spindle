@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-11-29
+
 ### Changed
 
 - `spindle_http_request_duration_seconds` is labelled `method`, `route`, `domain`, `kind` and

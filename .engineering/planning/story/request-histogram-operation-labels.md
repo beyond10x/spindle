@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:request-histogram-operation-labels
 kind: story
-status: active
+status: implemented
 title: The request histogram names the operation it routed
 relations:
 - serves: vision:spindle
@@ -45,10 +45,11 @@ scope:
   path: ui/src/api/generated
 - confidence: inferred
   path: website/docs/concepts/observe.md
-revision: 15
+revision: 16
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T04:50:16Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-29T04:50:16Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "active", to: "implemented", at: "2026-11-29T07:29:41Z", actor: "human:operator", revision: 16, decided_on: {"recorded":{"test_result":2,"review_outcome":10}}}
 ---
 ## Outcome
 
