@@ -175,10 +175,13 @@ fn the_seed_state_needs_no_observe() {
     assert_eq!(readiness(served.address), 200);
 }
 
-/// On a `--trusted-caller-header` run both routes answer `403` without the proxy's secret, as the
-/// console routes do, and as on any run with it.
+/// `a_trusted_caller_run_answers_its_probes_without_the_secret`: on a `--trusted-caller-header`
+/// run the probes, `/__spindle/live`, `/__spindle/ready` and their aliases `/livez` and `/readyz`,
+/// answer `200` without the proxy's secret and with a wrong one, as a Kubernetes `httpGet` probe
+/// asks; `/__spindle/seed` answers `403` without it and `200` with it
+/// (`story:probes-answer-without-a-caller`).
 #[test]
-fn a_trusted_caller_run_guards_the_readiness_route_as_its_console() {
+fn a_trusted_caller_run_answers_its_probes_without_the_secret() {
     let directory = scratch();
     let secret = write(&directory, "proxy-secret", &format!("{SECRET}\n"));
     let seed = write(
@@ -199,10 +202,17 @@ fn a_trusted_caller_run_guards_the_readiness_route_as_its_console() {
         &secret,
     ]);
     served.ended();
-    for path in ["/__spindle/seed", "/__spindle/ready"] {
-        let (status, body) = exchange(served.address, "GET", path, &[]);
-        assert_eq!(status, 403, "{path} without the secret: {body}");
+    let wrong = [(SECRET_HEADER, "seed-proxy-secret-wrong")];
+    for path in ["/__spindle/live", "/__spindle/ready", "/livez", "/readyz"] {
+        for headers in [&[][..], &wrong[..]] {
+            let (status, body) = read(served.address, path, headers);
+            assert_eq!(status, 200, "{path} with {headers:?}: {body}");
+        }
     }
+    let (_, ready) = read(served.address, "/readyz", &[]);
+    assert_eq!(ready["ready"], true, "{ready}");
+    let (status, body) = exchange(served.address, "GET", "/__spindle/seed", &[]);
+    assert_eq!(status, 403, "/__spindle/seed without the secret: {body}");
     let (status, state) = read(
         served.address,
         "/__spindle/seed",
@@ -210,12 +220,50 @@ fn a_trusted_caller_run_guards_the_readiness_route_as_its_console() {
     );
     assert_eq!(status, 200, "{state}");
     assert_eq!(state["state"], "ended", "{state}");
-    let (status, body) = read(
-        served.address,
-        "/__spindle/ready",
-        &[(SECRET_HEADER, SECRET)],
+}
+
+/// The long help of `run`'s argument `id`.
+fn argument_help(id: &str) -> String {
+    let cli = <spindle_cli::cli::Cli as clap::CommandFactory>::command();
+    let run = cli
+        .get_subcommands()
+        .find(|command| command.get_name() == "run")
+        .expect("the run command");
+    let argument = run
+        .get_arguments()
+        .find(|argument| argument.get_id() == id)
+        .unwrap_or_else(|| panic!("run has the argument {id}"));
+    argument
+        .get_long_help()
+        .or_else(|| argument.get_help())
+        .map(ToString::to_string)
+        .unwrap_or_default()
+}
+
+/// `the_run_help_names_the_probe_aliases`: `run --help` names `/livez` and `/readyz`, and its
+/// `--trusted-caller-header` text says the probes answer without the secret.
+#[test]
+fn the_run_help_names_the_probe_aliases() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_b10x-spindle"))
+        .args(["run", "--help"])
+        .output()
+        .expect("b10x-spindle runs");
+    assert!(output.status.success(), "run --help exits 0");
+    let help = String::from_utf8_lossy(&output.stdout);
+    for alias in ["/livez", "/readyz"] {
+        assert!(help.contains(alias), "run --help names {alias}");
+    }
+    let trusted = argument_help("trusted_caller_header");
+    for named in ["/livez", "/readyz", "answer without the secret"] {
+        assert!(
+            trusted.contains(named),
+            "--trusted-caller-header names {named:?}: {trusted}"
+        );
+    }
+    assert!(
+        !trusted.contains("`/__spindle/*` require the secret alone"),
+        "--trusted-caller-header no longer says every /__spindle/ route needs the secret: {trusted}"
     );
-    assert_eq!(status, 200, "{body}");
 }
 
 /// During a reset's seed, held at its second entry, the seed reads `running` with that run's

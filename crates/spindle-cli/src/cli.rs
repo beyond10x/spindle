@@ -157,8 +157,9 @@ pub enum Command {
     /// stdin, unless `--stdin` is given; only `http-loopback` is served, and any other binding exits 1 before listening. Prints
     /// `{"listening": "<address>", "components": [...]}` once listening and serves until SIGINT
     /// or SIGTERM (exit 130 or 143), or until a seed that rejected an entry ends (exit 1,
-    /// `--seed`). On the signal `GET /__spindle/ready` answers `503` and every request that
-    /// arrives is answered `503` at once; the request under way finishes, and those already
+    /// `--seed`). On the signal `GET /__spindle/ready` and `GET /readyz` answer `503` and every
+    /// other request that arrives outside `/__spindle/` and the probes' aliases `/livez` and
+    /// `/readyz` is answered `503` at once; the request under way finishes, and those already
     /// waiting are answered in arrival order for up to `--drain` seconds. A read of the events or
     /// a history beside it that completes is answered normally; one still waiting for the store,
     /// for its feed or its turn, is cut off and answered `503`. Then, as when the seed
@@ -172,7 +173,8 @@ pub enum Command {
     /// has done neither, with or without `--observe`. On a store kept in PostgreSQL with the
     /// setting `database_lease` a run that finds another process holding the lease of a
     /// component's tables stands by: it prints its listening line, answers `GET /__spindle/live`
-    /// `200`, `GET /__spindle/ready` `503` with `"standby": true` and every other request `503`,
+    /// `200`, `GET /__spindle/ready` `503` with `"standby": true` (`/livez` and `/readyz` as
+    /// those two) and every other request `503`,
     /// writes nothing, and serves once it takes every lease; a run whose lease another process
     /// took exits 1. The lease takes one connection of the serving role beyond components x
     /// `database_pool`. Without `database_lease` it takes no lease, and two runs on one store
@@ -421,9 +423,10 @@ pub enum Command {
         /// `--fixed-actor` is not enough, since it proves nobody. With the header there every
         /// request without the proxy's secret is refused `403` `{"refused": "not granted",
         /// "actor": null}` before anything of it is read, on every route, the console routes and
-        /// `/__spindle/` included. Off loopback the console routes are off unless `--console on`
-        /// is given. On loopback `run` serves as without `--address`. Only where `run` serves
-        /// HTTP.
+        /// `/__spindle/` included, but the probes `/__spindle/live` and `/__spindle/ready` and
+        /// their aliases `/livez` and `/readyz`. Off loopback the console routes are off unless
+        /// `--console on` is given. On loopback `run` serves as without `--address`. Only where
+        /// `run` serves HTTP.
         #[arg(long, value_name = "IP", conflicts_with = "scenario")]
         address: Option<std::net::IpAddr>,
         #[command(flatten)]
@@ -484,9 +487,11 @@ pub enum Command {
         /// without the header, with it twice, with a value that proves no caller of the model, or
         /// without the right secret is refused `403` `{"refused": "not granted", "actor": null}`
         /// and writes nothing; no default caller is taken. A value naming any member twice proves
-        /// no caller. The console routes (`/api/*`) and `/__spindle/*` require the secret alone,
-        /// and without it are refused the same way, doing nothing. No value of either header is
-        /// printed.
+        /// no caller. The probes `/__spindle/live` and `/__spindle/ready`, and their aliases
+        /// `/livez` and `/readyz`, answer without the secret, as a platform's `httpGet` probe
+        /// asks them; the console routes (`/api/*`) and every other route under `/__spindle/`
+        /// require the secret alone, and without it are refused the same way, doing nothing. No
+        /// value of either header is printed.
         /// The headers are trusted only because the proxy sets them: the ingress must be
         /// reachable only through that proxy, and the proxy must remove both from every client
         /// request. Given with `--fixed-actor`, or without `--trusted-caller-secret`, `run` exits
@@ -518,7 +523,8 @@ pub enum Command {
         /// `401` with `WWW-Authenticate: Bearer` before anything of it is read, and is neither
         /// recorded nor counted; one whose claims map to no caller of the model is refused `403`
         /// `{"refused": "not granted", "actor": null}` and writes nothing. Only
-        /// `/__spindle/live`, `/__spindle/ready` and `/__spindle/seed` answer without a token;
+        /// `/__spindle/live`, `/__spindle/ready` and `/__spindle/seed`, and the aliases `/livez`
+        /// and `/readyz`, answer without a token;
         /// every other route under `/__spindle/` needs a token whose claims map to a caller of
         /// the model, and answers any other `403` the same way, unrecorded. The console routes
         /// are off, and `--console on` exits 2. A role mapped to an actor, or an attribute, the
@@ -533,8 +539,9 @@ pub enum Command {
         /// `run` serves HTTP.
         #[arg(long, value_name = "FILE", conflicts_with = "scenario")]
         caller_token: Option<PathBuf>,
-        /// Record every request the listener answers outside `/__spindle/`, timed from its head
-        /// read to its answer handed back, and answer `GET /__spindle/requests` with a
+        /// Record every request the listener answers outside `/__spindle/`, but the probes'
+        /// aliases `/livez` and `/readyz`, which are neither recorded nor counted, timed from its
+        /// head read to its answer handed back, and answer `GET /__spindle/requests` with a
         /// `spindle-requests/1` log: the totals per class since start (`served`, `refused`,
         /// `not-granted`, `not-served`, `failed`, `unrouted`) and the last records, newest first;
         /// `?class=<class>`, repeatable, keeps only those classes; answer `GET /__spindle/metrics`
@@ -546,9 +553,9 @@ pub enum Command {
         /// log; a `POST /api/reset` keeps every count and the log. Without it every path under
         /// `/__spindle/` answers `404` but `GET /__spindle/seed`, `GET /__spindle/ready` and
         /// `GET /__spindle/live`, which every served run answers (`--seed`, `--drain`); with it or
-        /// without, a binding route under that prefix exits 1 before listening. The listening line
-        /// is the same either way. Only where `run`
-        /// serves HTTP.
+        /// without, a binding route under that prefix, or at `/livez` or `/readyz`, which answer
+        /// as `GET /__spindle/live` and `GET /__spindle/ready`, exits 1 before listening. The
+        /// listening line is the same either way. Only where `run` serves HTTP.
         #[arg(long, conflicts_with = "scenario")]
         observe: bool,
         /// How many request records `--observe` keeps, from 1 to 10000; the oldest is dropped
@@ -642,8 +649,10 @@ pub enum Command {
         /// How many seconds a served run goes on answering, after SIGINT or SIGTERM, the requests
         /// already waiting for it, in arrival order, counted from when the request under way, if
         /// any, has finished; `0` answers none of them. From the signal on, `GET
-        /// /__spindle/ready` answers `503` and every request that arrives outside `/__spindle/` is
-        /// answered `503` at once, the probes there answering as always; the request under way always finishes, and so does one taken within the bound,
+        /// /__spindle/ready` answers `503` and every request that arrives outside `/__spindle/`,
+        /// but the probes' aliases `/livez` and `/readyz`, is answered `503` at once, the probes
+        /// and their aliases answering as always (`/readyz` `503` as `/__spindle/ready`); the
+        /// request under way always finishes, and so does one taken within the bound,
         /// but a `POST /api/reset`, answered `503` with nothing emptied. A bound too large for the
         /// clock sets none: the drain ends once no request is waiting. Each request still waiting
         /// once the bound has passed is answered `503`, then the run exits 130 or 143, within
@@ -663,8 +672,8 @@ pub enum Command {
         /// idle or stalled one holds its place for at most that long. A body that pauses for
         /// longer than 10 s, or takes over 10 s in all, is refused `408`. When the run stops,
         /// each connection still waiting at the cap is taken and its request answered as during
-        /// the drain: `503` outside `/__spindle/`, the probes there as always. Only where `run`
-        /// serves HTTP.
+        /// the drain: `503` outside `/__spindle/` but at the probes' aliases `/livez` and
+        /// `/readyz`, the probes and their aliases as always. Only where `run` serves HTTP.
         #[arg(
             long,
             value_name = "COUNT",
@@ -1048,8 +1057,9 @@ pub struct ListenerTls {
     /// Require every client, the proxy in front, to present a certificate one of the PEM CA
     /// certificates in `FILE` signed (mTLS): a client without one, or with one another CA
     /// signed, fails the handshake and gets no answer. This holds on every route,
-    /// `/__spindle/live` and `/__spindle/ready` included: an `httpGet` probe cannot connect, so
-    /// the probes are `tcpSocket` probes on the port. Requires `--tls-cert` and `--tls-key`.
+    /// `/__spindle/live`, `/__spindle/ready`, `/livez` and `/readyz` included: an `httpGet` probe
+    /// cannot connect, so the probes are `tcpSocket` probes on the port. Requires `--tls-cert`
+    /// and `--tls-key`.
     /// Off loopback `--trusted-caller-header` and `--trusted-caller-secret`, or
     /// `--caller-token`, are still required. A file that cannot be read or holds no certificate
     /// exits 2 before listening.

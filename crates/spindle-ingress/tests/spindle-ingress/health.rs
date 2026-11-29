@@ -1,17 +1,20 @@
 //! A listener's liveness route (`story:health-and-graceful-drain`): `GET /__spindle/live` answers
 //! `200` while the caller's thread holds a request it took or asks for requests
 //! ([`Listener::next`]) within the listener's bound and `503` once it has done neither, with or
-//! without a recorder, on the listener's own thread; on a
-//! surface whose requests prove their caller it requires the proxy's secret, as every
-//! `/__spindle/` route does.
+//! without a recorder, on the listener's own thread. On a surface whose requests prove their
+//! caller it and `GET /__spindle/ready` answer without the proxy's secret, and `GET /livez` and
+//! `GET /readyz` answer as aliases of the two (`story:probes-answer-without-a-caller`).
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
-use spindle_ingress::{HTTP_LOOPBACK, Listener, Surface};
+use spindle_capability::Environment;
+use spindle_host::{Host, ManualClock};
+use spindle_ingress::{HTTP_LOOPBACK, Listener, Request, Surface, SurfaceError};
 
 /// How long one exchange may take.
 const ANSWER: Duration = Duration::from_secs(10);
@@ -238,8 +241,8 @@ fn a_linking_listener_reads_not_ready_until_linked() {
 }
 
 /// The route answers on a surface that records nothing, whose other `/__spindle/` paths answer
-/// `404`; on one whose requests prove their caller it answers `403` without the proxy's secret
-/// and `200` with it.
+/// `404`; on one whose requests prove their caller it answers `200` without the proxy's secret and
+/// with it (`story:probes-answer-without-a-caller`).
 #[test]
 fn the_liveness_route_needs_no_observe() {
     let listener = Listener::bind(0, surface()).expect("the listener binds");
@@ -254,8 +257,216 @@ fn the_liveness_route_needs_no_observe() {
         .expect("the desk surface proves its callers");
     let listener = Listener::bind(0, proving).expect("the listener binds");
     let address = listener.local_addr();
-    let (status, body) = get(address, "/__spindle/live", &[]);
-    assert_eq!(status, 403, "without the proxy's secret: {body}");
+    let (status, body) = live(address, &[]);
+    assert_eq!(status, 200, "without the proxy's secret: {body}");
+    assert_eq!(body["live"], true, "{body}");
     let (status, body) = live(address, &[(Surface::SECRET_HEADER, SECRET)]);
     assert_eq!(status, 200, "with the proxy's secret: {body}");
+}
+
+/// `method` `path` on its own connection, without a body: the whole answer as text.
+fn send(address: SocketAddr, method: &str, path: &str) -> String {
+    let mut stream = TcpStream::connect_timeout(&address, ANSWER).expect("the listener accepts");
+    stream
+        .set_read_timeout(Some(ANSWER))
+        .expect("a read timeout");
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\
+         Content-Length: 0\r\n\r\n"
+    )
+    .expect("the request is written");
+    let mut answer = String::new();
+    stream
+        .read_to_string(&mut answer)
+        .expect("the answer is read before the timeout");
+    answer
+}
+
+/// The keys of a JSON object, sorted.
+fn keys(body: &Value) -> Vec<String> {
+    let mut keys: Vec<String> = body
+        .as_object()
+        .unwrap_or_else(|| panic!("an object: {body}"))
+        .keys()
+        .cloned()
+        .collect();
+    keys.sort();
+    keys
+}
+
+/// `the_probe_aliases_answer_as_their_routes`: `GET /livez` and `GET /readyz` answer the status
+/// and the body shape of `/__spindle/live` and `/__spindle/ready`, `/readyz` `503` once the
+/// listener is stopping; `POST /livez` answers `405` with `Allow: GET`; `/livez/`, `/livez/x` and
+/// `/LIVEZ` are no aliases and answer `404` on a surface with no route there.
+#[test]
+fn the_probe_aliases_answer_as_their_routes() {
+    let listener = Listener::bind(0, surface()).expect("the listener binds");
+    let address = listener.local_addr();
+    for (alias, route) in [
+        ("/livez", "/__spindle/live"),
+        ("/readyz", "/__spindle/ready"),
+    ] {
+        let (status, body) = get(address, alias, &[]);
+        let body: Value =
+            serde_json::from_str(&body).unwrap_or_else(|error| panic!("{alias}: {error}: {body}"));
+        let (expected, routed) = get(address, route, &[]);
+        let routed: Value =
+            serde_json::from_str(&routed).unwrap_or_else(|error| panic!("{route}: {error}"));
+        assert_eq!(status, 200, "{alias}: {body}");
+        assert_eq!(status, expected, "{alias} answers as {route}: {body}");
+        assert_eq!(
+            keys(&body),
+            keys(&routed),
+            "{alias} as {route}: {body} {routed}"
+        );
+    }
+    let (_, readyz) = get(address, "/readyz", &[]);
+    let readyz: Value = serde_json::from_str(&readyz).expect("readiness is JSON");
+    assert_eq!(readyz["ready"], true, "{readyz}");
+
+    listener
+        .stopping()
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (status, body) = get(address, "/readyz", &[]);
+    assert_eq!(status, 503, "a stopping listener is not ready: {body}");
+    let body: Value = serde_json::from_str(&body).expect("readiness is JSON");
+    assert_eq!(body["stopping"], true, "{body}");
+    assert_eq!(body["ready"], false, "{body}");
+    listener
+        .stopping()
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+
+    let answer = send(address, "POST", "/livez");
+    assert!(answer.starts_with("HTTP/1.1 405"), "POST /livez: {answer}");
+    assert!(
+        answer
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case("allow: GET")),
+        "POST /livez answers Allow: GET: {answer}"
+    );
+    for path in ["/livez/", "/livez/x", "/LIVEZ", "/readyz/", "/READYZ"] {
+        let (status, body) = get(address, path, &[]);
+        assert_eq!(status, 404, "{path} is no alias: {body}");
+    }
+}
+
+/// `a_probe_alias_is_neither_recorded_nor_counted`: on an observing surface `GET /livez` and
+/// `GET /readyz` leave the totals of `/__spindle/requests` as they were.
+#[test]
+fn a_probe_alias_is_neither_recorded_nor_counted() {
+    let observing = surface().observing(16);
+    let listener = Listener::bind(0, observing).expect("the listener binds");
+    let address = listener.local_addr();
+    let log = || {
+        let (status, body) = get(address, "/__spindle/requests", &[]);
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str::<Value>(&body).unwrap_or_else(|error| panic!("{error}: {body}"))
+    };
+    let before = log();
+    for alias in ["/livez", "/readyz", "/livez", "/readyz"] {
+        let (status, body) = get(address, alias, &[]);
+        assert_eq!(status, 200, "{alias}: {body}");
+    }
+    let after = log();
+    assert_eq!(after["totals"], before["totals"], "{before} {after}");
+    assert_eq!(after["recorded"], before["recorded"], "{before} {after}");
+    let (status, _) = get(address, "/no/route", &[]);
+    assert_eq!(status, 404, "an unrouted path");
+    let counted = log();
+    assert_ne!(
+        counted["totals"], after["totals"],
+        "an unrouted path is counted, so the log counts: {counted}"
+    );
+}
+
+/// `a_binding_route_at_a_probe_alias_is_refused`: a binding that serves `GET /livez` or
+/// `GET /readyz` is refused [`SurfaceError::Reserved`], its text naming that path.
+#[test]
+fn a_binding_route_at_a_probe_alias_is_refused() {
+    let desk = desk();
+    for alias in ["/livez", "/readyz"] {
+        let text = format!(
+            "type: ess-http/1
+specification:
+  system: study
+  version: v1
+  source_digest: sha256:{}
+routes:
+  - view: study.desk.AllDesks
+    method: get
+    path: {alias}
+",
+            desk.source_digest()
+        );
+        let spec = ess_http::HttpSpec::from_yaml(&text).expect("the binding parses");
+        let http = ess_http::compile(&spec, &desk, &ess_gen::http::derived(&desk))
+            .unwrap_or_else(|refused| panic!("ESS compiles the binding at {alias}: {refused}"));
+        let binding = ess_gen::http::Binding::new(http)
+            .unwrap_or_else(|refused| panic!("the binding at {alias} is servable: {refused}"));
+        let refused = Surface::new(&desk, &["desk".to_owned()], Some(&binding))
+            .expect_err("a route at a probe alias is refused");
+        assert!(
+            matches!(&refused, SurfaceError::Reserved { path, .. } if path == alias),
+            "{alias}: {refused:?}"
+        );
+        let text = refused.to_string();
+        assert!(text.contains(alias), "{alias}: {text}");
+        assert!(!text.contains("under /__spindle/"), "{alias}: {text}");
+    }
+}
+
+fn in_memory() -> Environment {
+    Environment::parse(concat!(
+        "format = \"spindle-environment/1\"\n",
+        "name = \"health\"\n",
+        "os = \"linux\"\n",
+        "arch = \"x86_64\"\n",
+        "\n",
+        "[provides]\n",
+        "\"store.durable\" = [\"memory\"]\n",
+        "\"store.ephemeral\" = [\"memory\"]\n",
+        "clock = [\"system\"]\n",
+        "timer = [\"tokio\"]\n",
+        "channel = [\"in-process\"]\n",
+        "projection = [\"in-process\"]\n",
+        "\"identity.mint\" = [\"uuid-v4\"]\n",
+        "\"ingress.network\" = [\"http-loopback\"]\n",
+    ))
+    .expect("the in-memory environment parses")
+}
+
+/// `the_in_process_route_refuses_the_probes_on_a_proving_surface`: [`spindle_ingress::route`]
+/// on a surface made `proving_callers` answers `/livez`, `/readyz`, `/__spindle/live` and
+/// `/__spindle/ready` `403` "not granted" naming no actor: a [`Request`] carries no header, so
+/// neither a caller nor the proxy's secret.
+#[test]
+fn the_in_process_route_refuses_the_probes_on_a_proving_surface() {
+    let ir = desk();
+    let proving = Surface::proving_callers(&ir, &["desk".to_owned()], None, HEADER, SECRET)
+        .expect("the desk surface proves its callers");
+    let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state directory");
+    let mut host = Host::new(ir, &in_memory(), Arc::new(ManualClock::new()), state.path())
+        .unwrap_or_else(|error| panic!("the host admits the desk: {error}"));
+    for path in ["/livez", "/readyz", "/__spindle/live", "/__spindle/ready"] {
+        let routed = spindle_ingress::route(
+            &proving,
+            &mut host,
+            Request {
+                method: "GET".to_owned(),
+                path: path.to_owned(),
+                query: String::new(),
+                content_type: None,
+                body: Vec::new(),
+            },
+        );
+        assert_eq!(routed.response.status, 403, "{path}: {:?}", routed.response);
+        let body: Value = serde_json::from_str(&routed.response.body)
+            .unwrap_or_else(|error| panic!("{path}: {error}: {:?}", routed.response));
+        assert_eq!(
+            body,
+            serde_json::json!({"refused": "not granted", "actor": null}),
+            "{path}"
+        );
+    }
 }

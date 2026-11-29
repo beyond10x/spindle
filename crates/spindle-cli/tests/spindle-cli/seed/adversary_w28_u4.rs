@@ -139,10 +139,11 @@ fn answered(stream: &mut TcpStream) -> Option<(u16, String, bool)> {
     Some((status, String::from_utf8_lossy(&body).into_owned(), close))
 }
 
-/// On a `--trusted-caller-header` run every health route, `/__spindle/live` included, answers
-/// `403` without the proxy's secret and with a wrong one, and answers with it.
+/// On a `--trusted-caller-header` run the probes `/__spindle/live` and `/__spindle/ready` answer
+/// `200` without the proxy's secret, with a wrong one and with it; `/__spindle/seed` answers `403`
+/// without it and with a wrong one, and `200` with it (`story:probes-answer-without-a-caller`).
 #[test]
-fn every_health_route_answers_403_without_the_proxy_secret() {
+fn only_the_seed_route_needs_the_proxy_secret() {
     let directory = scratch();
     let secret = write(&directory, "proxy-secret", &format!("{SECRET}\n"));
     let seed = write(
@@ -163,16 +164,20 @@ fn every_health_route_answers_403_without_the_proxy_secret() {
         &secret,
     ]);
     served.ended();
-    for path in ["/__spindle/live", "/__spindle/ready", "/__spindle/seed"] {
+    for (path, unproxied) in [
+        ("/__spindle/live", 200),
+        ("/__spindle/ready", 200),
+        ("/__spindle/seed", 403),
+    ] {
         let (status, body) = exchange(served.address, "GET", path, &[]);
-        assert_eq!(status, 403, "{path} without the secret: {body}");
+        assert_eq!(status, unproxied, "{path} without the secret: {body}");
         let (status, body) = exchange(
             served.address,
             "GET",
             path,
             &[(SECRET_HEADER, "seed-proxy-secret-4c1e")],
         );
-        assert_eq!(status, 403, "{path} with a wrong secret: {body}");
+        assert_eq!(status, unproxied, "{path} with a wrong secret: {body}");
         let (status, body) = exchange(served.address, "GET", path, &[(SECRET_HEADER, SECRET)]);
         assert_eq!(status, 200, "{path} with the secret: {body}");
     }
