@@ -4,15 +4,12 @@
 //! `#[ignore]`d: run by `task check:vm`. Each case fails naming what is missing, as the cases of
 //! `firecracker.rs` do: `/dev/kvm`, the Firecracker binary (`SPINDLE_FIRECRACKER` or
 //! `PATH`), an uncompressed guest kernel (`SPINDLE_FIRECRACKER_KERNEL`), and for the QEMU half
-//! `qemu-system-x86_64`, the host kernel with its virtio modules and the musl target. The static
-//! guest binaries are built by the case itself (`cargo build --release --target
-//! x86_64-unknown-linux-musl`, stripped, into this workspace's target directory), so they are
-//! always those of the tree under test.
+//! `qemu-system-x86_64` and the host kernel with its virtio modules. The static guest binaries of
+//! both launchers are built once by `task check:vm` before the tests (release, stripped,
+//! `x86_64-unknown-linux-musl`) and read from `SPINDLE_GUEST_BIN_DIR`; a case never builds them
+//! and fails naming each one that is missing.
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::OnceLock;
 
 use serde_json::json;
 use spindle_firecracker::{Artifact, Firecracker, Initramfs, Launcher, TargetKind};
@@ -32,6 +29,7 @@ struct Host {
 /// Firecracker.
 fn firecracker() -> Host {
     let mut missing = Vec::new();
+    let binaries = guest_binaries().map_err(|reason| missing.push(reason)).ok();
     if let Err(error) = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -53,13 +51,14 @@ fn firecracker() -> Host {
         )),
         Some(_) => {}
     }
-    let (Some(firecracker), Some(kernel), true) = (firecracker, kernel, missing.is_empty()) else {
+    let (Some((init, spindle)), Some(firecracker), Some(kernel), true) =
+        (binaries, firecracker, kernel, missing.is_empty())
+    else {
         panic!(
             "this host cannot boot the rally on Firecracker: {}",
             missing.join("; ")
         );
     };
-    let (init, spindle) = guest_binaries().clone();
     Host {
         firecracker,
         kernel,
@@ -68,45 +67,36 @@ fn firecracker() -> Host {
     }
 }
 
-/// `spindle-guest-init` and `b10x-spindle`, built once per test process for [`GUEST_TARGET`] in
-/// release, stripped, by the `cargo` that runs the tests (`$CARGO`, `--locked`). A failed build,
-/// or a binary missing after it, fails the case.
-fn guest_binaries() -> &'static (PathBuf, PathBuf) {
-    static BUILT: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
-    BUILT.get_or_init(|| {
-        let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .parent()
-            .expect("the target directory")
-            .to_path_buf();
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
-        let output = Command::new(&cargo)
-            .current_dir(rally::root())
-            .args(["build", "--locked", "--release", "--target", GUEST_TARGET])
-            .args(["--config", "profile.release.strip=true"])
-            .arg("--target-dir")
-            .arg(&target_dir)
-            .args(["-p", "spindle-cli", "--bin", "b10x-spindle"])
-            .args(["-p", "spindle-firecracker", "--bin", "spindle-guest-init"])
-            .output()
-            .unwrap_or_else(|error| panic!("cannot run {}: {error}", cargo.to_string_lossy()));
-        assert!(
-            output.status.success(),
-            "the static guest build failed ({}):\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let bin = target_dir.join(GUEST_TARGET).join("release");
-        let init = bin.join("spindle-guest-init");
-        let spindle = bin.join("b10x-spindle");
-        for path in [&init, &spindle] {
-            assert!(
-                path.is_file(),
-                "{} is missing after the static guest build",
-                path.display()
-            );
-        }
-        (init, spindle)
-    })
+/// `spindle-guest-init` and `b10x-spindle`, built for [`GUEST_TARGET`] in release, stripped, by
+/// `task check:vm` before the tests, in `SPINDLE_GUEST_BIN_DIR` (default: this workspace's
+/// `target/x86_64-unknown-linux-musl/release`). Builds nothing and does not check that they are
+/// current: a missing binary is named with the task that builds it.
+fn guest_binaries() -> Result<(PathBuf, PathBuf), String> {
+    let bin = std::env::var_os("SPINDLE_GUEST_BIN_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            rally::root()
+                .join("target")
+                .join(GUEST_TARGET)
+                .join("release")
+        });
+    let init = bin.join("spindle-guest-init");
+    let spindle = bin.join("b10x-spindle");
+    let missing: Vec<String> = [&init, &spindle]
+        .into_iter()
+        .filter(|path| !path.is_file())
+        .map(|path| path.display().to_string())
+        .collect();
+    if missing.is_empty() {
+        Ok((init, spindle))
+    } else {
+        Err(format!(
+            "{} missing: `task check:vm` builds the guest binaries and sets SPINDLE_GUEST_BIN_DIR \
+             to where they are; a VM run outside it runs `task vm:guest-binaries` first, as the \
+             lookup does not check that they are current",
+            missing.join(", ")
+        ))
+    }
 }
 
 impl Host {

@@ -207,7 +207,9 @@ fn host() -> Host {
     for path in [&init, &spindle] {
         assert!(
             path.is_file(),
-            "{NEEDS_A_VM}: {} is missing",
+            "{NEEDS_A_VM}: {} is missing: `task check:vm` builds the guest binaries and sets \
+             SPINDLE_GUEST_BIN_DIR to where they are; a VM run outside it runs \
+             `task vm:guest-binaries` first, as the lookup does not check that they are current",
             path.display()
         );
     }

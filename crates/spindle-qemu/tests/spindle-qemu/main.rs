@@ -20,6 +20,8 @@ mod adversary_rally;
 #[cfg(target_os = "linux")]
 mod adversary_transport;
 #[cfg(target_os = "linux")]
+mod guest_binaries;
+#[cfg(target_os = "linux")]
 mod initramfs;
 #[cfg(target_os = "linux")]
 mod microvm;
