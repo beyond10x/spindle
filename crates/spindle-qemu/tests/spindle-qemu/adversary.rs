@@ -1,8 +1,8 @@
 //! Adversary cases for the QEMU microVM launcher.
 //!
-//! The cases that boot a guest skip with their reason where `/dev/kvm`, QEMU, the host kernel or
-//! the musl target is missing, as `microvm.rs` does. The others run anywhere: they use the
-//! host's `true` as a stand-in QEMU that ignores its arguments and exits 0.
+//! The cases that boot a guest skip with their reason where the guest binaries of
+//! `task vm:guest-binaries`, `/dev/kvm`, QEMU or the host kernel is missing. The others run
+//! anywhere: they use the host's `true` as a stand-in QEMU that ignores its arguments and exits 0.
 
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
@@ -13,8 +13,8 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use spindle_qemu::{
-    Artifact, Exit, GUEST_TARGET, GuestImage, HostKernel, LaunchError, LaunchPlan, Network,
-    QemuLauncher, Resources, StaticBinaries, reported_exit,
+    Artifact, Exit, GuestImage, HostKernel, LaunchError, LaunchPlan, Network, QemuLauncher,
+    Resources, StaticBinaries, reported_exit,
 };
 
 const BOOT: Duration = Duration::from_secs(90);
@@ -250,51 +250,14 @@ fn the_subnet_broadcast_address_is_not_a_guest_address() {
 fn a_console_byte_that_is_not_utf8_does_not_lose_the_exit_report() {
     let Some(host) = host() else { return };
     let dir = tempfile::tempdir_in(&host.work).expect("a work directory");
-    let source = dir.path().join("rawbyte.rs");
-    std::fs::write(
-        &source,
-        "use std::io::Write;\n\
-         fn main() {\n\
-         \x20   let mut out = std::io::stdout().lock();\n\
-         \x20   out.write_all(b\"guest log: caf\\xe9\\n\").unwrap();\n\
-         \x20   out.flush().unwrap();\n\
-         }\n",
-    )
-    .expect("the helper source");
-    let helper = dir.path().join("rawbyte");
-    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-    let built = Command::new(&rustc)
-        .current_dir(workspace())
-        .args([
-            "--edition",
-            "2021",
-            "--target",
-            GUEST_TARGET,
-            "-C",
-            "strip=symbols",
-            "-o",
-        ])
-        .arg(&helper)
-        .arg(&source)
-        .output()
-        .expect("rustc runs");
-    assert!(
-        built.status.success(),
-        "the helper did not build:\n{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-
-    let mut image = GuestImage::new(&host.binaries.init, &host.kernel).expect("a guest image");
-    image.binary("/bin/rawbyte", &helper).expect("the helper");
-    let initramfs = dir.path().join("rawbyte.cpio");
-    image.write(&initramfs).expect("the initramfs is written");
+    let initramfs = probe_image(host, dir.path());
 
     let mut launcher =
         QemuLauncher::new(dir.path().join("instances"), network()).with_qemu(host.qemu.clone());
     let mut vm = launcher
         .launch(&plan(
             "rawbyte",
-            guest(host, initramfs, "/bin/rawbyte"),
+            guest(host, initramfs, "/bin/spindle-qemu-probe rawbyte"),
             guest_address(2, 7000),
         ))
         .expect("the microVM starts");

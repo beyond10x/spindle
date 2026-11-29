@@ -20,6 +20,10 @@ are Spindle's releases.
 
 ### Fixed
 
+- The QEMU case `a_console_byte_that_is_not_utf8_does_not_lose_the_exit_report` no longer
+  compiles a guest helper with `rustc` in its body: its guest runs the new subcommand
+  `spindle-qemu-probe rawbyte`, which writes `guest log: caf\xe9` and exits 0, from the probe that
+  `task vm:guest-binaries` builds once for every VM test (`story:qemu-console-helper-built-once`).
 - `spindle-qemu-probe serve` exits once the caller has acknowledged its reply and its close
   (`SIOCOUTQ` reads 0, at most 5 s; after that it fails and names the caller) and no longer
   waits for the caller to close the connection: nothing sends a lost close again once the
