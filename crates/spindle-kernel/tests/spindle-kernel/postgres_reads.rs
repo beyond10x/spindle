@@ -17,7 +17,7 @@ pub fn sql_value(url: &str, query: &str) -> String {
         let value = client
             .simple_query(query)
             .await
-            .unwrap_or_else(|error| panic!("{query}: {error}"))
+            .unwrap_or_else(|error| panic!("{query}: {}", crate::server_error(&error)))
             .into_iter()
             .find_map(|message| match message {
                 tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0).map(str::to_owned),

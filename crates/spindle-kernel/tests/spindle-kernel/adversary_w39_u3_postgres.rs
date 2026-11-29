@@ -23,7 +23,7 @@ fn ca() -> std::path::PathBuf {
         .into()
 }
 
-/// The advisory lock the other cases hold while they run `GRANT … ON DATABASE`.
+/// The advisory lock the other cases hold while they run `GRANT … ON DATABASE` or `DROP OWNED`.
 const DATABASE_GRANT_LOCK: i64 = 5_312_021_917;
 
 fn sql(url: &str, statement: &str) {
@@ -39,7 +39,7 @@ fn sql(url: &str, statement: &str) {
         client
             .batch_execute(statement)
             .await
-            .unwrap_or_else(|error| panic!("{statement}: {error}"));
+            .unwrap_or_else(|error| panic!("{statement}: {}", crate::server_error(&error)));
         drop(client);
         let _ = driver.await;
     });
@@ -162,7 +162,10 @@ fn adv_w39_u3_a_hosted_read_outlasts_its_bound_with_its_role_at_its_connection_l
     };
     sql(
         &owner,
-        &format!("DROP SCHEMA {schema} CASCADE; DROP OWNED BY {role}; DROP ROLE {role}"),
+        &format!(
+            "DROP SCHEMA {schema} CASCADE; SELECT pg_advisory_xact_lock({DATABASE_GRANT_LOCK}); \
+             DROP OWNED BY {role}; DROP ROLE {role}"
+        ),
     );
     let (read, waited) = outcome;
     assert_eq!(

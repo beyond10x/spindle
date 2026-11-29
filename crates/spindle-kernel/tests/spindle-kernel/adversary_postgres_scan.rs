@@ -49,7 +49,7 @@ fn sql(url: &str, statement: &str) {
         client
             .batch_execute(statement)
             .await
-            .unwrap_or_else(|error| panic!("{statement}: {error}"));
+            .unwrap_or_else(|error| panic!("{statement}: {}", crate::server_error(&error)));
         drop(client);
         let _ = driver.await;
     });
@@ -69,9 +69,9 @@ fn events_read(component: &str, tag: &str) -> u64 {
     postgres_reads::events_read(&url(), SCHEMA, component, tag)
 }
 
-/// The PostgreSQL advisory lock a case holds while it runs `GRANT … ON DATABASE`, the one
-/// `spindle-cli`'s tests take: cases granting on the one test database at once fail with "tuple
-/// concurrently updated".
+/// The PostgreSQL advisory lock a case holds while it runs `GRANT … ON DATABASE` or `DROP OWNED`,
+/// the one `spindle-cli`'s tests take: two such statements on the one test database at once fail
+/// with "tuple concurrently updated".
 const DATABASE_GRANT_LOCK: i64 = 5_312_021_917;
 
 /// The PostgreSQL advisory lock a case holds while it creates the schema: cases running side by
@@ -666,7 +666,13 @@ fn adv2_a_serving_role_scans_a_log_it_never_scanned() {
         (format!("adv2_full_{stamp}"), ()),
         (format!("adv2_noid_{stamp}"), ()),
     ] {
-        sql(&owner, &format!("DROP OWNED BY {role}; DROP ROLE {role}"));
+        sql(
+            &owner,
+            &format!(
+                "SELECT pg_advisory_xact_lock({DATABASE_GRANT_LOCK}); DROP OWNED BY {role}; DROP \
+                 ROLE {role}"
+            ),
+        );
     }
     sql(&owner, &format!("DROP SCHEMA {schema} CASCADE"));
     eprintln!("{outcomes:#?}");
