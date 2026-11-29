@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:readiness-test-steady-under-load
 kind: story
-status: draft
+status: active
 title: The seed readiness test passes on a loaded workstation
 relations:
 - serves: vision:spindle
@@ -11,7 +11,10 @@ scope:
   path: crates/spindle-cli/src/seed.rs
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/seed/readiness.rs
-revision: 3
+revision: 5
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T02:20:36Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "proposed", to: "active", at: "2026-11-29T02:20:36Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":7}}}
 ---
 ## Outcome
 

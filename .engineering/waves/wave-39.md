@@ -1,6 +1,6 @@
 # Wave 39
 
-**Proposed.** Planned by the coordinator on 2026-11-29 under the host operator's standing rule
+**In progress.** Planned by the coordinator on 2026-11-29 under the host operator's standing rule
 (wave scope from accepted epics, budget fixes first) and the operator's order that spindle keeps
 being developed. All stories serve vision:spindle.
 

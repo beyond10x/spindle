@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:process-tests-hold-their-ports
 kind: story
-status: draft
+status: active
 title: The process tests hold the ports they hand a child
 relations:
 - serves: vision:spindle
@@ -11,7 +11,10 @@ scope:
   path: crates/spindle-cli/tests/spindle-cli/adversary_processes2.rs
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/processes.rs
-revision: 4
+revision: 6
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T02:20:34Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "proposed", to: "active", at: "2026-11-29T02:20:34Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":7}}}
 ---
 ## Outcome
 

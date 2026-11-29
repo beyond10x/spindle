@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:feed-wait-under-load
 kind: story
-status: draft
+status: active
 title: The long-log head test passes in a loaded PostgreSQL lane
 relations:
 - serves: vision:spindle
@@ -19,7 +19,10 @@ scope:
   path: crates/spindle-kernel/src/sqlite.rs
 - confidence: inferred
   path: crates/spindle-kernel/tests/spindle-kernel/postgres.rs
-revision: 7
+revision: 9
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T02:20:35Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "proposed", to: "active", at: "2026-11-29T02:20:35Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":7}}}
 ---
 ## Outcome
 
