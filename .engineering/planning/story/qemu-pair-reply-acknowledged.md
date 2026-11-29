@@ -16,10 +16,14 @@ scope:
 - confidence: cited
   path: crates/spindle-qemu/tests/spindle-qemu/adversary_w40_u3.rs
 - confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/adversary_w43_u2.rs
+- confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/main.rs
+- confidence: cited
   path: crates/spindle-qemu/tests/spindle-qemu/microvm.rs
 - confidence: cited
   path: crates/spindle-qemu/tests/spindle-qemu/probe.rs
-revision: 8
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T11:05:20Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-29T11:05:20Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":8}}}
@@ -104,3 +108,14 @@ them did not reach west before east's VM powered off (inferred from the count, n
   no PASS, FAIL or SKIP line (the count of tests run moves with the tests this story adds).
 - The unit touches only `crates/spindle-qemu/src/bin/probe.rs`, the spindle-qemu tests,
   `CHANGELOG.md` (`### Fixed`) and, under D4 only, `Taskfile.yml`'s `check:vm` filter.
+
+## Delivered
+
+Wave 43, unit U2, merged into wave/43 at 07fc72443 (unit a32c17370, adversary merge 9f9da36cd of dd147ff9d). The adversary found no red case; its 4 cases catch three mutants of `call` the unit's own cases missed (no write-side shutdown, no acknowledgement wait, a linger of 0).
+
+Changed from the plan, during the wave:
+
+- The wait is `close_acknowledged`, which polls a given reader of the send queue; its unit tests in the probe binary give it a scripted reader, so the loopback cases do not race the kernel.
+- `call` checks its `EXCHANGE` deadline only after a read returns data; a server that trickles a byte every 30 s could hold it for about twice `EXCHANGE`. `serve` never trickles, so this is recorded and not changed.
+- No quarantine was needed: `check:vm` passed 20 of 20 runs with the pair case, slowest run 23.8 s.
+- The CHANGELOG line landed under [0.36.0] in the merge and was moved to [Unreleased] ### Fixed (955afbdf1).

@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T13:30:29Z",
+  "actor": "human:operator",
+  "artifact": "story:concurrent-reads-deadline-case-steady",
+  "kind": "story",
+  "revision": 8,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w43-deadline at 38ede6518: the one-block-later mutant red 3 of 3 (passes the old bound 5 of 5); unchanged case 1 of 20 rounds red at 128 pinned copies, changed case 50 of 50; spindle-host 304 passed, PostgreSQL lane 221 passed; the adversary's case fails six mutants of joins. Local gate at 9772c60f4: task check 2415 passed (nextest 25.4 s), PostgreSQL lane 221 passed (56.3 s), lane scripts 38 + 21 cases, check:vm 85 passed (21.9 s)."
+  }
+}

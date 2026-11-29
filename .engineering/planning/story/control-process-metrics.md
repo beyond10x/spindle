@@ -11,8 +11,12 @@ relations:
 - depends_on: story:metric-families-route
 - depends_on: story:view-read-families
 scope:
+- confidence: cited
+  path: AGENTS.md
 - confidence: inferred
   path: CHANGELOG.md
+- confidence: cited
+  path: README.md
 - confidence: inferred
   path: crates/spindle-cli/src/cli.rs
 - confidence: cited
@@ -24,11 +28,17 @@ scope:
 - confidence: cited
   path: crates/spindle-control/src/server.rs
 - confidence: cited
+  path: crates/spindle-control/tests/spindle-control/adversary_w43_u1.rs
+- confidence: cited
   path: crates/spindle-control/tests/spindle-control/control.rs
+- confidence: cited
+  path: crates/spindle-control/tests/spindle-control/main.rs
 - confidence: cited
   path: crates/spindle-ingress/src/lib.rs
 - confidence: cited
   path: crates/spindle-ingress/src/observe/metrics.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w35_u2.rs
 - confidence: cited
   path: crates/spindle-observe-api
 - confidence: inferred
@@ -43,7 +53,7 @@ scope:
   path: website/docs/concepts/observe.md
 - confidence: inferred
   path: website/docs/reference/cli.md
-revision: 11
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T09:46:00Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":4}}}
 - {from: "proposed", to: "active", at: "2026-11-29T09:46:01Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":4}}}
@@ -210,3 +220,16 @@ the story or the tree) or **inferred** (a reading that could be wrong).
   `Key::Outcome`) — cited
 - **Time:** the 12 deploying tests of `control.rs` passed in 0.047 s to 4.058 s each in wave 41's
   gate run (nextest output) — cited
+
+## Delivered
+
+Wave 43, unit U1, merged into wave/43 at 77d4de07a (unit 7f783a927, adversary merge fe405d795 of 5a7e805ab, round 2 13fd9ab12). The adversary's blocker: an older frame read after a newer one replaced it and lowered a served counter 5 -> 2.
+
+Changed from the plan, during the wave:
+
+- The label is `placement`, not `instance` (D1, D9): Prometheus sets `instance` on every scraped series and, with the default `honor_labels: false`, renames an exposed `instance` to `exported_instance`. Its value is the placement id, and it is the last label.
+- The hub keeps a frame as an instance's last only when its `sequence` is higher than the one held. An instance relaunched at sequence 0 would not replace it; the control process does not relaunch instances.
+- `framed` matches frame values to catalogue entries by name, so a value the catalogue lacks is skipped and the rest are written.
+- A frame histogram with the standard bounds and more or fewer counts is written as one series: counts past the last bound go to `+Inf`, missing ones are 0. A histogram with other bounds is skipped.
+- `README.md` and `AGENTS.md` name the two routes and the label; `adversary_w35_u2` also reads `deployment_families()`.
+- The 1-in-24 wait failure of `the_control_process_has_a_series_per_instance` is taken up by the backlog story `story:control-binds-instance-listeners` (wave 44); 20 of 20 runs passed after round 2.

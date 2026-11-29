@@ -13,7 +13,7 @@ scope:
   path: crates/spindle-host/tests/spindle-host/adversary_concurrent_reads.rs
 - confidence: cited
   path: crates/spindle-host/tests/spindle-host/postgres.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T11:35:43Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":5}}}
 - {from: "proposed", to: "active", at: "2026-11-29T11:35:43Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":5}}}
@@ -73,3 +73,13 @@ and the case fails while the deadline did stop the blocks.
 - The macOS job of the wave's pull request runs the case green.
 - The other callers of `joins` (D2) pass unchanged, the PostgreSQL ones on the PostgreSQL lane.
 - The unit touches only `adversary_concurrent_reads.rs` and `CHANGELOG.md` (`### Fixed`).
+
+## Delivered
+
+Wave 43, unit U3, merged into wave/43 at 9772c60f4 (unit 38ede6518, adversary merge of d9cf2bf9f). The adversary broke nothing; its case catches four mutants of `joins` the unit's own case passed.
+
+Changed from the plan, during the wave:
+
+- The unchanged case failed under load only at 128 pinned copies (1 of 20 rounds; 0 of 20 at 8, 16, 32 and 64); the changed case passed 50 of 50 rounds at 128 copies, slowest copy 7.6 s.
+- The one-block-later mutant passes the old total-time bound 5 of 5 (3.61 s against 3.7 s) and fails the new check 3 of 3.
+- The adversary's case `adversary_w43_u3_no_block_begins_after_a_switch_taken_past_the_deadline` observes each command through the Submit function, so the check no longer rests only on the starts `joins` records.
