@@ -235,12 +235,7 @@ fn sampled(address: SocketAddr, token: &str) -> bool {
     let mut line = String::new();
     while Instant::now() < deadline {
         let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero()
-            || lines
-                .get_ref()
-                .set_read_timeout(Some(left))
-                .is_err()
-        {
+        if left.is_zero() || lines.get_ref().set_read_timeout(Some(left)).is_err() {
             return false;
         }
         line.clear();
