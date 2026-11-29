@@ -40,6 +40,7 @@ jobs:
         if: steps.paths.outputs.class != 'planning'
       - name: Check generated pages
         if: steps.paths.outputs.class != 'planning'
+        timeout-minutes: 11
         run: sh scripts/within.sh 660 cargo run --locked -p spindle-docs -- generate --check
       - name: Build the Docusaurus site
         if: steps.paths.outputs.class != 'planning'
