@@ -119,12 +119,7 @@ fn caller_with_a_small_window(port: u16) -> TcpStream {
             std::ptr::addr_of!(address).cast(),
             std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
         );
-        assert_eq!(
-            connected,
-            0,
-            "connect: {}",
-            std::io::Error::last_os_error()
-        );
+        assert_eq!(connected, 0, "connect: {}", std::io::Error::last_os_error());
         stream
     }
 }

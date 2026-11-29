@@ -29,6 +29,7 @@ mod initramfs;
 mod microvm;
 #[cfg(not(target_os = "linux"))]
 mod off_linux;
+#[cfg(target_os = "linux")]
 mod probe;
 #[cfg(target_os = "linux")]
 mod rally;

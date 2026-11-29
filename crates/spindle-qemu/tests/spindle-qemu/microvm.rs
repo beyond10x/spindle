@@ -267,7 +267,7 @@ fn two_qemu_instances_reach_each_other_over_tcp() {
         guest(
             host,
             initramfs,
-            &format!("/bin/spindle-qemu-probe call {server} ping-from-east"),
+            &format!("/bin/spindle-qemu-probe call {server} ping-from-east --within 40"),
         ),
         small(),
         client,

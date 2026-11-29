@@ -1,7 +1,7 @@
 //! `spindle-qemu-probe`: a guest-side probe of a microVM's network and resources.
 
 use std::io::{BufRead, BufReader, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -10,7 +10,7 @@ use clap::{Parser, Subcommand};
 /// How long one side of an exchange waits for the other before it fails.
 const EXCHANGE: Duration = Duration::from_secs(30);
 
-/// How long the serving side's close waits for the caller to acknowledge the reply.
+/// How long the serving side waits for the caller to acknowledge its reply.
 const LINGER: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Parser)]
@@ -96,40 +96,50 @@ fn serve(listen: SocketAddr) -> Result<(), String> {
         .read_line(&mut line)
         .map_err(|error| format!("read: {error}"))?;
     writeln!(&stream, "pong {}", line.trim()).map_err(|error| format!("write: {error}"))?;
-    // The guest powers off once this probe exits, so the reply must reach the caller first. With
-    // a linger set, the close below returns once the caller has acknowledged the reply and the
-    // close, or after `LINGER`. It does not wait for the caller to close its own side: the
-    // caller's guest powers off once it has the reply, and nothing sends that close again if it
-    // is lost.
-    linger(&stream, LINGER)?;
+    stream
+        .shutdown(Shutdown::Write)
+        .map_err(|error| format!("shutdown: {error}"))?;
+    // The guest powers off once this probe exits, so the reply must reach the caller first: wait
+    // until the caller has acknowledged every byte of it, at most `LINGER`, and fail naming the
+    // caller if it has not. Do not wait for the caller to close its own side: the caller's guest
+    // powers off once it has the reply, and nothing sends that close again if it is lost.
+    let deadline = Instant::now() + LINGER;
+    loop {
+        let unacknowledged = unacknowledged(&stream)?;
+        if unacknowledged == 0 {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "{unacknowledged} bytes of the reply to {peer} not acknowledged within {LINGER:?}"
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     drop(stream);
     println!("served {peer}");
     Ok(())
 }
 
-/// Make the close of `stream` block until its data and its close are acknowledged, or `within`.
-fn linger(stream: &TcpStream, within: Duration) -> Result<(), String> {
+/// The bytes written to `stream` that its peer has not acknowledged yet (`SIOCOUTQ`).
+#[cfg(target_os = "linux")]
+fn unacknowledged(stream: &TcpStream) -> Result<usize, String> {
     use std::os::fd::AsRawFd;
 
-    let linger = libc::linger {
-        l_onoff: 1,
-        l_linger: libc::c_int::try_from(within.as_secs()).unwrap_or(libc::c_int::MAX),
-    };
-    // SAFETY: setsockopt(2) on a descriptor `stream` owns, reading a `linger` that outlives the
-    // call, with its size.
-    let set = unsafe {
-        libc::setsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_LINGER,
-            std::ptr::addr_of!(linger).cast(),
-            std::mem::size_of::<libc::linger>() as libc::socklen_t,
-        )
-    };
-    if set != 0 {
-        return Err(format!("SO_LINGER: {}", std::io::Error::last_os_error()));
+    let mut queued: libc::c_int = 0;
+    // SAFETY: ioctl(2) SIOCOUTQ (`TIOCOUTQ` on a socket) on a descriptor `stream` owns, writing
+    // one c_int.
+    let done = unsafe { libc::ioctl(stream.as_raw_fd(), libc::TIOCOUTQ, &mut queued) };
+    if done != 0 {
+        return Err(format!("SIOCOUTQ: {}", std::io::Error::last_os_error()));
     }
-    Ok(())
+    Ok(usize::try_from(queued).unwrap_or_default())
+}
+
+/// The probe runs in Linux guests only; elsewhere it cannot tell what the peer acknowledged.
+#[cfg(not(target_os = "linux"))]
+fn unacknowledged(_stream: &TcpStream) -> Result<usize, String> {
+    Err("the unacknowledged bytes of a connection are read on Linux only".to_owned())
 }
 
 fn call(address: SocketAddr, message: &str, within: Duration) -> Result<(), String> {
