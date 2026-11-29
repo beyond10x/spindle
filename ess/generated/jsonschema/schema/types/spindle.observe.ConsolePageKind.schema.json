@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.ConsolePageKind.schema.json",
+  "$ref": "#/$defs/spindle.observe.ConsolePageKind",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:cbe6f6078708e1c90c3882e001b57cca03b664a52153a2257ecf73aad9c4eb1e",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.ConsolePageKind": {
+      "title": "ConsolePageKind",
+      "description": "What one console page stands for. `system`: a model as a whole. `domain`, `command`, `view`, `event`, `external`: one node of that kind of the model's topology (`spindle.observe.NodeKind`). `component`: one component of the model, which the topology has no node for. `store`: one component's store, where the families report at level `store` by `component`. `request`: the requests the model's ingress answered.",
+      "x-ess-name": "spindle.observe.ConsolePageKind",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "system",
+        "domain",
+        "component",
+        "command",
+        "view",
+        "event",
+        "external",
+        "store",
+        "request"
+      ]
+    }
+  }
+}

@@ -239,6 +239,22 @@ stays a runtime rule outside it (each item names the case in
      also drawn as the board.
 - No chart library at first: SVG sparklines and bars.
 
+The observability console's sources and pages are declared before it is built, in
+`spindle.observe.ConsolePages` (`story:console-pages-specified`): its sources, one Prometheus URL
+and one or more model URLs, and for each model one page per domain, command, view, event and
+external node of its topology, one per component and one per component's store, one system page
+and one request page. A page shows what two rules pick from `spindle.observe.MetricFamilies`,
+never a family named in the console. `ConsoleLatencyRule` (`level`, `unit` `seconds`, `labels`)
+picks every `histogram` family at the level that carries the labels, one panel each with the rate
+and the p50, p95 and p99. `ConsoleErrorRule` (`level`, `labels`, `label`, `values`) picks the one
+`counter` family at the level that carries them, counted where `label` takes one of `values`, a
+label whose values `spindle.observe` enumerates: `status_class` (`4xx`, `5xx`) on the request
+page, `result` (`refused`, `spindle.observe.ViewReadResult`) on a view page. A node page reads one
+level and selects its node's series by `domain`, `kind` and `name`; a system, domain or component
+page holds one section per level. `ess/fixtures/observe/console/` holds the pages of the rally
+example and of a fixture that asks external causes, derived from the IR and the families by
+`crates/spindle-cli/tests/spindle-cli/console_pages.rs`, which fails on a stale fixture.
+
 ## 7. Export (later)
 
 `/metrics` in Prometheus text and an OTLP exporter, both fed from the same samples. Not in the

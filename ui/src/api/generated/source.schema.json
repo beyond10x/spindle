@@ -184,6 +184,230 @@
       "x-ess-kind": "struct",
       "x-ess-name": "spindle.observe.Component"
     },
+    "spindle.observe.ConsoleErrorLabel": {
+      "description": "The labels an error rule counts by: those whose values `spindle.observe` enumerates. `status_class`: `spindle.observe.StatusClass`. `result`: `spindle.observe.ViewReadResult`.",
+      "enum": [
+        "status_class",
+        "result"
+      ],
+      "title": "ConsoleErrorLabel",
+      "type": "string",
+      "x-ess-kind": "enum",
+      "x-ess-name": "spindle.observe.ConsoleErrorLabel"
+    },
+    "spindle.observe.ConsoleErrorRule": {
+      "additionalProperties": false,
+      "description": "Which family a section counts errors from: the one `counter` family at `level` whose labels include `labels` and `label`, counted where `label` takes one of `values`. A request page counts `status_class` `4xx` and `5xx`; a view page counts `result` `refused`.",
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/spindle.observe.ConsoleErrorLabel"
+        },
+        "labels": {
+          "items": {
+            "$ref": "#/$defs/spindle.observe.MetricLabel"
+          },
+          "type": "array"
+        },
+        "level": {
+          "$ref": "#/$defs/spindle.observe.MetricLevel"
+        },
+        "values": {
+          "description": "Variants of the enum `label` names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "level",
+        "labels",
+        "label",
+        "values"
+      ],
+      "title": "ConsoleErrorRule",
+      "type": "object",
+      "x-ess-kind": "struct",
+      "x-ess-name": "spindle.observe.ConsoleErrorRule"
+    },
+    "spindle.observe.ConsoleLatencyRule": {
+      "additionalProperties": false,
+      "description": "Which families a section shows latency of: every `histogram` family at `level` in `unit`, `seconds`, whose labels include `labels`. It picks one or more; the store level picks the read and the append durations of a component's store.",
+      "properties": {
+        "labels": {
+          "items": {
+            "$ref": "#/$defs/spindle.observe.MetricLabel"
+          },
+          "type": "array"
+        },
+        "level": {
+          "$ref": "#/$defs/spindle.observe.MetricLevel"
+        },
+        "unit": {
+          "$ref": "#/$defs/spindle.observe.MetricUnit"
+        }
+      },
+      "required": [
+        "level",
+        "unit",
+        "labels"
+      ],
+      "title": "ConsoleLatencyRule",
+      "type": "object",
+      "x-ess-kind": "struct",
+      "x-ess-name": "spindle.observe.ConsoleLatencyRule"
+    },
+    "spindle.observe.ConsoleMeasure": {
+      "additionalProperties": false,
+      "description": "What one section of a page shows: the series of the families its rules pick that carry the label values `select` names, per family a panel titled by the family's `summary` with the rate (the histogram's `_count`) and the p50, p95 and p99, and the errors where it has an error rule.",
+      "properties": {
+        "errors": {
+          "$ref": "#/$defs/spindle.observe.ConsoleErrorRule",
+          "description": "The errors it counts; given on a request page and a view page only, absent on every other."
+        },
+        "latency": {
+          "$ref": "#/$defs/spindle.observe.ConsoleLatencyRule"
+        },
+        "select": {
+          "description": "The label values its series are selected by, taken from the page's id: of a node page `domain`, `kind` and `name`; of an event page's binding `kind` `binding` and `name` the binding id; of a store page `component`; of a domain or component section its `domain` or `component`. Empty on a system page and a request page, which read every series of their level.",
+          "items": {
+            "$ref": "#/$defs/spindle.observe.ConsoleSelection"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "select",
+        "latency"
+      ],
+      "title": "ConsoleMeasure",
+      "type": "object",
+      "x-ess-kind": "struct",
+      "x-ess-name": "spindle.observe.ConsoleMeasure"
+    },
+    "spindle.observe.ConsolePage": {
+      "additionalProperties": false,
+      "description": "One page of the console. A `command`, `view`, `external`, `store` or `request` page reads one level: `command`, `view`, `external`, `store` and `ingress`; an `event` page reads `binding`, through each binding its event travels (the topology's `carries` edges), and holds no measure for an event no binding carries. A `system`, `domain` or `component` page holds one measure, a section, per level that has a `histogram` family in seconds carrying the page's filter label: none, `domain` or `component`.",
+      "properties": {
+        "id": {
+          "description": "Unique within one model: a node page by its topology node's `id`, such as `command:rally.table.OpenMatch`; otherwise `component:<component>`, `store:<component>`, `system:<system>` and `request:<system>`.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/spindle.observe.ConsolePageKind"
+        },
+        "measures": {
+          "items": {
+            "$ref": "#/$defs/spindle.observe.ConsoleMeasure"
+          },
+          "type": "array"
+        },
+        "model": {
+          "description": "The URL of the model it belongs to, one of the sources' `models`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "model",
+        "measures"
+      ],
+      "title": "ConsolePage",
+      "type": "object",
+      "x-ess-kind": "struct",
+      "x-ess-name": "spindle.observe.ConsolePage"
+    },
+    "spindle.observe.ConsolePageKind": {
+      "description": "What one console page stands for. `system`: a model as a whole. `domain`, `command`, `view`, `event`, `external`: one node of that kind of the model's topology (`spindle.observe.NodeKind`). `component`: one component of the model, which the topology has no node for. `store`: one component's store, where the families report at level `store` by `component`. `request`: the requests the model's ingress answered.",
+      "enum": [
+        "system",
+        "domain",
+        "component",
+        "command",
+        "view",
+        "event",
+        "external",
+        "store",
+        "request"
+      ],
+      "title": "ConsolePageKind",
+      "type": "string",
+      "x-ess-kind": "enum",
+      "x-ess-name": "spindle.observe.ConsolePageKind"
+    },
+    "spindle.observe.ConsolePages": {
+      "additionalProperties": false,
+      "description": "What the observability console reads and shows: its sources, and for each model one page per thing the model declares, each with the measures it shows. A measure is chosen from `spindle.observe.MetricFamilies` by `level`, `kind`, `unit`, labels and label values, never by a family name written into the console, so a family added at a page's level shows on it without a change to the console. The pages are derived from the model and the families, never authored (`story:console-pages-specified`).",
+      "properties": {
+        "pages": {
+          "description": "Every page of every model, page kind by page kind in `spindle.observe.ConsolePageKind`'s order.",
+          "items": {
+            "$ref": "#/$defs/spindle.observe.ConsolePage"
+          },
+          "type": "array"
+        },
+        "sources": {
+          "$ref": "#/$defs/spindle.observe.ConsoleSource"
+        }
+      },
+      "required": [
+        "sources",
+        "pages"
+      ],
+      "title": "ConsolePages",
+      "type": "object",
+      "x-ess-kind": "struct",
+      "x-ess-name": "spindle.observe.ConsolePages"
+    },
+    "spindle.observe.ConsoleSelection": {
+      "additionalProperties": false,
+      "description": "One label a section's series carry, and the value they take in it.",
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/spindle.observe.MetricLabel"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "title": "ConsoleSelection",
+      "type": "object",
+      "x-ess-kind": "struct",
+      "x-ess-name": "spindle.observe.ConsoleSelection"
+    },
+    "spindle.observe.ConsoleSource": {
+      "additionalProperties": false,
+      "description": "Where the console reads from.",
+      "properties": {
+        "models": {
+          "description": "The URLs of the served runs whose models it shows, one or more; each answers the model at `/api/model` and its topology at `/__spindle/topology`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "prometheus": {
+          "description": "The URL of the Prometheus that scrapes the runs the console shows.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "prometheus",
+        "models"
+      ],
+      "title": "ConsoleSource",
+      "type": "object",
+      "x-ess-invariants": [
+        "models.count >= 1"
+      ],
+      "x-ess-kind": "struct",
+      "x-ess-name": "spindle.observe.ConsoleSource"
+    },
     "spindle.observe.Counter": {
       "additionalProperties": false,
       "description": "One counter of the catalogue, by its dotted name, such as `command.rally.table.Tick.served`.",
@@ -665,6 +889,19 @@
       "type": "string",
       "x-ess-kind": "enum",
       "x-ess-name": "spindle.observe.MetricKind"
+    },
+    "spindle.observe.MetricLabel": {
+      "description": "The label vocabulary of the metric families. `domain`: a domain by its qualified name. `component`: a component the run places. `kind`: what `name` names, one of the fixed values of `spindle.observe.MetricLabelKind`. `name`: the qualified name of an entity, command, view, event, external cause or binding (a binding by its binding id, an external cause by its command and outcome, `<command>/<outcome>`, as the topology names it); a series whose `kind` is `console` carries no `name`, since a console request names nothing of the model. No label value is an entity identity, an actor, a path value or anything else the model does not declare, so a family whose labels all come from this vocabulary has its cardinality bounded by the model. The series of a request to the console (their `kind` is `console` where the family has that label) hold values Spindle defines in two labels whose values otherwise come from the specification: `route` holds the console's own path and `operation` holds `<METHOD> <path>`. The control process of `deploy` appends one label, last, to every series it writes: the instance id the placement document declares and bounds, never an entity identity. The 32 families specified with the vocabulary (`story:observe-label-vocabulary`) keep their own labels, and `spindle_http_request_duration_seconds` carries `domain`, `kind` and `name` beside its own `method` and `route` (`story:request-histogram-operation-labels`). Some of their labels, and the one the control process appends, hold values Spindle defines, not the model: `carried`, `class`, `counted`, `failure`, `method`, `mode`, `placement`, `refusal`, `result`, `retried`, `source`, `status_class` and `timed`.",
+      "enum": [
+        "domain",
+        "component",
+        "kind",
+        "name"
+      ],
+      "title": "MetricLabel",
+      "type": "string",
+      "x-ess-kind": "enum",
+      "x-ess-name": "spindle.observe.MetricLabel"
     },
     "spindle.observe.MetricLevel": {
       "description": "Where in a served run a metric family measures. `ingress`: the listener and its router, and the observe routes. `admission`: what the ingress decides before the model runs, and the admission of each component against the environment when the run starts. `command`: the kernel executing a command. `store`: a component's store and the rows and events it holds. `view`: a view read. `binding`: an event binding and the commands it invokes. `external`: an external cause a command asks about. `timer`: a periodic binding. `queue`: a queue an envelope waits in. `deployment`: the placed components of a run.",
@@ -1570,6 +1807,17 @@
       "x-ess-kind": "struct",
       "x-ess-name": "spindle.observe.UnmetInput"
     },
+    "spindle.observe.ViewReadResult": {
+      "description": "The values of the `result` label of `spindle_view_reads_total`: `answered`, a read the host answered; `refused`, a read refused once the view was found.",
+      "enum": [
+        "answered",
+        "refused"
+      ],
+      "title": "ViewReadResult",
+      "type": "string",
+      "x-ess-kind": "enum",
+      "x-ess-name": "spindle.observe.ViewReadResult"
+    },
     "spindle.placement.Instance.State": {
       "enum": [
         "Exited",
@@ -1647,8 +1895,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:42ef28d4dd231eeb53ef59355866ddea3b874a5b26c494abc1eb54509ef19ec7",
-    "source_digest": "fb0e03ac6bb1da73cdfd0cf277978abd969e209572ebd0be5820e4bf19a9f4e4",
+    "contract_digest": "slice-sha256/2:2d127c551feeb10ce4366038826a38385303af7d374c1bb6a02b9466ef13d199",
+    "source_digest": "eee5f87dad4bac39074c0f0d3d681e7dba928a73d49e47057c32a7910765778e",
     "specification_version": "v1",
     "system": "spindle"
   }

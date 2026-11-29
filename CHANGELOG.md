@@ -8,6 +8,17 @@ are Spindle's releases.
 
 ### Added
 
+- `spindle.observe.ConsolePages`, the observability console's sources and pages, declared before
+  the console is built: `ConsoleSource` (one Prometheus URL, one or more model URLs), `ConsolePage`
+  of a `ConsolePageKind` (`system`, `domain`, `component`, `command`, `view`, `event`, `external`,
+  `store`, `request`), each with its measures, chosen from `MetricFamilies` by level, kind, unit
+  and labels through `ConsoleLatencyRule` and `ConsoleErrorRule`, never by a family name; and
+  `ViewReadResult`, the values of the `result` label of `spindle_view_reads_total`. Generated into
+  the JSON Schema, `spindle-observe-api` and `ui/src/api/generated`. The fixtures
+  `ess/fixtures/observe/console/rally-pages.json` and `served-review-pages.json` are derived from
+  the IR and `families.json` by a test that fails on a stale one (`SPINDLE_RECORD=1` writes them
+  again) (`story:console-pages-specified`).
+
 - Three histograms labelled `component`, `domain`, `kind` and `name`:
   `spindle_binding_delivery_duration_seconds` (level `binding`), from an event's envelope leaving
   the sender's outbox to its command having run at the receiving component, per binding;
