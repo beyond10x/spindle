@@ -1,7 +1,7 @@
 //! `spindle-qemu-probe`: a guest-side probe of a microVM's network and resources.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -9,6 +9,9 @@ use clap::{Parser, Subcommand};
 
 /// How long one side of an exchange waits for the other before it fails.
 const EXCHANGE: Duration = Duration::from_secs(30);
+
+/// How long the serving side's close waits for the caller to acknowledge the reply.
+const LINGER: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Parser)]
 #[command(name = "spindle-qemu-probe", about = "Probe a spindle microVM guest")]
@@ -88,22 +91,44 @@ fn serve(listen: SocketAddr) -> Result<(), String> {
     stream
         .set_read_timeout(Some(EXCHANGE))
         .map_err(|error| format!("read timeout: {error}"))?;
-    let mut reader = BufReader::new(&stream);
     let mut line = String::new();
-    reader
+    BufReader::new(&stream)
         .read_line(&mut line)
         .map_err(|error| format!("read: {error}"))?;
     writeln!(&stream, "pong {}", line.trim()).map_err(|error| format!("write: {error}"))?;
-    stream
-        .shutdown(Shutdown::Write)
-        .map_err(|error| format!("shutdown: {error}"))?;
-    // The guest powers off once this probe exits, and a segment it never sent or never
-    // retransmitted would leave the caller waiting: return only when the caller has closed.
-    let mut rest = Vec::new();
-    reader
-        .read_to_end(&mut rest)
-        .map_err(|error| format!("waiting for {peer} to close: {error}"))?;
+    // The guest powers off once this probe exits, so the reply must reach the caller first. With
+    // a linger set, the close below returns once the caller has acknowledged the reply and the
+    // close, or after `LINGER`. It does not wait for the caller to close its own side: the
+    // caller's guest powers off once it has the reply, and nothing sends that close again if it
+    // is lost.
+    linger(&stream, LINGER)?;
+    drop(stream);
     println!("served {peer}");
+    Ok(())
+}
+
+/// Make the close of `stream` block until its data and its close are acknowledged, or `within`.
+fn linger(stream: &TcpStream, within: Duration) -> Result<(), String> {
+    use std::os::fd::AsRawFd;
+
+    let linger = libc::linger {
+        l_onoff: 1,
+        l_linger: libc::c_int::try_from(within.as_secs()).unwrap_or(libc::c_int::MAX),
+    };
+    // SAFETY: setsockopt(2) on a descriptor `stream` owns, reading a `linger` that outlives the
+    // call, with its size.
+    let set = unsafe {
+        libc::setsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_LINGER,
+            std::ptr::addr_of!(linger).cast(),
+            std::mem::size_of::<libc::linger>() as libc::socklen_t,
+        )
+    };
+    if set != 0 {
+        return Err(format!("SO_LINGER: {}", std::io::Error::last_os_error()));
+    }
     Ok(())
 }
 
