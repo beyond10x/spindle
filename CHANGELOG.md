@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-11-29
+
 ### Added
 
 - `spindle_admission_duration_seconds`, a gauge at level `admission` labelled `component`: how
