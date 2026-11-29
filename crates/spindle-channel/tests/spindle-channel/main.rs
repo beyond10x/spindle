@@ -3,6 +3,7 @@
 //! module path.
 
 mod adversary;
+mod adversary_w45_u1;
 mod channel;
 mod condition;
 mod telemetry;
