@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T06:46:40Z",
+  "actor": "human:operator",
+  "artifact": "story:vm-guest-binaries-built-by-check-vm",
+  "kind": "story",
+  "revision": 15,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w40-vmguest at 53a313729: vm:guest-binaries builds the four guest binaries once, cold 230 s against 449 s, warm 0.23 s; the caller-env case red on c0d8d2a97, green after; 34 of 34 QEMU cases pass on release guests; spindle-qemu and spindle-firecracker 42 passed. Wave gate at 9d9bfe85d: task check exit 0, workspace nextest 2366 passed in 22.0 s; PostgreSQL lane 222 passed in 62.3 s, slowest 11.4 s; lane scripts 38 and 21 cases; the small-view case alone 10 of 10 in 1.6-2.8 s."
+  }
+}

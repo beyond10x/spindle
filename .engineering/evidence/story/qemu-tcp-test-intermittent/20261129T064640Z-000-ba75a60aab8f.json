@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T06:46:40Z",
+  "actor": "human:operator",
+  "artifact": "story:qemu-tcp-test-intermittent",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w40-qemutcp at 85c4f3257: the unacknowledged-reply case red on 7df77f194, green after (5.0 s); the no-linger mutant case green; 20 of 20 QEMU VM runs (nextest under slot --here, 37 cases, 33.8-33.9 s), tcp pair 3.0-4.3 s. Wave gate at 9d9bfe85d: task check exit 0, workspace nextest 2366 passed in 22.0 s; PostgreSQL lane 222 passed in 62.3 s, slowest 11.4 s; lane scripts 38 and 21 cases; the small-view case alone 10 of 10 in 1.6-2.8 s."
+  }
+}

@@ -8,6 +8,8 @@ relations:
 - serves: vision:spindle
 scope:
 - confidence: cited
+  path: CHANGELOG.md
+- confidence: cited
   path: Taskfile.yml
 - confidence: inferred
   path: crates/spindle-kernel/src/postgres.rs
@@ -15,7 +17,7 @@ scope:
   path: crates/spindle-kernel/src/sqlite.rs
 - confidence: cited
   path: crates/spindle-kernel/tests/spindle-kernel
-revision: 6
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T04:50:15Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-29T04:50:15Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":9}}}
@@ -92,3 +94,13 @@ from the story or the tree) or **inferred** (a reading that could be wrong).
   gates change no default or workspace build. Unproven.
 - Not established: whether the library builds without a warning with `sqlite` alone (nothing found
   by reading), and the cost of the new step.
+
+## Delivered
+
+Wave 40, unit U4, merged into wave/40 at ef2cdaeeb (unit 25813e58f, adversary 3c9678f35). The adversary found nothing: the kernel with no backend, `spindle-host` without default features and the crates that build the kernel bare all lint clean.
+
+Changed from the plan, during the wave:
+
+- `FEED_PAGE` lost its sqlite gate, because the feed reads of either backend use it. The `EventStore` import gained one. 22 test modules are gated on `sqlite`, and `adversary_state_move` on both.
+- `task check` runs the new step `check:the_kernel_builds_on_one_backend` before the test step. With `FEED_PAGE` gated on sqlite again it fails (E0425). Warm, the step costs under half a second of cargo.
+- `CHANGELOG.md` was outside the planned scope and was added.

@@ -12,7 +12,7 @@ scope:
   path: crates/spindle-host/tests/spindle-host/adversary_concurrent_reads.rs
 - confidence: cited
   path: crates/spindle-host/tests/spindle-host/postgres.rs
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T04:50:16Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-29T04:50:16Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":9}}}
@@ -101,3 +101,15 @@ Derived 2026-11-29 by the coordinator at fbb72b910 after critic round 1. Every l
 - **Documents:** none. A test change writes no CHANGELOG entry.
 - **Would collide with:** no file of another wave 40 unit. It shares the reading handle with U1
   through the order in D4.
+
+## Delivered
+
+Wave 40, unit U6, merged into wave/40 at 9d9bfe85d (unit 164fff197, round 2 ad2556202, round 3 236c353ca, adversary 6630b3b76). Adversary round 1 found two red cases and two notes. Round 3 fixed all four.
+
+Changed from the plan, during the wave:
+
+- Each block runs one untimed command after its switch pause. Before that, the first timed idle command paid for the read that ended the previous block, so a writer paying 5x per read passed.
+- Round 2 raised the reset to 500 loans so that the mutant was caught despite that leak. With 10 ms more per round trip, the 500-loan reset used up the whole 8 s deadline. Round 3 went back to 200 loans (`SMALL_VIEW_HELD`), the count the story names.
+- At 200 loans the mutant (each write copies the store) fails 3 of 3, at 5.2x to 5.5x. The clean case passes 5 of 5 in 1.7 to 2.4 s.
+- The adversary's two loaded-runner cases take about 8 s each in the PostgreSQL lane. That lane passed 222 cases in 57.5 s.
+- The adversary's cases are in `adversary_concurrent_reads.rs` and `postgres.rs`, inside the planned scope.

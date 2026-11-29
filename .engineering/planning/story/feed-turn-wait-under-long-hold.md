@@ -10,13 +10,19 @@ relations:
 scope:
 - confidence: inferred
   path: CHANGELOG.md
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w32_u3.rs
 - confidence: inferred
   path: crates/spindle-kernel/src/postgres.rs
 - confidence: cited
   path: crates/spindle-kernel/src/sqlite.rs
+- confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/adversary_w40_u1_postgres.rs
+- confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/main.rs
 - confidence: inferred
   path: crates/spindle-kernel/tests/spindle-kernel/postgres.rs
-revision: 9
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T04:50:14Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-29T04:50:14Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":9}}}
@@ -127,3 +133,14 @@ the tree) or **inferred** (a reading that could be wrong).
   (`sqlite.rs:1468`, `:1473`, `:1723`, `:1740`, `:1753`). Unproven.
 - Not established: whether two threads can `block_on` the stub store's single-thread runtime
   (`sqlite.rs:408`) at once without a stall.
+
+## Delivered
+
+Wave 40, unit U1, merged into wave/40 at ac4306698 (unit a6025e857 and b3b3679d7, adversary 5cd0cdf09), round 3 at 2ba4ba7b9 (unit 19284e17c). The adversary found no red case; its two mutant notes were closed in round 3 with two stub cases in `sqlite.rs` `mod tests`, each red with its mutant.
+
+Changed from the plan, during the wave:
+
+- `TURN_WAIT` stays 30 s. It now bounds only a wait for a turn, and each holder keeps its turn for one statement. Each question inside the feed wait (answers, held_back) takes one short turn, and the read after the wait takes its own.
+- `published_on` (PostgreSQL only) takes the turns. The sqlite-only `published` keeps its signature.
+- `adversary_w32_u3`'s view-read case relied on the removed wait. It was renamed `a_view_read_beside_an_events_read_held_in_the_feed_answers_and_the_exit_is_not_held` and checks a 503 at SIGTERM.
+- Merged after U4 and U5, which share only `CHANGELOG.md` with it.

@@ -25,6 +25,10 @@ scope:
   path: crates/spindle-ingress/src/surface.rs
 - confidence: inferred
   path: crates/spindle-ingress/tests/spindle-ingress/adversary_w35_u2.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w40_u5.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/main.rs
 - confidence: inferred
   path: crates/spindle-ingress/tests/spindle-ingress/observe.rs
 - confidence: inferred
@@ -41,7 +45,7 @@ scope:
   path: ui/src/api/generated
 - confidence: inferred
   path: website/docs/concepts/observe.md
-revision: 13
+revision: 15
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T04:50:16Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-29T04:50:16Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"review_outcome":9}}}
@@ -144,3 +148,14 @@ from the story or the tree) or **inferred** (a reading that could be wrong).
   docs and the fixture reads the family. Prometheus queries on `{method,route}` still match: labels
   are added, none removed. Unproven.
 - Not established: how `ess/generated` is regenerated and what that costs.
+
+## Delivered
+
+Wave 40, unit U5, merged into wave/40 at dd1aaed9f (unit f4ba7b44b and 6f6e45589). The adversary found no defect. Its two cases (one server, five requests, both series modes) are kept as guard tests, and round 2 fixed its two doc notes.
+
+Changed from the plan, during the wave:
+
+- `spindle_http_request_duration_seconds` carries `method`, `route`, `domain`, `kind` and `name`. The domain is read from the specification when the route is built, and is carried on `Route` and `Note`. Console and unrouted requests write an empty domain and name. A console request writes `kind="console"`. Aggregated mode keeps `method` and `kind`.
+- The "18 families" sentence now reads 21, which `the_model_counts_the_families_it_specifies` checks.
+- `adversary_w40_u5.rs` and `website/docs/concepts/observe.md` were outside the planned scope and were added.
+- Merged first, before U1 and U2, whose adversaries were still running. It shares no file with them except `CHANGELOG.md`.

@@ -8,17 +8,21 @@ relations:
 - serves: vision:spindle
 - depends_on: story:vm-guest-binaries-built-by-check-vm
 scope:
+- confidence: cited
+  path: CHANGELOG.md
 - confidence: inferred
   path: crates/spindle-qemu/src/bin/init/guest.rs
 - confidence: inferred
   path: crates/spindle-qemu/src/bin/probe.rs
+- confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/adversary_w40_u3.rs
 - confidence: inferred
   path: crates/spindle-qemu/tests/spindle-qemu/main.rs
 - confidence: cited
   path: crates/spindle-qemu/tests/spindle-qemu/microvm.rs
 - confidence: inferred
   path: crates/spindle-qemu/tests/spindle-qemu/probe.rs
-revision: 8
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T04:50:15Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-29T04:50:15Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":9}}}
@@ -114,3 +118,14 @@ the tree) or **inferred** (a reading that could be wrong).
   Unproven.
 - Not established: how long the microVMs take to boot under the gate's load, so whether 50 s fits
   is measured by the 20 runs.
+
+## Delivered
+
+Wave 40, unit U3, merged into wave/40 at 0c1b7ca55 (unit 7df77f194, round 2 85c4f3257, adversary 1824c3b19). Adversary round 1 found one red case: when the 5 s `SO_LINGER` ran out with the reply unacknowledged, `serve` still exited 0 and printed `served`. Round 2 fixed it and carried the adversary's second case, which kills the no-linger mutant that the unit's own host case missed.
+
+Changed from the plan, during the wave:
+
+- `SO_LINGER` is gone. After its reply, `serve` shuts down its write side and polls `SIOCOUTQ` for up to 5 s. If bytes are still unacknowledged, it exits 1 and names the peer and the count. The check is Linux-only: elsewhere `serve` fails saying so, and the probe tests are gated on Linux.
+- East calls with `--within 40`, inside the pair's 50 s deadline, so east's own connect error reaches its console.
+- Measurement deviation: `task check:vm` cannot pass on this host, which has no Firecracker binary. The 20 runs were `cargo nextest run -p spindle-qemu --run-ignored all` under `slot --here`: 20 of 20 passed (37 cases, 33.8-33.9 s each). The tcp pair took 3.0-4.3 s.
+- `CHANGELOG.md` was outside the planned scope and was added.

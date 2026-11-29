@@ -10,6 +10,8 @@ scope:
 - confidence: inferred
   path: AGENTS.md
 - confidence: cited
+  path: CHANGELOG.md
+- confidence: cited
   path: Taskfile.yml
 - confidence: cited
   path: crates/spindle-firecracker/tests/spindle-firecracker/adversary.rs
@@ -19,6 +21,8 @@ scope:
   path: crates/spindle-firecracker/tests/spindle-firecracker/firecracker.rs
 - confidence: cited
   path: crates/spindle-firecracker/tests/spindle-firecracker/rally.rs
+- confidence: cited
+  path: crates/spindle-qemu/src/lib.rs
 - confidence: cited
   path: crates/spindle-qemu/src/static_build.rs
 - confidence: cited
@@ -31,7 +35,7 @@ scope:
   path: crates/spindle-qemu/tests/spindle-qemu/microvm.rs
 - confidence: cited
   path: crates/spindle-qemu/tests/support/rally.rs
-revision: 13
+revision: 15
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T04:50:14Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-29T04:50:15Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"review_outcome":9}}}
@@ -141,3 +145,15 @@ the tree) or **inferred** (a reading that could be wrong).
   (`git grep -n StaticBinaries`). Unproven.
 - Not established: whether a release QEMU guest boots as the debug one does, and whether the
   nested `$CARGO` goes through the build pool.
+
+## Delivered
+
+Wave 40, unit U2, merged into wave/40 at abfc0ebe0 (unit c0d8d2a97, round 2 53a313729, adversary 6d8ad79a4). Adversary round 1 found one red case: a caller's own `SPINDLE_GUEST_BIN_DIR` overrode the value `check:vm` set through task env, so the build wrote one directory and the tests read another. Round 2 fixed it.
+
+Changed from the plan, during the wave:
+
+- The build step is its own task, `vm:guest-binaries`, which builds the four guest binaries once, release, musl. `check:vm` runs it, then sets `SPINDLE_GUEST_BIN_DIR` on the `cargo test` command line itself.
+- `StaticBinaries::locate` runs before the KVM checks, so a missing binary is named with both tasks. The lookup does not check freshness, and `AGENTS.md` and its message say so. The Firecracker adversary's message names `task check:vm` too.
+- QEMU guests now run as release builds. 34 of 34 QEMU cases pass with them on this host.
+- Cold, the one step took 230 s against 449 s for the two builds the tests ran before. Warm, cargo takes 0.23 s.
+- `task check:vm` itself cannot pass on this host, which has no Firecracker binary. Because `cargo test` runs without `--no-fail-fast`, that failure also hides the QEMU results. This is left to `story:vm-tests-under-the-runner-budget`.
