@@ -1130,6 +1130,54 @@ fn the_families_route_lists_what_the_metrics_expose() {
         })
         .collect::<Vec<_>>();
     assert_eq!(listed, typed, "{answered}");
+    // story:admission-durations.
+    assert!(
+        listed.contains(&(
+            "spindle_admission_duration_seconds".to_owned(),
+            "gauge".to_owned()
+        )),
+        "{answered}"
+    );
+}
+
+/// The components rally places, each admitted when the run starts.
+const RALLY_COMPONENTS: [&str; 3] = ["rally-player-east", "rally-player-west", "rally-table"];
+
+/// `story:admission-durations`: a run served with `--observe` writes how long each component's
+/// admission took, one sample per component, each a measured duration above 0 (whole
+/// microseconds, a duration under one written as 1 µs), and the same in every scrape.
+#[test]
+fn admission_is_timed_once_per_component() {
+    let served = serve(RALLY, &["--observe"]);
+    let admitted = |exposition: &str| {
+        samples(exposition)
+            .into_iter()
+            .filter(|(key, _)| key.starts_with("spindle_admission_duration_seconds{"))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let first = admitted(&scrape(&served));
+    let expected = RALLY_COMPONENTS
+        .iter()
+        .map(|component| {
+            series(
+                "spindle_admission_duration_seconds",
+                &[("component", component)],
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        first.keys().cloned().collect::<Vec<_>>(),
+        expected,
+        "{first:#?}"
+    );
+    for (key, seconds) in &first {
+        assert!(
+            *seconds >= 0.000_001,
+            "{key} is a measured duration: {seconds}"
+        );
+    }
+    let second = admitted(&scrape(&served));
+    assert_eq!(second, first, "admission is timed once, at start");
 }
 
 /// story:metric-families-route: the answer is a `spindle.observe.MetricFamilies`, the specified

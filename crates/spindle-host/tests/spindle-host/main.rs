@@ -6,6 +6,8 @@
 //! only for native targets, so `--test spindle-host` runs the wasm cases there alone.
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod admission_durations;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod adversary;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod adversary_any_filter;

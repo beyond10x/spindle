@@ -49,7 +49,8 @@ keeps, from 1 to 10000.
 
 A scrape writes a series only once something was counted in it, and keeps writing it after that.
 So a model of hundreds of commands that has run none writes two series, `spindle_resets_total`
-and `spindle_metrics_series_mode`:
+and `spindle_metrics_series_mode`, and one `spindle_admission_duration_seconds` series per
+component:
 
 | Family | Written from |
 |---|---|
@@ -64,6 +65,7 @@ and `spindle_metrics_series_mode`:
 | `spindle_bound_refusals_total` | the first refused bound command a request record listed with that binding, command and refusal |
 | `spindle_metrics_scrape_duration_seconds` | the second scrape; it reports how long the scrape before it took |
 | `spindle_resets_total`, `spindle_metrics_series_mode` | the first scrape |
+| `spindle_admission_duration_seconds` | the first scrape, one gauge per component admitted, labelled `component`: how long that component's admission took when the run started, in whole microseconds rounded up. It does not move after the start |
 | `spindle_seed_commands_total` | the first scrape of a run given a [seed](environment-and-admission.md#a-seed-submitted-at-start), each of `sent`, `applied`, `already_there` and `refused`; a run without one never writes it |
 
 `spindle_http_request_duration_seconds` is labelled by `method` and `route`, the route template,

@@ -6,6 +6,16 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- `spindle_admission_duration_seconds`, a gauge at level `admission` labelled `component`: how
+  long each component's admission took when `run --observe` started, one sample per component, in
+  whole microseconds rounded up. It does not move after the start. `GET /__spindle/metrics/families`
+  lists it, and the `spindle.observe.MetricLabel` description counts 22 families. A host opened
+  through `Host::new`, `Host::supplied` or `Host::admitted` times no admission and writes no
+  sample; `spindle_host::Reader::admission_durations` reads the durations
+  (`story:admission-durations`).
+
 ### Changed
 
 - `spindle_http_request_duration_seconds` is labelled `method`, `route`, `domain`, `kind` and

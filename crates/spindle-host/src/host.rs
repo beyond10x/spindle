@@ -25,7 +25,7 @@ use spindle_timer::{
     BindingName, Clock, CompleteError, Instant, LifetimeError, ManualClock, Timer,
 };
 
-use crate::admission::{Placements, Refusal, admit};
+use crate::admission::{Placements, Refusal, admit, admit_timed};
 
 mod component;
 mod range;
@@ -514,6 +514,9 @@ struct Opening {
     decider: Option<Box<dyn Decider + Send>>,
     retries: Retries,
     stores: Stores,
+    /// How long each component's admission took, by component; empty where the opening timed
+    /// none ([`Reader::admission_durations`]).
+    durations: BTreeMap<String, Duration>,
 }
 
 /// Where a component's store keeps its state.
@@ -939,6 +942,9 @@ pub struct Host {
     /// ([`Host::stepping`]); `None` where it steps none.
     stepping: Option<Arc<ManualClock>>,
     placements: Arc<Placements>,
+    /// How long each component's admission took when the host opened, by component: kept by
+    /// [`Host::with_stores`] only ([`Reader::admission_durations`]).
+    durations: Arc<BTreeMap<String, Duration>>,
     components: BTreeMap<String, Component>,
     receivers: Vec<Receiver>,
     timer: Timer,
@@ -1099,6 +1105,7 @@ impl Host {
                 decider: Some(decider),
                 retries: Retries::Retried,
                 stores: Stores::new(),
+                durations: BTreeMap::new(),
             },
         )
     }
@@ -1138,6 +1145,7 @@ impl Host {
                 decider,
                 retries: Retries::Retried,
                 stores,
+                durations: BTreeMap::new(),
             },
         )
     }
@@ -1158,7 +1166,7 @@ impl Host {
         retries: Retries,
         stores: Stores,
     ) -> Result<Self, HostError> {
-        let placements = admit(&ir, environment).map_err(HostError::Refused)?;
+        let (placements, durations) = admit_timed(&ir, environment).map_err(HostError::Refused)?;
         Self::assemble(
             Arc::new(ir),
             clock,
@@ -1169,6 +1177,7 @@ impl Host {
                 decider,
                 retries,
                 stores,
+                durations,
             },
         )
     }
@@ -1192,6 +1201,7 @@ impl Host {
                 decider,
                 retries,
                 stores: Stores::new(),
+                durations: BTreeMap::new(),
             },
         )
     }
@@ -1210,6 +1220,7 @@ impl Host {
             decider,
             retries,
             mut stores,
+            durations,
         } = opening;
         let answers = decider.is_some();
         let router = match retries {
@@ -1393,6 +1404,7 @@ impl Host {
             clock,
             stepping: None,
             placements,
+            durations: Arc::new(durations),
             components,
             receivers,
             timer,
@@ -1820,6 +1832,7 @@ impl Host {
             ir: Arc::clone(&self.ir),
             clock: Arc::clone(&self.clock),
             placements: Arc::clone(&self.placements),
+            durations: Arc::clone(&self.durations),
             components: Arc::new(
                 self.components
                     .iter()
