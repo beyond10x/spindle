@@ -132,7 +132,7 @@ fn workspace_root() -> PathBuf {
 
 /// What the test step of `task check:vm` (`cargo nextest run`, not its `--no-run` build) sees:
 /// the three variables that point it at its binaries and its arguments, and the arguments
-/// `vm:firecracker` gave its fetch script.
+/// each call of the fetch script gave it, one line per call.
 struct TestStep {
     guest_bin_dir: String,
     firecracker: String,
@@ -178,7 +178,7 @@ fn check_vm_tests_read(task_dir: &std::path::Path, caller: Option<&std::path::Pa
         format!(
             "#!/bin/sh\n\
              if [ \"$1\" = scripts/firecracker-fetch.sh ]; then\n\
-             \x20   printf '%s\\n' \"$@\" > '{}'\n\
+             \x20   printf '%s\\n' \"$*\" >> '{}'\n\
              \x20   exit 0\n\
              fi\n\
              exec /bin/sh \"$@\"\n",
@@ -327,11 +327,11 @@ fn check_vm_points_the_tests_at_the_binaries_it_built_whatever_the_caller_set() 
         assert_eq!(
             step.fetched,
             [
-                "scripts/firecracker-fetch.sh",
-                "scripts/firecracker-pins",
-                "target/firecracker"
+                "scripts/firecracker-fetch.sh scripts/firecracker-pins target/firecracker",
+                "scripts/firecracker-fetch.sh --check scripts/firecracker-pins target/firecracker",
             ],
-            "task check:vm does not fetch the pinned Firecracker and kernel into target/firecracker, {which}"
+            "task check:vm does not fetch the pinned Firecracker and kernel into target/firecracker \
+             and check them after its test step, {which}"
         );
     }
 }

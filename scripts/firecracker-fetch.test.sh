@@ -38,7 +38,7 @@ cases=$((cases + 1))
 shape=$(awk '
     NF != 3 { print FNR ": " $0; next }
     $1 != "firecracker" && $1 != "vmlinux" { print FNR ": " $0; next }
-    $2 !~ /^https:\/\/[^ ]+$/ || $3 !~ /^[0-9a-f]{64}$/ { print FNR ": " $0; next }
+    $2 !~ /^https:\/\/[^ ]+$/ || $3 !~ /^[0-9a-f][0-9a-f]*$/ || length($3) != 64 { print FNR ": " $0; next }
     { seen[$1]++ }
     END { if (seen["firecracker"] != 1 || seen["vmlinux"] != 1) print "not one firecracker and one vmlinux line" }
 ' "$pins")
@@ -309,6 +309,50 @@ if sh "$fetch" "$d/pins" "$d/out" >"$d.1.log" 2>&1; then
         fail "adversary: a fetch over a firecracker without its execute bit left it not executable"
 else
     fail "adversary: the fetch failed: $(cat "$d.1.log")"
+fi
+
+# --- --check, which check:vm runs after its test step (round 2) -----------------------------------
+# It passes on what a fetch left, downloads and writes nothing, and fails naming each file that
+# is missing or differs.
+
+d=$work/check
+release "$d" 9.9.9 "firecracker check"
+printf 'a guest kernel\n' >"$d/vmlinux-6.1.1"
+adv_pins "$d/pins" "$d/firecracker-v9.9.9-x86_64.tgz" "$d/vmlinux-6.1.1"
+sh "$fetch" "$d/pins" "$d/out" >"$d.fetch.log" 2>&1 || fail "check: the fetch failed: $(cat "$d.fetch.log")"
+mkdir -p "$d/away"
+mv "$d/firecracker-v9.9.9-x86_64.tgz" "$d/vmlinux-6.1.1" "$d/away/"
+
+# What a fetch left passes, with the sources gone, and nothing in the directory changes.
+cases=$((cases + 1))
+before=$(ls -l -i -A "$d/out")
+sh "$fetch" --check "$d/pins" "$d/out" >"$d.ok.log" 2>&1 ||
+    fail "check: --check refused what a fetch left: $(cat "$d.ok.log")"
+[ "$(ls -l -i -A "$d/out")" = "$before" ] || fail "check: --check changed the directory"
+
+# A directory the fetch never filled fails, names the files and downloads nothing.
+cases=$((cases + 1))
+if sh "$fetch" --check "$d/pins" "$d/empty" >"$d.empty.log" 2>&1; then
+    fail "check: --check passed a directory without the release and the kernel"
+fi
+grep -q 'firecracker-v9.9.9-x86_64.tgz' "$d.empty.log" && grep -q 'vmlinux-6.1.1' "$d.empty.log" ||
+    fail "check: --check does not name both missing files: $(cat "$d.empty.log")"
+[ ! -e "$d/empty" ] || fail "check: --check wrote $d/empty"
+
+# A binary that is not the release's fails.
+cases=$((cases + 1))
+cp -p "$d/out/firecracker" "$d/firecracker.kept"
+printf '#!/bin/sh\necho swapped\n' >"$d/out/firecracker"
+if sh "$fetch" --check "$d/pins" "$d/out" >"$d.swapped.log" 2>&1; then
+    fail "check: --check passed a firecracker that is not the release's"
+fi
+mv -f "$d/firecracker.kept" "$d/out/firecracker"
+
+# A kernel link that points elsewhere fails.
+cases=$((cases + 1))
+ln -sfn firecracker "$d/out/vmlinux"
+if sh "$fetch" --check "$d/pins" "$d/out" >"$d.link.log" 2>&1; then
+    fail "check: --check passed a vmlinux that does not link to the pinned kernel"
 fi
 
 rm -rf "$work"

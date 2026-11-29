@@ -255,13 +255,15 @@ tasks:
       - sh scripts/firecracker-fetch.test.sh
 
   check:vm:
-    desc: The VM tests of both launchers, the ignored ones included, on a host with KVM, after vm:guest-binaries and vm:firecracker, with SPINDLE_GUEST_BIN_DIR, SPINDLE_FIRECRACKER and SPINDLE_FIRECRACKER_KERNEL set to the files they wrote over any value of the caller; under cargo-nextest on the default profile, which kills a test at 60 s (.config/nextest.toml) and runs every test whatever fails; the step after the build ends within 120 s and prints its ten slowest tests
+    desc: The VM tests of both launchers, the ignored ones included, on a host with KVM, after vm:guest-binaries and vm:firecracker (a failed fetch does not stop the test step, where the Firecracker cases then fail naming what is missing; firecracker-fetch.sh --check after it fails check:vm), with SPINDLE_GUEST_BIN_DIR, SPINDLE_FIRECRACKER and SPINDLE_FIRECRACKER_KERNEL set to the files they wrote over any value of the caller; under cargo-nextest on the default profile, which kills a test at 60 s (.config/nextest.toml) and runs every test whatever fails; the step after the build ends within 120 s and prints its ten slowest tests
     cmds:
       - task: vm:guest-binaries
       - task: vm:firecracker
+        ignore_error: true
       - cargo nextest run --locked -p spindle-qemu -p spindle-firecracker --no-run
       - defer: { task: test:slowest }
       - SPINDLE_GUEST_BIN_DIR='{{.ROOT_DIR}}/target/x86_64-unknown-linux-musl/release' SPINDLE_FIRECRACKER='{{.ROOT_DIR}}/target/firecracker/firecracker' SPINDLE_FIRECRACKER_KERNEL='{{.ROOT_DIR}}/target/firecracker/vmlinux' sh scripts/within.sh 120 cargo nextest run --locked -p spindle-qemu -p spindle-firecracker --run-ignored all
+      - sh scripts/firecracker-fetch.sh --check scripts/firecracker-pins target/firecracker
 
   check:ui:
     desc: The observe UI's tests, typecheck and build, the UI and the panel

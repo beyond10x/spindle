@@ -139,7 +139,10 @@ sha256 each, the only place they live) into `target/firecracker/`, checks both w
 command sets `SPINDLE_FIRECRACKER` to `target/firecracker/firecracker` and
 `SPINDLE_FIRECRACKER_KERNEL` to `target/firecracker/vmlinux`, over any value of the caller, so a
 local run and the job run the same Firecracker and kernel and the test step makes no network
-call. To move a pin, change its line in `scripts/firecracker-pins`, URL and digest together.
+call. A failed fetch does not stop the test step: the QEMU cases still run and the Firecracker
+cases fail naming what is missing; after the test step `scripts/firecracker-fetch.sh --check`,
+which downloads and writes nothing, fails `task check:vm`. To move a pin, change its line in
+`scripts/firecracker-pins`, URL and digest together.
 `task check:vm` also runs `task vm:guest-binaries`, which builds the
 static guest binaries of both launchers once (`b10x-spindle`, `spindle-qemu-init`,
 `spindle-qemu-probe`, `spindle-guest-init`; release, stripped, `x86_64-unknown-linux-musl`) into

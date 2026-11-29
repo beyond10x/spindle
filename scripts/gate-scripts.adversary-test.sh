@@ -304,7 +304,23 @@ if command -v task >/dev/null 2>&1; then
     if [ ! -f "$stubs/ran" ] || ! grep -q -e '--run-ignored all' "$stubs/ran"; then
         fail "check:vm with its Firecracker fetch failing (exit $vm_status) ran no test step, so no QEMU case ran: $(tr '\n' ' ' <"$stubs/log")"
     fi
+    # And check:vm still fails: the failed fetch is not lost behind a test step that passed.
+    cases=$((cases + 1))
+    [ "$vm_status" -ne 0 ] ||
+        fail "check:vm exited 0 with its Firecracker fetch failing: $(tr '\n' ' ' <"$stubs/log")"
 fi
+
+# check:vm lets a failed vm:firecracker go on to the test step and checks the fetched files after
+# it, offline, so a failed fetch fails check:vm (story:firecracker-vm-cases-measured, round 2).
+cases=$((cases + 1))
+printf '%s\n' "$vm" | awk '
+    /^      - task: vm:firecracker$/ { fetch = 1; next }
+    fetch == 1 && /^        ignore_error: true$/ { fetch = 2; next }
+    { if (fetch == 1) fetch = 0 }
+    /sh scripts\/within.sh/ { if (fetch == 2) tested = 1 }
+    /^      - sh scripts\/firecracker-fetch.sh --check scripts\/firecracker-pins target\/firecracker$/ { if (tested) ok = 1 }
+    END { exit !ok }' ||
+    fail "check:vm does not run vm:firecracker with ignore_error, then its test step, then 'sh scripts/firecracker-fetch.sh --check scripts/firecracker-pins target/firecracker'"
 
 rm -rf "$work"
 if [ "$failures" -ne 0 ]; then

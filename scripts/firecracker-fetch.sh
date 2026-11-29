@@ -16,10 +16,20 @@
 # Every write goes to a name of this process's own and is renamed into place only after its
 # check: a file whose digest is not the pinned one never takes the name, and the run fails naming
 # it; two runs at once each rename whole files.
+#
+# firecracker-fetch.sh --check <pins> <dir> downloads and writes nothing: it exits 0 when <dir>
+# holds what a passing fetch leaves there, and fails naming each file that is missing or differs.
+# check:vm runs it after its test step, so a failed fetch fails check:vm without costing the
+# QEMU cases their run.
 set -eu
 
+check=no
+if [ "${1:-}" = --check ]; then
+    check=yes
+    shift
+fi
 if [ "$#" -ne 2 ]; then
-    echo "usage: firecracker-fetch.sh <pins> <dir>" >&2
+    echo "usage: firecracker-fetch.sh [--check] <pins> <dir>" >&2
     exit 2
 fi
 pins=$1
@@ -39,6 +49,39 @@ shape=$(awk '
 if [ -n "$shape" ]; then
     echo "firecracker-fetch: $pins is not one 'firecracker <URL> <sha256>' and one 'vmlinux <URL> <sha256>' line: $shape" >&2
     exit 1
+fi
+
+pin() {
+    awk -v name="$1" -v field="$2" '$1 == name { print $field }' "$pins"
+}
+
+if [ "$check" = yes ]; then
+    status=0
+    release_url=$(pin firecracker 2)
+    tgz=$dir/${release_url##*/}
+    binary=${release_url##*/}
+    binary=${binary%.tgz}
+    member=release-${binary#firecracker-}/$binary
+    if [ ! -f "$tgz" ] || ! echo "$(pin firecracker 3)  $tgz" | sha256sum --check --strict --status; then
+        echo "firecracker-fetch: $tgz is missing or its sha256 is not the one $pins pins" >&2
+        status=1
+    elif [ ! -x "$dir/firecracker" ] || ! tar -xzf "$tgz" -O "$member" 2>/dev/null | cmp -s - "$dir/firecracker"; then
+        echo "firecracker-fetch: $dir/firecracker is missing, not executable or not $member of $tgz" >&2
+        status=1
+    fi
+    kernel_url=$(pin vmlinux 2)
+    kernel=${kernel_url##*/}
+    if [ ! -f "$dir/$kernel" ] || ! echo "$(pin vmlinux 3)  $dir/$kernel" | sha256sum --check --strict --status; then
+        echo "firecracker-fetch: $dir/$kernel is missing or its sha256 is not the one $pins pins" >&2
+        status=1
+    elif [ ! -L "$dir/vmlinux" ] || [ "$(readlink "$dir/vmlinux")" != "$kernel" ]; then
+        echo "firecracker-fetch: $dir/vmlinux does not link to $kernel" >&2
+        status=1
+    fi
+    if [ "$status" -eq 0 ]; then
+        echo "firecracker-fetch: $dir holds the pinned $member and $kernel"
+    fi
+    exit "$status"
 fi
 
 mkdir -p "$dir"
@@ -63,10 +106,6 @@ fetch() {
     fi
     mv -f "$file$part" "$file"
     echo "firecracker-fetch: $file downloaded from $1, sha256 $2"
-}
-
-pin() {
-    awk -v name="$1" -v field="$2" '$1 == name { print $field }' "$pins"
 }
 
 status=0

@@ -20,8 +20,9 @@ are Spindle's releases.
   new `task vm:firecracker` first: it fetches Firecracker 1.18.0 and a guest `vmlinux` 6.18.62
   from Firecracker's CI files into `target/firecracker/`, checked against the sha256 values in
   `scripts/firecracker-pins`, and the test command sets `SPINDLE_FIRECRACKER` and
-  `SPINDLE_FIRECRACKER_KERNEL` to them over any value of the caller
-  (`story:firecracker-vm-cases-measured`).
+  `SPINDLE_FIRECRACKER_KERNEL` to them over any value of the caller. A failed fetch does not stop
+  the test step, so the QEMU cases still run; `firecracker-fetch.sh --check` after it fails
+  `task check:vm` (`story:firecracker-vm-cases-measured`).
 
 ### Fixed
 
