@@ -41,7 +41,7 @@ scope:
   path: ui/src/api/generated
 - confidence: cited
   path: website/docs/concepts/observe.md
-revision: 8
+revision: 9
 ---
 # An observed run shows how long each component's admission took
 
@@ -95,6 +95,9 @@ Both decisions were proposed when the story was filed and are resolved here to l
   `RALLY` `:695`): two scrapes give the admission gauge one sample per component, every sample is
   above 0 (a measured duration, not a constant), and the second scrape's samples equal the first's.
   It fails while the gauge is missing or writes 0.
+  `Value::Seconds` holds whole microseconds (`metrics.rs:338`); the implementor measures one
+  admission first, and if it can read 0 µs the gauge rounds a measured duration up to 1 µs, which
+  the case states.
 - `observe::the_families_route_lists_what_the_metrics_expose` (`observe.rs:1109`) lists the gauge,
   and `metrics::tests::the_families_are_the_specified_families` (`metrics.rs:771`) holds it equal to
   `ess/fixtures/observe/metrics/families.json`.

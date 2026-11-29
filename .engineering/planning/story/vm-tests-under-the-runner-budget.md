@@ -30,7 +30,7 @@ scope:
   path: crates/spindle-qemu/tests/spindle-qemu/rally.rs
 - confidence: cited
   path: crates/spindle-qemu/tests/support/rally.rs
-revision: 7
+revision: 8
 ---
 ## Outcome
 
@@ -112,6 +112,10 @@ Shown on a host with `/dev/kvm` and QEMU and without Firecracker:
   counted as failed in `task check:vm`'s output, and no QEMU process of that test is left running
   afterwards. The hang has no test-side wait, so only the runner's kill can end it. It is shown
   once, its output reported, then reverted.
+- The report holds one table row per VM test of both crates: each wait it can run in order on
+  its failure path (constants, fixed sleeps such as `adversary.rs:422`, and waits computed at run
+  time such as `:428`), and their sum. Every sum is at most 60 s. The orphan test
+  (`adversary.rs:408`, `:422`, `:428`) is one of the rows.
 - `AGENTS.md`'s VM tests paragraph (`:125-141`) names the runner and the 60 s kill.
 
 Shown only on CI or on a host with `SPINDLE_FIRECRACKER` and `SPINDLE_FIRECRACKER_KERNEL`, and not
