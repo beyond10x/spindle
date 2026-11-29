@@ -256,6 +256,15 @@ async fn handle(served: &Served, request: Request<Incoming>) -> Answer {
             }
         }
         "/api/stream" => stream(served),
+        "/__spindle/metrics" => full(
+            StatusCode::OK,
+            spindle_ingress::METRICS_MEDIA,
+            served.hub.metrics(),
+        ),
+        "/__spindle/metrics/families" => json_answer(
+            StatusCode::OK,
+            spindle_ingress::deployment_families().to_string(),
+        ),
         "/" | "/index.html" => match ui::index(&served.token) {
             Some(page) => full(StatusCode::OK, ui::content_type(ui::INDEX), page),
             None => refused(
