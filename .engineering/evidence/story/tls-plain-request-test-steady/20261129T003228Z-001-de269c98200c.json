@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T00:32:28Z",
+  "actor": "human:operator",
+  "artifact": "story:tls-plain-request-test-steady",
+  "kind": "story",
+  "revision": 8,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w37-tls-steady at 1e473b5e: the reset case red 20/20 against the unchanged send (BrokenPipe at adversary_w31_u3.rs:221), green 20/20 after; send_still_fails_on_a_reset_connection 20/20; the plain-request test 200/200 under 8 parallel copies; a 400-answering listener mutant red 20/20; spindle-ingress 248 passed. wave/37 at 78eac55c: task check exit 0, nextest 2301 passed in 55.9 s of 120 s; PostgreSQL lane pinned to 4 CPUs as on CI, 211 passed in 52.8 s of 100 s, slowest 11.5 s, each within 15 s; lane script 38 cases, lane adversary 21 cases."
+  }
+}
