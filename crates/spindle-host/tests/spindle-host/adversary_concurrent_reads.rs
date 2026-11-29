@@ -247,10 +247,10 @@ type Submit = fn(&mut Host, &str, Value);
 
 /// Times `Join` commands on `host`, each run with `submit`, in blocks that alternate between a
 /// thread beside it that reads through `reader` with `read` and the same thread burning the
-/// processor and reading nothing, so that the load of the machine falls on both alike. The
-/// blocks stop after their count or at `deadline`, whichever comes first: a block started
-/// before it runs to its end, and none starts after it. Answers the times beside no read, then
-/// those beside a read.
+/// processor and reading nothing, so that the load of the machine falls on both alike. Each
+/// block runs one command untimed after its switch, then times [`BLOCK`]. The blocks stop after
+/// their count or at `deadline`, whichever comes first: a block started before it runs to its
+/// end, and none starts after it. Answers the times beside no read, then those beside a read.
 fn joins(
     host: &mut Host,
     reader: &Reader,
@@ -284,6 +284,14 @@ fn joins(
         let now = if block % 2 == 0 { NOTHING } else { READING };
         mode.store(now, Ordering::SeqCst);
         std::thread::sleep(SWITCH);
+        // One command untimed: it pays for what the block before left, as a write after a read
+        // pays for that read, so the block's first timed command is of this block's mode alone.
+        member += 1;
+        submit(
+            host,
+            "lending.loans.Join",
+            json!({"member_id": format!("member-{member}"), "name": "N"}),
+        );
         for _ in 0..BLOCK {
             member += 1;
             let started = Instant::now();
@@ -391,7 +399,8 @@ fn slowly(host: &mut Host, command: &str, input: Value) {
 }
 
 /// The blocks of commands stop at their deadline: the one that starts before it ends, no other
-/// starts. Without the deadline the 80 commands of 200 ms take 16 s.
+/// starts. Without the deadline the 96 commands of 200 ms (80 timed, one untimed a block) take
+/// 19 s.
 #[test]
 fn the_blocks_stop_at_their_deadline() {
     let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state");
@@ -401,9 +410,9 @@ fn the_blocks_stop_at_their_deadline() {
     let started = Instant::now();
     let (idle, reading) = joins(&mut host, &reader, read_members, slowly, started + within);
     let taken = started.elapsed();
-    // One block: its commands' waits and its switch, and a margin for the 5 commands themselves,
-    // the start and the end of the thread beside.
-    let block = SLOW * u32::try_from(BLOCK).expect("a few commands") + SWITCH;
+    // One block: the waits of its untimed command and its timed ones, and its switch; and a
+    // margin for the 6 commands themselves, the start and the end of the thread beside.
+    let block = SLOW * u32::try_from(BLOCK + 1).expect("a few commands") + SWITCH;
     let margin = Duration::from_millis(500);
     assert!(
         taken <= within + block + margin,
@@ -504,11 +513,12 @@ fn paying(host: &mut Host, command: &str, input: Value) {
 
 /// Adversary, wave 40 U6: a writer whose every command beside a read takes 5 times its own
 /// time (50 ms against 10 ms, over the bound of 4 times plus 2 ms, 42 ms) fails the comparison
-/// over all `BLOCKS * 2` blocks. It passes: the first command of each idle block pays for the
-/// read the block before it ended with, so 7 of the 40 idle times are paid, the trim drops 4
-/// and the idle mean rises to about 13.3 ms, a bound of about 55 ms. The reviewed mutant on
-/// PostgreSQL does the same: each idle block's first command took 17 to 27 ms against about
-/// 2.5 ms, the idle mean rose from about 2.5 to 4.0 to 4.8 ms, and 200 loans passed.
+/// over all `BLOCKS * 2` blocks. Before each block ran a command untimed after its switch, it
+/// passed: the first command of each idle block paid for the read the block before it ended
+/// with, so 7 of the 40 idle times were paid, the trim dropped 4 and the idle mean rose to
+/// about 13.3 ms, a bound of about 55 ms. The reviewed mutant on PostgreSQL did the same: each
+/// idle block's first command took 17 to 27 ms against about 2.5 ms, the idle mean rose from
+/// about 2.5 to 4.0 to 4.8 ms, and 200 loans passed.
 #[test]
 fn adversary_w40_u6_a_writer_paying_five_times_its_time_for_each_read_fails() {
     let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state");
