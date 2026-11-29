@@ -302,8 +302,9 @@ pub(crate) const FAMILIES: [Family; 28] = [
         labels: &["component", "domain", "kind", "name", "source"],
         summary: "How long the run took to answer an external cause a served command asked about, \
                   an HTTP call included, one sample per cause counted by \
-                  spindle_external_causes_total, by component, domain, kind external and name of \
-                  the command, and source: world, file, default, call or unanswered.",
+                  spindle_external_causes_total, by component and domain of the command, kind \
+                  external, name of the cause as the topology names it, <command>/<outcome>, \
+                  and source: world, file, default, call or unanswered.",
     },
     Family {
         name: "spindle_bound_refusals_total",
@@ -808,17 +809,12 @@ pub(crate) fn exposition(recorder: &Recorder, host: &Reader, rows: Vec<(String, 
     }
     if !answers.is_empty() {
         let accepted = accepting(host, &components);
-        for ([command, source], timed) in answers {
+        for ([command, outcome, source], timed) in answers {
             let (component, domain) = accepted.get(command.as_str()).copied().unwrap_or_default();
+            let cause = format!("{command}/{outcome}");
             samples.add(
                 "spindle_external_answer_duration_seconds",
-                &[
-                    component,
-                    domain,
-                    "external",
-                    command.as_str(),
-                    source.as_str(),
-                ],
+                &[component, domain, "external", &cause, source.as_str()],
                 Value::Buckets {
                     counts: timed.counts,
                     sum_us: Some(timed.sum_us),

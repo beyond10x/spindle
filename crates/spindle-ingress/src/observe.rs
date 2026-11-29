@@ -624,9 +624,9 @@ struct Ring {
     resets: u64,
     /// Every external cause answered, by command, outcome and source.
     externals: BTreeMap<[String; 3], u64>,
-    /// How long each external cause timed took to answer, by command and source
+    /// How long each external cause timed took to answer, by command, outcome and source
     /// ([`Recorder::answered_in`]).
-    answers_timed: BTreeMap<[String; 2], Timed>,
+    answers_timed: BTreeMap<[String; 3], Timed>,
     /// Every refused bound command a record listed, by binding, command and refusal
     /// ([`RefusedBound::series`]).
     refusals: BTreeMap<[String; 3], u64>,
@@ -682,8 +682,9 @@ pub(crate) struct Traffic {
     pub(crate) resets: u64,
     /// Every external cause answered, by command, outcome and source, in label order.
     pub(crate) externals: Vec<([String; 3], u64)>,
-    /// How long the timed external causes took to answer, by command and source, in label order.
-    pub(crate) answers: Vec<([String; 2], Timed)>,
+    /// How long the timed external causes took to answer, by command, outcome and source, in
+    /// label order.
+    pub(crate) answers: Vec<([String; 3], Timed)>,
     /// Every refused bound command a record listed, by binding, command and refusal, in label
     /// order.
     pub(crate) refusals: Vec<([String; 3], u64)>,
@@ -904,7 +905,8 @@ impl Recorder {
     }
 
     /// Notes `answer` as [`Recorder::answered`] does, and that answering it took `took`: one
-    /// sample of `spindle_external_answer_duration_seconds` under its command and source.
+    /// sample of `spindle_external_answer_duration_seconds` under its cause, `<command>/<outcome>`,
+    /// and source.
     pub fn answered_in(&self, answer: ExternalAnswer, took: Duration) {
         let micros = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
         let bucket = DURATION_BOUNDS_US
@@ -912,7 +914,11 @@ impl Recorder {
             .position(|bound| micros <= *bound)
             .unwrap_or(DURATION_BOUNDS_US.len());
         self.ring(|ring| {
-            let series = [answer.command.clone(), answer.source.name().to_owned()];
+            let series = [
+                answer.command.clone(),
+                answer.outcome.clone(),
+                answer.source.name().to_owned(),
+            ];
             let timed = ring.answers_timed.entry(series).or_insert_with(|| Timed {
                 counts: vec![0; DURATION_BOUNDS_US.len() + 1],
                 sum_us: 0,

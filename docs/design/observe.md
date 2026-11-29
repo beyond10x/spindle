@@ -382,12 +382,13 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   or forged instant never records more than the receiver's uptime. A tick's lag runs from its
   deadline to the instant on the host's clock its command starts. Both are catalogue
   histograms, fed only by their records, so the control process of `deploy` writes them too.
-  `spindle_external_answer_duration_seconds` (level `external`) is labelled `component`,
-  `domain` and `name` of the command, `kind` (`external`) and `source`: the served run's
-  observed decider times its whole answer, an HTTP call included, and notes it on the recorder
-  beside `spindle_external_causes_total`. It is no catalogue entry and no record, so a frame
-  does not carry it and the control process does not write it. Each binding and timer adds one
-  histogram to a frame: `FRAME_LIMIT`'s derivation counts 720 histograms and 3,500 counters.
+  `spindle_external_answer_duration_seconds` (level `external`) is labelled `component` and
+  `domain` of the command, `kind` (`external`), `name` of the cause as the topology names it,
+  `<command>/<outcome>`, and `source`, so two causes of one command answered by one source are
+  two series: the served run's observed decider times its whole answer, an HTTP call included,
+  and notes it on the recorder beside `spindle_external_causes_total`. It is no catalogue entry
+  and no record, so a frame does not carry it and the control process does not write it. Each
+  binding and timer adds one histogram to a frame: `FRAME_LIMIT`'s derivation counts 720 histograms and 3,500 counters.
 - **The topology is derived, never authored**: from the loaded specifications and the routes the
   ingress serves. A `contains` edge carries no traffic. Node ids are unique within one
   specification's topology: `ingress`; the specification by its system identifier prefixed by

@@ -153,7 +153,7 @@ after its deadline (`spindle_timer_tick_lag_seconds`), the rows and bytes each s
 view's reads, answered or refused (`spindle_view_reads_total`), how long each took
 (`spindle_view_read_duration_seconds`) and the rows they returned
 (`spindle_view_rows_returned_total`), the external causes answered, by command, outcome and
-source, how long each answer took, by command and source
+source, how long each answer took, by cause (`<command>/<outcome>`) and source
 (`spindle_external_answer_duration_seconds`), the refused bound commands, by binding, command and refusal, in a run given a seed, its entries sent, applied, already there and refused,
 how long the last scrape took (`spindle_metrics_scrape_duration_seconds`), and the series mode.
 `--observe-series aggregated` writes every route, operation, command, outcome, event, binding,

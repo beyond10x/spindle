@@ -1771,9 +1771,61 @@ fn external_causes_are_counted_per_command_outcome_and_source() {
     );
 }
 
+/// Sample values by series.
+type Counts = BTreeMap<String, f64>;
+
+/// The `spindle_external_answer_duration_seconds` counts of `samples` by series, and the series
+/// and counts `spindle_external_causes_total` says they hold: one per cause the topology names,
+/// `<command>/<outcome>`, and source, labelled with the vocabulary, counting what the counter
+/// counts for that command, outcome and source.
+fn external_answers_timed(samples: &BTreeMap<String, f64>) -> (Counts, Counts) {
+    let mut causes = BTreeMap::<(String, String), f64>::new();
+    for (key, count) in samples {
+        if let Some(labels) = key.strip_prefix("spindle_external_causes_total{") {
+            let label = |name: &str| {
+                labels
+                    .split(',')
+                    .find_map(|pair| pair.strip_prefix(&format!("{name}=\"")))
+                    .and_then(|value| value.split('"').next())
+                    .expect("the label")
+                    .to_owned()
+            };
+            *causes
+                .entry((
+                    format!("{}/{}", label("command"), label("outcome")),
+                    label("source"),
+                ))
+                .or_default() += count;
+        }
+    }
+    let timed = samples
+        .iter()
+        .filter(|(key, _)| key.starts_with("spindle_external_answer_duration_seconds_count{"))
+        .map(|(key, count)| (key.clone(), *count))
+        .collect::<BTreeMap<_, _>>();
+    let expected = causes
+        .iter()
+        .map(|((cause, source), count)| {
+            let labels = [
+                ("component", "probe"),
+                ("domain", "probe.review"),
+                ("kind", "external"),
+                ("name", cause.as_str()),
+                ("source", source.as_str()),
+            ];
+            (
+                series("spindle_external_answer_duration_seconds_count", &labels),
+                *count,
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    (timed, expected)
+}
+
 /// story:binding-external-timer-durations: how long the run took to answer each external cause
-/// is one histogram series per command and source, labelled with the vocabulary, counting what
-/// `spindle_external_causes_total` counts for that command and source.
+/// is one histogram series per cause, `<command>/<outcome>` as the topology names it, and source,
+/// labelled with the vocabulary, counting what `spindle_external_causes_total` counts for that
+/// command, outcome and source.
 #[test]
 fn external_answers_are_timed_by_source() {
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
@@ -1787,54 +1839,130 @@ fn external_answers_are_timed_by_source() {
             call_review(&served, SUBMIT, &json!({"submission_id": id, "amount": 5}));
         assert_eq!(answer["outcome"], "submitted", "{status} {answer}");
     }
-    let samples = samples(&scrape(&served));
-    let mut causes = BTreeMap::<(String, String), f64>::new();
-    for (key, count) in &samples {
-        if let Some(labels) = key.strip_prefix("spindle_external_causes_total{") {
+    let (timed, expected) = external_answers_timed(&samples(&scrape(&served)));
+    assert_eq!(
+        expected.keys().cloned().collect::<Vec<_>>(),
+        [
+            ("probe.review.Submit/escalated", "default"),
+            ("probe.review.Submit/flagged", "file"),
+        ]
+        .map(|(cause, source)| series(
+            "spindle_external_answer_duration_seconds_count",
+            &[
+                ("component", "probe"),
+                ("domain", "probe.review"),
+                ("kind", "external"),
+                ("name", cause),
+                ("source", source),
+            ],
+        )),
+        "the file answers one cause and the default the other"
+    );
+    assert_eq!(timed, expected);
+    assert_eq!(timed.values().sum::<f64>(), 4.0, "{timed:?}");
+}
+
+/// story:binding-external-timer-durations, wave 44 unit 2 round 2: two causes of one command
+/// answered by one source are two series, one per cause, not one per command.
+#[test]
+fn two_causes_answered_by_one_source_are_two_series() {
+    let served = serve(REVIEW, &["--answer-default", "--observe"]);
+    let (status, answer) = call_review(
+        &served,
+        SUBMIT,
+        &json!({"submission_id": "s1", "amount": 5}),
+    );
+    assert_eq!(answer["outcome"], "submitted", "{status} {answer}");
+    let (timed, expected) = external_answers_timed(&samples(&scrape(&served)));
+    assert_eq!(timed, expected);
+    assert_eq!(
+        timed.values().copied().collect::<Vec<_>>(),
+        [1.0, 1.0],
+        "the default answers flagged and escalated, each its own series: {timed:?}"
+    );
+}
+
+/// The node kinds of the topology whose names a series' `name` label holds where its `kind` label
+/// holds the same kind (`spindle.observe.MetricLabelKind`, `spindle.observe.NodeKind`). `entity`
+/// is no node of the topology and `console` names nothing.
+const NAMED_KINDS: [&str; 5] = ["command", "view", "event", "external", "binding"];
+
+/// story:binding-external-timer-durations, wave 44 unit 2 round 2, the class of the external
+/// answer's `name`: in a run served per command, every series of every family whose `kind` is a
+/// kind of the topology names, in `name`, a node of that kind that the run's topology names.
+#[test]
+fn every_named_series_names_a_node_of_the_topology() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let file = decisions_file(&directory, "[\"probe.review.Submit\"]\nflagged = false\n");
+    let mut checked = std::collections::BTreeSet::new();
+    for spec in [INGRESS, REVIEW, RALLY] {
+        let served = match spec {
+            INGRESS => serve(spec, &["--http", INGRESS_HTTP, "--observe"]),
+            REVIEW => serve(
+                spec,
+                &["--decisions", &file, "--answer-default", "--observe"],
+            ),
+            _ => serve(spec, &["--observe"]),
+        };
+        match spec {
+            INGRESS => scripted(&served),
+            REVIEW => {
+                let (status, answer) = call_review(
+                    &served,
+                    SUBMIT,
+                    &json!({"submission_id": "s1", "amount": 5}),
+                );
+                assert_eq!(answer["outcome"], "submitted", "{status} {answer}");
+            }
+            _ => {}
+        }
+        let (status, topology) = exchange(served.address, "GET", "/__spindle/topology", None);
+        assert_eq!(status, 200, "{spec}: {topology}");
+        let nodes = topology["nodes"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{spec}: the topology lists nodes: {topology}"))
+            .iter()
+            .map(|node| {
+                (
+                    node["kind"].as_str().expect("a kind").to_owned(),
+                    node["name"].as_str().expect("a name").to_owned(),
+                )
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        for key in samples(&scrape(&served)).into_keys() {
+            let Some((family, labels)) = key.split_once('{') else {
+                continue;
+            };
             let label = |name: &str| {
                 labels
                     .split(',')
                     .find_map(|pair| pair.strip_prefix(&format!("{name}=\"")))
                     .and_then(|value| value.split('"').next())
-                    .expect("the label")
-                    .to_owned()
+                    .map(str::to_owned)
             };
-            *causes
-                .entry((label("command"), label("source")))
-                .or_default() += count;
+            let (Some(kind), Some(name)) = (label("kind"), label("name")) else {
+                continue;
+            };
+            if !NAMED_KINDS.contains(&kind.as_str()) {
+                continue;
+            }
+            assert!(
+                nodes.contains(&(kind.clone(), name.clone())),
+                "{spec}: {key} names a {kind} {name:?} the topology does not name"
+            );
+            checked.insert((family.to_owned(), kind));
         }
     }
-    let timed = samples
-        .iter()
-        .filter(|(key, _)| key.starts_with("spindle_external_answer_duration_seconds_count{"))
-        .map(|(key, count)| (key.clone(), *count))
-        .collect::<BTreeMap<_, _>>();
-    let expected = causes
-        .iter()
-        .map(|((command, source), count)| {
-            let labels = [
-                ("component", "probe"),
-                ("domain", "probe.review"),
-                ("kind", "external"),
-                ("name", command.as_str()),
-                ("source", source.as_str()),
-            ];
-            (
-                series("spindle_external_answer_duration_seconds_count", &labels),
-                *count,
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-    assert_eq!(
-        causes
-            .keys()
-            .map(|(_, source)| source.as_str())
-            .collect::<Vec<_>>(),
-        ["default", "file"],
-        "the file answers one cause and the default the other"
-    );
-    assert_eq!(timed, expected);
-    assert_eq!(timed.values().sum::<f64>(), 4.0, "{timed:?}");
+    for (family, kind) in [
+        ("spindle_command_decision_duration_seconds_count", "command"),
+        ("spindle_view_read_duration_seconds_count", "view"),
+        ("spindle_external_answer_duration_seconds_count", "external"),
+    ] {
+        assert!(
+            checked.contains(&(family.to_owned(), kind.to_owned())),
+            "the runs write {family} with kind {kind}: {checked:?}"
+        );
+    }
 }
 
 // story:metrics-series-bounded: `--observe-series` bounds the series a scrape writes.
@@ -2251,10 +2379,10 @@ fn adversary_w41_u2_a_stepping_clock_neither_zeroes_nor_moves_the_admission_gaug
 fn adversary_w44_u2_named(value: &Value, kind: &str, field: &str, into: &mut Vec<String>) {
     match value {
         Value::Object(object) => {
-            if object.get("kind").and_then(Value::as_str) == Some(kind) {
-                if let Some(name) = object.get(field).and_then(Value::as_str) {
-                    into.push(name.to_owned());
-                }
+            if object.get("kind").and_then(Value::as_str) == Some(kind)
+                && let Some(name) = object.get(field).and_then(Value::as_str)
+            {
+                into.push(name.to_owned());
             }
             for nested in object.values() {
                 adversary_w44_u2_named(nested, kind, field, into);

@@ -54,7 +54,8 @@ are Spindle's releases.
   `spindle_timer_tick_lag_seconds` (level `timer`), from a periodic tick's deadline to its command
   starting, on the run's clock; and `spindle_external_answer_duration_seconds` (level `external`,
   with `source`), how long the run took to answer an external cause, an HTTP call included, per
-  command and source. A binding's `domain` is that of the command it invokes. An envelope carries
+  cause and source, the cause in `name` as the topology names it, `<command>/<outcome>`. A
+  binding's `domain` is that of the command it invokes. An envelope carries
   its sending instant as the optional `sent_at_us` (microseconds since the Unix epoch, kept on a
   redelivery), and `spindle_channel::Sender::flush` takes that instant from the host's clock; an
   envelope without it, as from an older peer, or with one before the receiving host's start is
