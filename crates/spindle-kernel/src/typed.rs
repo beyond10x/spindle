@@ -47,8 +47,8 @@ pub(crate) fn integers(ir: &EssIr, kind: &ResolvedTypeRef, value: &Value) -> Res
 }
 
 /// `value`, of `kind`, with every string the model types `Decimal` that is a decimal in the
-/// grammar ESS publishes for one ([`decimal_text`]) held as the JSON number of the same spelling
-/// (`"1.50"` as `1.50`), through the shapes [`integers`] walks. ESS's published schema types a
+/// grammar ESS publishes for one ([`decimal_text`]) held as the JSON number that text parses to
+/// (`"1.50"` as the binary64 `1.5`, as ESS's interpreter holds `1.50`), through the shapes [`integers`] walks. ESS's published schema types a
 /// `Decimal` as that string and its generated clients send one, while ESS's interpreter reads a
 /// `Decimal` as a number only (`Primitive::admits`), so the kernel reads the string before it
 /// checks the input ([`validate`]) and holds the number ESS reads. Everything else is held as

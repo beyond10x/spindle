@@ -8,7 +8,8 @@
 //! again, whose positions start over), `position` (the event's store position, its own place in
 //! that log, rising strictly from one event to the next, the events of one write included:
 //! [`spindle_kernel::Reading::events_placed_after`]) and `fields` (the event's fields as
-//! published, each `Decimal` the decimal string ESS publishes, [`spindle_ingress::decimals`]).
+//! published, each `Decimal` a decimal string, the decimal text of its value and not the
+//! spelling sent, [`spindle_ingress::decimals`]).
 //! `component`, `log` and `position` together name one event. The call is made as
 //! an external cause's is ([`Call`]): its URL, timeout, secret and `ca_file`, over verified TLS
 //! or `http://` on loopback only, a post decided on the status alone ([`Call::post`]).

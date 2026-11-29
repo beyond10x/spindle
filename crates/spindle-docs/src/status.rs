@@ -408,7 +408,7 @@ pub const CAPABILITIES: &[Capability] = &[
     shipped(
         "Execution",
         "Decimals on the wire",
-        "A command input takes a Decimal as a decimal string, as ESS's published schema types it (\"12.50\"), at any depth, and still as a JSON number; the string is held as the number of the same spelling, and a string outside ESS's decimal grammar is refused 400 naming the field. Every Decimal spindle writes on HTTP is answered as a decimal string: view rows, plain and aggregate, a command's response, error fields and published payloads, the console's event list and instance history, and the egress webhook's fields.",
+        "A command input takes a Decimal as a decimal string, as ESS's published schema types it (\"12.50\"), at any depth, and still as a JSON number; the string is held as the number that text parses to, and a string outside ESS's decimal grammar is refused 400 naming the field. Every Decimal spindle writes on HTTP is answered as a decimal string: view rows, plain and aggregate, a command's response, error fields and published payloads, the console's event list and instance history, and the egress webhook's fields; the string is the decimal text of the value, not the spelling sent (\"12.50\" sent is \"12.5\", 1e2 sent is \"100.0\").",
         "/docs/concepts/specification",
         "crates/spindle-ingress/tests/spindle-ingress/decimal_wire.rs::a_view_row_answers_a_decimal_as_a_decimal_string",
     ),

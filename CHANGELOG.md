@@ -25,13 +25,17 @@ are Spindle's releases.
   (`"12.50"`, ESS's grammar `^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`), as ESS's generated Go and
   TypeScript clients read and write it. A command input admits the string at any depth (a
   newtype, a `List` element, a `Map` value, a struct member, a union's payload) and still a JSON
-  number; the string is held as the number of the same spelling, so the stored form, ranks,
+  number; the string is held as the number that text parses to, so the stored form, ranks,
   identities and the conformance comparison, which keeps sending numbers, do not change. A
   string outside the grammar (`"1e2"`, `"01.5"`, `".5"`) is refused `400` naming the field.
   Departing from ESS's interpreter, which reads a `Decimal` as a number only. Every `Decimal`
   spindle writes on HTTP is the string: view rows, plain and aggregate (an `avg` in Rust's
   shortest round-trip spelling), a command's response, error fields and published payloads,
-  the console's event list and instance history, and the egress webhook's `fields`. Breaks a
+  the console's event list and instance history, and the egress webhook's `fields`. The string
+  is the decimal text of the value, not the spelling sent: the text serde_json writes for the
+  binary64 spindle holds, as ESS's interpreter answers it as a number (`"12.50"` sent is
+  `"12.5"`, `1e2` sent is `"100.0"`), and ESS's exact text where that would be an exponent
+  (`1e20` is `"100000000000000000000"`). Breaks a
   client that read a `Decimal` from an answer as a JSON number, and every receiver of the egress
   webhook: the body's format is now `spindle-egress/2`, its shape otherwise unchanged
   (`story:command-input-decimal-text`).

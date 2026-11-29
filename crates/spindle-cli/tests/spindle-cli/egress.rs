@@ -651,7 +651,7 @@ fn a_decimal_field_is_posted_as_a_decimal_string() {
     assert_eq!(body["event"], RENTED, "{body}");
     assert_eq!(
         body["fields"],
-        json!({"locker_id": LOCKER_ID, "rent": "12.50"}),
+        json!({"locker_id": LOCKER_ID, "rent": "12.5"}),
         "{body}"
     );
 }

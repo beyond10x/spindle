@@ -1,8 +1,9 @@
 //! Every `Decimal` the ingress writes is the decimal string ESS publishes (`"12.50"`), and a
 //! command input reads one so (`story:command-input-decimal-text`): view rows, plain and
 //! aggregate, a command's published payloads and error fields, and the console's event list and
-//! instance history. A `Decimal` held as written keeps its spelling (`12.50` answers `"12.50"`,
-//! `12.5` answers `"12.5"`); an aggregate's value is written in ESS's exact spelling.
+//! instance history. The string is the decimal text of the value, not the spelling sent: the
+//! text serde_json writes for the binary64 the kernel holds, as ESS's interpreter answers it as a
+//! number (`"12.50"` and `12.5` both answer `"12.5"`, `1e2` answers `"100.0"`).
 //!
 //! The fixture `tests/fixtures/locker` (see [`super::binding_shapes`]): `RentLocker` publishes
 //! `LockerRented` with the locker's `rent`, `TouchLocker` refuses a negative rent with
@@ -123,7 +124,7 @@ fn a_view_row_answers_a_decimal_as_a_decimal_string() {
         .validate("locker.cabinet.AllLockers", 200, &body);
     assert_eq!(
         row_field(&body["rows"], FIRST, "rent"),
-        &json!("12.50"),
+        &json!("12.5"),
         "{body}"
     );
     assert_eq!(
@@ -143,7 +144,7 @@ fn a_command_answer_publishes_a_decimal_as_a_decimal_string() {
     );
     assert_eq!(
         body["published"][0]["payload"]["rent"],
-        json!("12.50"),
+        json!("12.5"),
         "{body}"
     );
 }
@@ -164,7 +165,7 @@ fn an_error_field_answers_a_decimal_as_a_decimal_string() {
         .contract
         .validate("locker.cabinet.TouchLocker", 422, &body);
     assert_eq!(body["error"], "locker.cabinet.RentNegative", "{body}");
-    assert_eq!(body["payload"]["rent"], json!("-12.50"), "{body}");
+    assert_eq!(body["payload"]["rent"], json!("-12.5"), "{body}");
 }
 
 #[test]
@@ -191,7 +192,7 @@ fn console_events_carry_a_decimal_string() {
     let events = served.get("/api/events");
     assert_eq!(
         events["events"][0]["payload"],
-        json!({"locker_id": FIRST, "rent": "12.50"}),
+        json!({"locker_id": FIRST, "rent": "12.5"}),
         "{events}"
     );
     let history = served.get(&format!(
@@ -199,8 +200,46 @@ fn console_events_carry_a_decimal_string() {
     ));
     assert_eq!(
         history["events"][0]["payload"],
-        json!({"locker_id": FIRST, "rent": "12.50"}),
+        json!({"locker_id": FIRST, "rent": "12.5"}),
         "{history}"
+    );
+}
+
+/// The decimal string `"12.50"` sent is answered `"12.5"`, the text of its value, in the command's
+/// answer and in its view row.
+#[test]
+fn a_decimal_string_sent_as_12_50_is_answered_12_5() {
+    let mut served = Served::start();
+    let body = served.rent(FIRST, r#""12.50""#);
+    assert_eq!(
+        body["published"][0]["payload"]["rent"],
+        json!("12.5"),
+        "{body}"
+    );
+    let rows = served.get("/lockers");
+    assert_eq!(
+        row_field(&rows["rows"], FIRST, "rent"),
+        &json!("12.5"),
+        "{rows}"
+    );
+}
+
+/// The JSON number `1e2` sent is answered `"100.0"`, the text serde_json writes for the binary64
+/// `100`, in the command's answer and in its view row.
+#[test]
+fn a_decimal_number_sent_as_1e2_is_answered_100_0() {
+    let mut served = Served::start();
+    let body = served.rent(FIRST, "1e2");
+    assert_eq!(
+        body["published"][0]["payload"]["rent"],
+        json!("100.0"),
+        "{body}"
+    );
+    let rows = served.get("/lockers");
+    assert_eq!(
+        row_field(&rows["rows"], FIRST, "rent"),
+        &json!("100.0"),
+        "{rows}"
     );
 }
 

@@ -182,7 +182,11 @@ Each request carries one event as `spindle-egress/2` JSON:
 each event, the events of one write included. `log` is the id of that log: a reset that creates
 the store's SQLite file again starts a new log, whose positions start over, so `component`,
 `log` and `position` together name one event. `fields` are the event's fields as published, a
-`Decimal` among them as the decimal string ESS's published schema types it (`"12.50"`).
+`Decimal` among them as a decimal string, as ESS's published schema types it. The string is the
+decimal text of the value, not the spelling sent: the text serde_json writes for the binary64
+spindle holds, as ESS's interpreter answers it as a number (`"12.50"` sent is `"12.5"`, `1e2`
+sent is `"100.0"`), and ESS's exact text where that would be an exponent (`1e20` is
+`"100000000000000000000"`).
 
 | Case | What happens |
 |---|---|

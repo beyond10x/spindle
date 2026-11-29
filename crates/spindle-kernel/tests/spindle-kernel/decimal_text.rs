@@ -1,6 +1,6 @@
 //! A command input admits a `Decimal` as the decimal string ESS publishes (`"1.50"`, ESS's
 //! `DECIMAL_PATTERN` `^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`) and still as a JSON number
-//! (`story:command-input-decimal-text`). The string is held as the number of the same spelling,
+//! (`story:command-input-decimal-text`). The string is held as the number that text parses to,
 //! at every depth: a newtype of `Decimal`, whose invariant reads the number, a `List` element, a
 //! struct member and a `Map` value. A string the pattern refuses is refused naming the field.
 //!

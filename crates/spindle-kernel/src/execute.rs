@@ -297,7 +297,7 @@ fn reaching(
     }
     let attributes = crate::caller::bind(ir, actor, caller)?;
     // Every `Decimal` of the input given as the decimal string ESS publishes (`"1.50"`) as the
-    // number of that spelling, before the check, so the check, the invariants and everything
+    // number that text parses to, before the check, so the check, the invariants and everything
     // after read the number ESS's interpreter reads (`crate::typed::decimals`).
     let input = &input
         .iter()

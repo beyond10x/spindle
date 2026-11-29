@@ -113,11 +113,13 @@ fn written(ir: &EssIr, type_ref: &ResolvedTypeRef, held: &Value, names: Names) -
     }
 }
 
-/// `number`, a `Decimal` the kernel holds, as the decimal string ESS publishes for one
-/// (`ess-gen`'s `DECIMAL_PATTERN`, `^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`): its own spelling where that
-/// is one, so `12.50` stays `"12.50"`, else ESS's exact spelling of its value
-/// ([`ess_primitives::facts::Number::exact_text`]: `1e2` as `"100"`, an aggregate's binary64 in
-/// Rust's shortest round-trip spelling, never an exponent).
+/// `number`, a `Decimal` the kernel holds, as the decimal text of its value, not the spelling a
+/// caller sent: the text serde_json writes for it as a JSON number, the text ESS's interpreter
+/// answers it as a number, so `"12.50"` sent is `"12.5"` and `1e2` sent is `"100.0"` (both are
+/// held as one binary64). Where that text is outside the grammar ESS publishes for a `Decimal`
+/// (`ess-gen`'s `DECIMAL_PATTERN`, `^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`), an exponent such as `1e20`,
+/// it is ESS's exact text of the value instead
+/// ([`ess_primitives::facts::Number::exact_text`], never an exponent).
 fn decimal(number: &serde_json::Number) -> String {
     let spelled = number.to_string();
     if decimal_text(&spelled) {
@@ -275,8 +277,8 @@ types:
     }
 
     /// A response's `Decimal` field, written by [`fields`] as `Written::response` writes it: its
-    /// spelling where that is ESS's decimal grammar, else ESS's exact spelling. The values are
-    /// parsed from text so each number keeps its spelling (`json!` would spell `12.50` `12.5`).
+    /// value's decimal text, not its spelling, and an exponent in ESS's exact text. The values
+    /// are parsed from text, as a request's body is.
     #[test]
     fn a_decimal_response_field_is_a_decimal_string() {
         let ir = spindle_spec::load(
@@ -290,8 +292,12 @@ types:
             .find(|entity| entity.name.to_string() == "locker.cabinet.Locker")
             .expect("the fixture declares the locker");
         for (held, answered) in [
-            (r#"{"rent": 12.50}"#, json!({"rent": "12.50"})),
-            (r#"{"rent": 1e2}"#, json!({"rent": "100"})),
+            (r#"{"rent": 12.50}"#, json!({"rent": "12.5"})),
+            (r#"{"rent": 1e2}"#, json!({"rent": "100.0"})),
+            (
+                r#"{"rent": 1e20}"#,
+                json!({"rent": "100000000000000000000"}),
+            ),
             (r#"{"rent": -0.5}"#, json!({"rent": "-0.5"})),
         ] {
             let held: serde_json::Map<String, serde_json::Value> =
