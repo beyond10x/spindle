@@ -29,7 +29,7 @@ scope:
   path: ess/generated/jsonschema
 - confidence: cited
   path: ui/src/api/generated
-revision: 8
+revision: 9
 ---
 # The observability console's sources and pages are specified in spindle.observe
 
@@ -79,13 +79,18 @@ Lines are read at aeab6df53 (`wave/45`).
     `spindle_store_append_duration_seconds`, two panels
     (`ess/fixtures/observe/metrics/families.json:155-170`).
   - `ConsoleErrorRule {level, labels, label, values}`: the one `counter` family at the level whose
-    labels include the rule's labels, counted where `label` takes one of `values`, values that
-    `spindle.observe.MetricLabel` defines (for example `status_class` `4xx`, `5xx` on the request
-    page, `result` `refused` on a view page). A page kind without such a family carries no
-    `errors` measure; the fixture shows it absent.
+    labels include the rule's labels and `label`, counted where `label` takes one of `values`. A
+    label is usable only when `spindle.observe` enumerates its values: `status_class`
+    (`StatusClass`, `observe.yaml:666-672`; `4xx`, `5xx` on the request page) and `result`, for
+    which this story adds the enum `spindle.observe.ViewReadResult` (`answered`, `refused`, the
+    values `spindle_view_reads_total` writes, `families.json:188-194`) for the view page. Every
+    other page kind carries no `errors` measure in this story; the fixture shows it absent.
   A node page selects its node's series by label values taken from its id: `domain`, `kind` and
   `name` where the family carries them, otherwise the one label that carries the node
-  (`command` for `spindle_commands_total`, `families.json:28-33`).
+  (`command` for `spindle_commands_total`, `families.json:28-33`). An event page reads the
+  `binding` level through the bindings its event travels (the topology's `carries` edges,
+  `observe.yaml:632-638`), selecting `kind` `binding` and `name` each binding; an event that no
+  binding carries has a page with no measures.
 - D5: one store page per IR component when at least one store-level family carries the
   `component` label (`families.json:140-170`). Families give label names, not values
   (`observe.yaml:536-540`); filtering by live series is `story:console-model-pages`. Rally: 3.
@@ -112,7 +117,7 @@ Lines are read at aeab6df53 (`wave/45`).
 - `task check:every_fixture_answer_validates_against_its_schema` validates both console fixtures
   against the `ConsolePages` bundle.
 - `task check:the_generated_types_have_no_drift` passes, and `types.rs` and `types.ts` define
-  `ConsolePages`, `ConsolePageKind`, `ConsoleLatencyRule` and `ConsoleErrorRule`.
+  `ConsolePages`, `ConsolePageKind`, `ConsoleLatencyRule`, `ConsoleErrorRule` and `ViewReadResult`.
 - `rally_pages_hold_one_page_per_topology_node`: the domain, command, view, event and external page
   ids equal the IR's sets (3 / 5 / 3 / 8 / 0).
 - `rally_pages_hold_one_component_page_per_component`: exactly `component:rally-table`,
@@ -125,9 +130,15 @@ Lines are read at aeab6df53 (`wave/45`).
   either fixture picks one or more families, each a `histogram` in `seconds` at the rule's level;
   the store rule picks exactly 2.
 - `every_error_rule_picks_one_counter`: each error rule picks exactly one `counter` family at its
-  level, and each of its `values` is a value `MetricLabel` defines for its `label`.
+  level carrying its `label`, and each of its `values` is a variant of that label's enum
+  (`StatusClass` for `status_class`, `ViewReadResult` for `result`); only the request and view
+  pages carry an error rule.
 - `each_node_page_reads_its_level`: every node page's rules name the level D3 gives its kind; the
   system, domain and component pages hold one section per level.
+- `every_node_page_selects_a_family`: every command, view, external, store and request page has a
+  latency rule that picks at least one family carrying the labels it selects by; every event page
+  of an event a binding carries reads each of those bindings, and every other event page holds no
+  measure.
 - `the_sources_name_every_page_model`: each fixture has one Prometheus URL and one model URL, and
   every page's model URL is one of the sources' models.
 - `no_console_page_names_a_family`: no string in either fixture equals a `name` in
@@ -145,7 +156,7 @@ and `ui/src/api/generated/`; it runs after this story.
 Derived 2026-11-29 by one scoping pass at aeab6df53 (`wave/45`). Every line is **cited** or
 **inferred**.
 
-- `ess/domains/observe.yaml`: new nouns beside `MetricKind` `:518-522`, `MetricFamily` `:524-546`,
+- `ess/domains/observe.yaml`: new nouns (and the enum `ViewReadResult`) beside `MetricKind` `:518-522`, `MetricFamily` `:524-546`,
   `MetricFamilies` `:548-557`, `MetricLevel` `:559-571`, `MetricUnit` `:573-580`,
   `MetricLabelKind` `:609-617` and `NodeKind` `:619-627` — cited
 - `Taskfile.yml`: `OBSERVE_ROOTS` `:7` gets the new root; `generate:observe` `:341-346`;
