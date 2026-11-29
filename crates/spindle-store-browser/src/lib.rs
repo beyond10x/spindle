@@ -24,9 +24,10 @@
 //!
 //! The [`Store`](spindle_kernel::Store) trait answers synchronously and IndexedDB does not, so a
 //! write lands after the call that made it returns. `BrowserStore::flush` waits for every write
-//! made so far; a reopen of the same database after the handle is dropped reads them all. A write
-//! that does not land makes every later call fail, since what the handle holds is then ahead of
-//! the database.
+//! made so far; an open of a database waits until the writes of every handle of its global scope
+//! dropped on that database have settled, so a reopen after the handle is dropped reads them all,
+//! and no connection is opened beside a closing one's queued writes. A write that does not land
+//! makes every later call fail, since what the handle holds is then ahead of the database.
 //!
 //! Several handles on one database answer as one store. The handles of one global scope (one
 //! page, one worker) share what they hold, so each sees the others' writes at once and a change

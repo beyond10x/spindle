@@ -90,6 +90,19 @@ are Spindle's releases.
   `run --help` lists the variables; the gate's, the PostgreSQL lane's and the macOS lane's test
   commands unset them (`story:run-reads-cloudspec-environment`).
 
+### Fixed
+
+- `BrowserStore` no longer loses the writes of a handle opened while a dropped handle's writes
+  on the same database were still queued. In Firefox the new connection could be handed a stale
+  key generator for the `events` object store; an event it then recorded took a key an event of
+  the dropped handle already held, and that write, and every write after it on the handle,
+  aborted with a `ConstraintError` nobody read once the handle was dropped too, so the next
+  reopen read the database without them. `BrowserStore::open` (and `open_apart`) now waits until
+  the last write of every handle of its global scope dropped on that database has settled before
+  it opens a connection. The seeded adversary case failed this way now and then on a loaded
+  machine; `adversary::a_chain_of_reopens_each_after_an_unflushed_write_keeps_every_write` reopens
+  after each of 100 unflushed writes.
+
 ## [0.40.0] - 2026-11-29
 
 ### Added

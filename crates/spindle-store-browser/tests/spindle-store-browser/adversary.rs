@@ -113,6 +113,32 @@ async fn the_browser_store_answers_a_seeded_sequence_as_the_memory_store_across_
     );
 }
 
+/// Reopens in quick succession, each right after one unflushed write, as reloads in a row make
+/// them: every reopen reads every write, and every event is recorded once, in commit order. A
+/// connection opened beside a dropped handle's queued write once took a stale key generator for
+/// the events in Firefox, and on a loaded machine its own writes aborted unseen.
+#[wasm_bindgen_test]
+async fn a_chain_of_reopens_each_after_an_unflushed_write_keeps_every_write() {
+    let name = crate::fresh("adversary-chain");
+    let mut memory = MemoryStore::default();
+    let mut browser = BrowserStore::open(&name).await.expect("IndexedDB opens");
+    for step in 0..100 {
+        let identity = json!(format!("t{step:03}"));
+        assert_eq!(apply(&mut memory, step, 0, &identity, 0), Ok(()));
+        assert_eq!(apply(&mut browser, step, 0, &identity, 0), Ok(()));
+        drop(browser);
+        browser = BrowserStore::open(&name)
+            .await
+            .expect("IndexedDB opens again");
+        assert_eq!(held(&mut browser), held(&mut memory), "link {step}: rows");
+    }
+    assert_eq!(
+        browser.events().await.expect("the events read"),
+        memory.events(),
+        "every event once, in commit order, across the reopens"
+    );
+}
+
 #[wasm_bindgen_test]
 async fn events_read_without_a_flush_include_the_writes_made_so_far() {
     let name = crate::fresh("adversary-events");
