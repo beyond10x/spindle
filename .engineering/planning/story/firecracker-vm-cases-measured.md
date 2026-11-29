@@ -15,15 +15,19 @@ scope:
   path: CHANGELOG.md
 - confidence: cited
   path: Taskfile.yml
+- confidence: cited
+  path: crates/spindle-docs/src/status.rs
 - confidence: inferred
   path: crates/spindle-firecracker/tests
 - confidence: inferred
   path: scripts
 - confidence: cited
+  path: website/data/status.json
+- confidence: cited
   path: website/docs/examples/rally.md
 - confidence: cited
   path: website/docs/status.md
-revision: 7
+revision: 9
 ---
 # A CI job runs the Firecracker VM cases and measures them
 
@@ -101,8 +105,8 @@ Shown by the PR's own run of the new job:
   why, and that is filed as one draft.
 - The job is not listed among main's required checks.
 
-Documents: `website/docs/status.md:39` (QEMU), `:40` (Firecracker) and `:61` (Rally, three
-microVMs), `website/docs/examples/rally.md:129` and `AGENTS.md:125-131` no longer say the VM tests
+Documents: the status rows in `crates/spindle-docs/src/status.rs:222` (QEMU), `:229` (Firecracker) and `:376` (Rally, three
+microVMs), regenerated into `website/data/status.json` and `website/docs/status.md` (`task docs-check` exit 0), `website/docs/examples/rally.md:129` and `AGENTS.md:125-131` no longer say the VM tests
 are not in CI, and name the job and `task check:vm`.
 
 ## Scope
@@ -124,7 +128,7 @@ the tree) or **inferred** (a reading that could be wrong).
   (`tests/spindle-firecracker/firecracker.rs:102`, `adversary.rs:203`, `rally.rs:44`) — cited
 - **Also likely:** `crates/spindle-firecracker/tests/spindle-firecracker/*.rs`, only if a case fails
   and the fix is in the same change — inferred
-- **Documents:** `AGENTS.md:125-131`, `website/docs/status.md:39`, `:40`, `:61`,
+- **Documents:** `AGENTS.md:125-131`, `crates/spindle-docs/src/status.rs:222`, `:229`, `:376`, regenerated `website/data/status.json` and `website/docs/status.md`,
   `website/docs/examples/rally.md:129`, `CHANGELOG.md` — cited
 - **Would collide with:** any unit editing `ci.yml`, `check:vm`/`vm:guest-binaries`, or the VM
   section of `AGENTS.md`
