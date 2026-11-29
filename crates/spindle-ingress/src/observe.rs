@@ -647,7 +647,8 @@ pub(crate) type Series = [String; 6];
 
 /// The labels a request's duration is counted by: method, route template, and the domain, kind
 /// and name of the command or view it routed to. An unrouted request has all but its method
-/// empty; a request to the console has its route and kind `console`, its domain and name empty.
+/// empty; a request to the console has the console's own path as its route, its kind `console`,
+/// and its domain and name empty.
 pub(crate) type Timing = [String; 5];
 
 /// The durations of the requests of one [`Timing`]: one count per bucket of

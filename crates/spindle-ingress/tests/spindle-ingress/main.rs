@@ -26,6 +26,7 @@ mod adversary_w34_u3;
 mod adversary_w35_u2;
 mod adversary_w38_u1;
 mod adversary_w38_u2;
+mod adversary_w40_u5;
 mod always_and_key_routes;
 mod binding_shapes;
 mod busy_store;

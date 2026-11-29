@@ -603,7 +603,8 @@ types:
       summary: >-
         The values of the `kind` label of `spindle.observe.MetricLabel`: what its `name` names.
         `console`: a request to the console, which names nothing of the model; the `kind` label
-        of `spindle_http_requests_total` writes it beside `command` and `view`.
+        of `spindle_http_requests_total` and of `spindle_http_request_duration_seconds` writes it
+        beside `command` and `view`.
     variants: [entity, command, view, event, external, binding, console]
 
   - name: spindle.observe.NodeKind
