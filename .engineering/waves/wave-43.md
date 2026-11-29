@@ -50,3 +50,8 @@ pull request of 0.36.0, its second intermittent failure after wave 40's
 product crate. It shares only `CHANGELOG.md` with U1 (U1 under `### Added`, U2 under `### Fixed`).
 Wave 44's `story:control-binds-instance-listeners` also ends `### Fixed`; wave/44 forked before
 U2, so when wave/44 merges main its line goes after U2's.
+
+U3, `story:concurrent-reads-deadline-case-steady`, was added on 2026-11-29 on the operator's order
+after `adversary_concurrent_reads::the_blocks_stop_at_their_deadline` failed main's macOS job on the
+merge of release 0.36.0 and held its release: the day's second timing failure. It is fixed in its
+test file only. It shares only `CHANGELOG.md` `### Fixed` with U2; U3's line goes after U2's.
