@@ -918,8 +918,7 @@ fn value(ir: &EssIr, field: &ResolvedPayloadField, reading: Reading) -> Option<S
         }
         // The field or the held state of the row an input field names (ess/16, ess/28), or of the
         // row a reference that row holds names (a chain, ess/22), each row read as the store held
-        // it before the outcome ([`crate::values::related`]). A reference stored on the subject and
-        // a list of references stay refused.
+        // it before the outcome ([`crate::values::related`]). A list of references stays refused.
         ResolvedPayloadValue::RelatedField {
             via: via @ ResolvedRelatedVia::Input { .. },
             ..
@@ -928,6 +927,26 @@ fn value(ir: &EssIr, field: &ResolvedPayloadField, reading: Reading) -> Option<S
             via: via @ ResolvedRelatedVia::Input { .. },
             ..
         } if !matches!(via.type_ref().required(), ResolvedTypeRef::List { .. }) => None,
+        // The field or the held state of the row a reference stored on the subject names, one
+        // hop: the reference as the subject row held it before the outcome, or on a creating
+        // branch the input the branch fills it from ([`crate::values::related`]). A chain that
+        // starts at the subject, a list of references and the read in an error's fields stay
+        // refused.
+        ResolvedPayloadValue::RelatedField {
+            via: via @ ResolvedRelatedVia::Subject { .. },
+            through,
+            ..
+        }
+        | ResolvedPayloadValue::RelatedState {
+            via: via @ ResolvedRelatedVia::Subject { .. },
+            through,
+            ..
+        } if !error
+            && through.is_empty()
+            && !matches!(via.type_ref().required(), ResolvedTypeRef::List { .. }) =>
+        {
+            None
+        }
         // A field of the one row a selector selects (ess/22), read from the store as it was
         // before the outcome ([`crate::values::Selections`]). A selector that reads what its own
         // outcome publishes (`payload.<Event>.<field>`, ess/27) or walks the rows of an entity

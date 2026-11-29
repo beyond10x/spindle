@@ -1,0 +1,35 @@
+format: ess/34
+system: dial
+version: v1
+summary: Dial items that take the caller of the campaign a reference stored on the item names.
+domains:
+  - dial.desk
+components:
+  - component: desk
+    summary: Registers owners and campaigns, and creates, moves and dials the items that name a campaign.
+    owns:
+      domains:
+        - dial.desk
+    accepts:
+      commands:
+        - dial.desk.RegisterOwner
+        - dial.desk.RegisterCampaign
+        - dial.desk.LaunchCampaign
+        - dial.desk.DeleteCampaign
+        - dial.desk.CreateItem
+        - dial.desk.SetBackup
+        - dial.desk.Dial
+        - dial.desk.Move
+        - dial.desk.DialOwner
+    publishes:
+      events:
+        - dial.desk.OwnerRegistered
+        - dial.desk.CampaignRegistered
+        - dial.desk.CampaignLaunched
+        - dial.desk.CampaignDeleted
+        - dial.desk.ItemCreated
+        - dial.desk.BackupSet
+        - dial.desk.ItemDialled
+        - dial.desk.ItemMoved
+        - dial.desk.OwnerDialled
+    reached_by: in_process

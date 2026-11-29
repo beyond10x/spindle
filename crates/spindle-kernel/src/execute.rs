@@ -370,7 +370,13 @@ fn reaching(
         }
         None => None,
     };
-    run.related = crate::values::related(ir, spec, input, &mut *run.store)?;
+    let held = run.held.as_ref().and_then(|held| {
+        held.stored.as_ref().map(|stored| crate::values::Held {
+            identity: &held.identity,
+            row: &stored.row,
+        })
+    });
+    run.related = crate::values::related(ir, spec, input, held, &mut *run.store)?;
     match run.select()? {
         Selected::Outcome(outcome) => run.take(outcome),
         Selected::Answered(executed) => Ok(executed),
@@ -2255,6 +2261,7 @@ impl<'a, 'ir> Run<'a, 'ir> {
             input: self.input,
             caller: self.caller,
             before,
+            addressed: self.held.as_ref().map(|held| &held.identity),
             related: &self.related,
             selected: &self.selected,
             error: false,

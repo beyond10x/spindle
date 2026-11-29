@@ -18,6 +18,15 @@ are Spindle's releases.
   `kpi/baseline/*.json` that exists, and `check:the_kpi_fixtures_refuse_what_they_must` holds that
   the schema refuses a negative tolerance, an unknown lane, job or direction, and a value that is
   not an integer.
+- A value source that reads a field or the state of a row through a reference stored on the
+  subject (`{related: {via: <field>, field: …}}`, such as the caller of the campaign an item's
+  `campaign_id` names) runs in `run` and `conform` in `sets:` and event payloads, as ESS's
+  interpreter reads it: one hop, the reference as the subject row held it before the outcome, and
+  on a `creates:` branch the input the branch fills the field from, the named row as the store held
+  it then. An absent `Optional` reference leaves the value absent; a reference that names no row
+  gives `no_value` and nothing is written. Before, it was refused `unsupported: the value source …
+  of the row subject.<field> names`; a chain that starts at the subject, and the read in an error's
+  fields, stay refused (`story:value-source-through-a-stored-reference`).
 
 ### Changed
 
