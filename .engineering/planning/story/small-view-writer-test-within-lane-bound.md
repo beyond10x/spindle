@@ -12,7 +12,7 @@ scope:
   path: crates/spindle-host/tests/spindle-host/adversary_concurrent_reads.rs
 - confidence: cited
   path: crates/spindle-host/tests/spindle-host/postgres.rs
-revision: 5
+revision: 6
 ---
 ## Outcome
 
@@ -47,9 +47,10 @@ with the runner's load and has no cap of its own.
   new seam (D2) and a deadline of 2 s. It returns within the deadline plus one block (5 commands
   and one `SWITCH`), and with fewer than `BLOCKS * 2` blocks. It fails before the change, which has
   no deadline: the 80 commands take 16 s. It runs under 4 s.
-- `too_few_commands_fail_naming_the_counts` (same file, not ignored): `assert_not_paid_for` with 3
-  idle and 3 reading times panics, and the panic holds "3" for each mode and `MIN_COMMANDS`. It runs
-  under 1 s.
+- `too_few_commands_fail_naming_the_counts` (same file, not ignored): `assert_not_paid_for`, which
+  now also takes the deadline the blocks ran under, gets 3 idle and 7 reading times and a deadline
+  of 8 s, and panics. The panic message holds "3 idle", "7 reading", the value of `MIN_COMMANDS`
+  and "8s". It runs under 1 s.
 - The memory-store cases keep their verdicts and stay under 60 s:
   `adversary_reading_a_small_view_does_not_make_each_write_copy_the_whole_store` (`:331`) and
   `adversary_reading_the_events_does_not_make_each_command_copy_every_event_published` (`:351`).

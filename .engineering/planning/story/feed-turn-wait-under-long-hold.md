@@ -16,7 +16,7 @@ scope:
   path: crates/spindle-kernel/src/sqlite.rs
 - confidence: inferred
   path: crates/spindle-kernel/tests/spindle-kernel/postgres.rs
-revision: 6
+revision: 7
 ---
 ## Outcome
 
@@ -47,10 +47,13 @@ to 120 s.
 - `each_question_inside_the_feed_wait_takes_a_turn_of_its_own` (same module): one turn, a feed
   bound of 50 ms, and the first `events_head` held back for 500 ms. The `Withholding` stub records,
   for each question the wait asks (`answers`, `held_back`), how many turns were in use while it
-  ran: 1 for every question. A second reader's `events_head` started during the wait gets the turn
-  between two questions and answers before the first read returns. A change that asks without a
-  turn fails the first half; one that holds the turn across the wait fails the second. It runs
-  under 2 s.
+  ran: 1 for every question. A second reader's `events_head` starts 100 ms into the wait. Its own
+  questions appear in the stub's `asked` record (`sqlite.rs:3718`), with the reader that asked,
+  before the stub releases the write at 500 ms, between two questions of the first read. Which read
+  returns first is not checked, because both wait for the same release. A change that asks without
+  a turn fails the first half. A change that holds the turn across the wait fails the second, since
+  the second reader then asks nothing before 500 ms. The stub gains the reading handle it needs
+  (its `reading()` returns `None` today, `sqlite.rs:3975`). It runs under 2 s.
 - `a_read_whose_turn_never_comes_fails_at_its_turn_wait` (same module): a test holds the only
   turn and does not give it back. A feed read in line fails within its turn wait, at most the
   ceiling. Its error holds "waited" and the turn wait that was set. It runs under 2 s.

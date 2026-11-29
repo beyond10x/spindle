@@ -28,6 +28,8 @@ scope:
 - confidence: inferred
   path: crates/spindle-ingress/tests/spindle-ingress/observe.rs
 - confidence: inferred
+  path: crates/spindle-observe-api
+- confidence: inferred
   path: docs/design/observe.md
 - confidence: inferred
   path: ess/domains/observe.yaml
@@ -36,8 +38,10 @@ scope:
 - confidence: inferred
   path: ess/generated
 - confidence: inferred
+  path: ui/src/api/generated
+- confidence: inferred
   path: website/docs/concepts/observe.md
-revision: 10
+revision: 11
 ---
 ## Outcome
 

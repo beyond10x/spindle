@@ -6,6 +6,8 @@ status: draft
 title: The VM tests run under the runner's 60 s kill
 relations:
 - serves: vision:spindle
+- depends_on: story:vm-guest-binaries-built-by-check-vm
+- depends_on: story:qemu-tcp-test-intermittent
 revision: 3
 ---
 ## Outcome
