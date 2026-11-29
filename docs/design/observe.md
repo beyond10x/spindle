@@ -317,8 +317,11 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   aggregated scrape writes `domain` and `name` empty. `CountingStore` times each load, scan and
   landed write (a group's time shared between its writes) and adds it to its component's store
   time (`Counters::stored`); `Host::execute` records the decision as its time around the kernel
-  less the store time every component's counters gained during the call. Opening counts and the
-  event and dead-letter reads are not timed. `spindle_command_duration_seconds` keeps timing the
+  less the store time every component's counters gained during the call. A count, a refused write,
+  a write of nothing and a call about an entity the component does not own (a reset scans every
+  entity) add store time without a sample (`Record::StoreTime`, or a `Record::Stored` the catalogue
+  has no entry for), so the decision leaves them out too. The event and dead-letter reads are not
+  timed. `spindle_command_duration_seconds` keeps timing the
   whole call.
 - **The topology is derived, never authored**: from the loaded specifications and the routes the
   ingress serves. A `contains` edge carries no traffic. Node ids are unique within one

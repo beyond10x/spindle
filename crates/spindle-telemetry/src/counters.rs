@@ -20,14 +20,15 @@ pub const DURATION_BOUNDS_US: [u64; 12] = [
 ///
 /// Recording looks a name up in maps built once, here, and increments one atomic: it takes no
 /// lock and allocates nothing. A record whose name the catalogue lacks is counted in
-/// [`Self::uncatalogued`]: the IR does not name it, which is a bug in whatever reported it.
+/// [`Self::uncatalogued`]: the IR does not name it, which is a bug in whatever reported it. A
+/// store call of an entity the component does not own is the exception: it is store time only.
 #[derive(Debug)]
 pub struct Counters {
     catalogue: Catalogue,
     index: Index,
     slots: Box<[Slot]>,
     uncatalogued: AtomicU64,
-    /// The time every [`Record::Stored`] took, catalogued or not, in nanoseconds.
+    /// The time every [`Record::Stored`] and [`Record::StoreTime`] took, in nanoseconds.
     stored_ns: AtomicU64,
 }
 
@@ -133,8 +134,8 @@ impl Counters {
         }
     }
 
-    /// The time the store took over every [`Record::Stored`] recorded here so far, catalogued
-    /// or not. Only grows; the host reads it before and after a command to leave the store's
+    /// The time the store took over every [`Record::Stored`] and [`Record::StoreTime`] recorded
+    /// here so far, catalogued or not. Only grows; the host reads it before and after a command to leave the store's
     /// time out of the command's decision ([`Sink::decided`](crate::Sink::decided)).
     pub fn stored(&self) -> Duration {
         Duration::from_nanos(self.stored_ns.load(Ordering::Relaxed))
@@ -335,17 +336,26 @@ impl Telemetry for Counters {
                     .and_then(|positions| positions[timed.index()]),
                 count,
             ),
+            // A store is asked of more than the entities its component owns: a reset scans
+            // every entity the IR declares, and an entity no component owns is kept in the store
+            // of the component that writes it. Such a call has no histogram; its time is store
+            // time all the same, and it is no bug, so it is not counted uncatalogued.
             Record::Stored {
                 name, op, elapsed, ..
             } => {
                 self.store_time(elapsed);
-                self.observe(
+                let _ = self.observe(
                     self.index
                         .stored
                         .get(name)
                         .and_then(|positions| positions[op.index()]),
                     elapsed,
-                )
+                );
+                true
+            }
+            Record::StoreTime { elapsed, .. } => {
+                self.store_time(elapsed);
+                true
             }
             Record::Decided {
                 command, elapsed, ..

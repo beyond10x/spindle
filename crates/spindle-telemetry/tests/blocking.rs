@@ -196,6 +196,11 @@ fn recording_never_blocks_a_command() {
             .load("rally.table.Match", &change.identity)
             .expect("nowhere loads");
         store.scan("rally.table.Match").expect("nowhere scans");
+        store.scan("rally.west.Player").expect("nowhere scans");
+        sink.record(Record::StoreTime {
+            started: Instant::now(),
+            elapsed: Duration::from_micros(3),
+        });
         sink.decided(
             "rally.table.OpenMatch",
             Instant::now(),

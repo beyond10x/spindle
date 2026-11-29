@@ -18,8 +18,9 @@ are Spindle's releases.
   `spindle_command_duration_seconds` is unchanged. Each instance's catalogue gains the
   histograms `command.<Command>.decision.duration_us`, `store.<Entity>.read.duration_us`,
   `store.<Entity>.append.duration_us` and `event.<Event>.append.duration_us`, and the telemetry
-  port the records `Record::Stored` and `Record::Decided`, each with the instant its call started
-  (`story:store-and-kernel-durations`).
+  port the records `Record::Stored` and `Record::Decided`, each with the instant its call started,
+  and `Record::StoreTime`, the time of a store call that lands no sample (a refused write, a write
+  of nothing, a count), which the decision leaves out too (`story:store-and-kernel-durations`).
 
 ## [0.32.0] - 2026-11-29
 

@@ -447,3 +447,135 @@ fn a_command_decision_is_recorded_with_its_start() {
     );
     assert_eq!(counters.uncatalogued(), 0);
 }
+
+/// How long [`Refusing`] takes over each count and each write it refuses.
+const REFUSING_SLEEP: Duration = Duration::from_millis(10);
+
+/// A memory store that takes [`REFUSING_SLEEP`] over each count, and over each write before it
+/// refuses it.
+#[derive(Default)]
+struct Refusing(MemoryStore);
+
+impl Refusing {
+    fn refused<T>() -> Result<T, StoreError> {
+        std::thread::sleep(REFUSING_SLEEP);
+        Err(StoreError::Backend("refused".to_owned()))
+    }
+}
+
+impl Store for Refusing {
+    fn load(&mut self, entity: &str, identity: &Value) -> Result<Option<Stored>, StoreError> {
+        self.0.load(entity, identity)
+    }
+
+    fn commit(&mut self, _: &Change) -> Result<(), StoreError> {
+        Self::refused()
+    }
+
+    fn remove(&mut self, _: &Removal) -> Result<(), StoreError> {
+        Self::refused()
+    }
+
+    fn commit_all(&mut self, _: &[Write]) -> Result<(), StoreError> {
+        Self::refused()
+    }
+
+    fn commit_events(
+        &mut self,
+        _: &[spindle_kernel::Event],
+        _: &[spindle_kernel::Scanned],
+    ) -> Result<(), StoreError> {
+        Self::refused()
+    }
+
+    fn scan(&mut self, entity: &str) -> Result<spindle_kernel::Scan, StoreError> {
+        self.0.scan(entity)
+    }
+
+    fn counts(
+        &mut self,
+        entities: &[String],
+    ) -> Result<std::collections::BTreeMap<String, usize>, StoreError> {
+        std::thread::sleep(REFUSING_SLEEP);
+        self.0.counts(entities)
+    }
+}
+
+/// One store call made through a [`CountingStore`] of [`Refusing`]: whether it answered as the
+/// store does.
+type Call<'a> = Box<dyn Fn(&mut CountingStore<Refusing>) -> bool + 'a>;
+
+/// story:store-and-kernel-durations, round 2 (F1, F2, F3): a store call that lands no sample
+/// still adds its time to the store time a decision leaves out (`Counters::stored`): a write the
+/// store refused, a count, and a read of an entity the component does not own. None of them is
+/// a sample or counted uncatalogued.
+#[test]
+fn a_store_call_without_a_sample_still_counts_as_store_time() {
+    let loaded = spindle_spec::load(&rally()).expect("rally compiles");
+    let counters = table(&loaded.ir);
+    let mut store = CountingStore::new(Refusing::default(), Sink::new(counters.clone()));
+    const MATCH: &str = "rally.table.Match";
+    let change = Change {
+        entity: MATCH.to_owned(),
+        identity: json!("m1"),
+        expected: None,
+        row: Row {
+            state: "Playing".to_owned(),
+            fields: std::collections::BTreeMap::new(),
+        },
+        events: Vec::new(),
+        scanned: Vec::new(),
+    };
+    let removal = Removal {
+        entity: MATCH.to_owned(),
+        identity: json!("m1"),
+        expected: 1,
+        events: Vec::new(),
+        scanned: Vec::new(),
+    };
+    let event = spindle_kernel::Event {
+        name: "rally.table.BallMoved".to_owned(),
+        payload: Map::new(),
+    };
+    let calls: [(&str, Call<'_>); 5] = [
+        ("commit", Box::new(|store| store.commit(&change).is_err())),
+        ("remove", Box::new(|store| store.remove(&removal).is_err())),
+        (
+            "commit_all",
+            Box::new(|store| store.commit_all(&[Write::Commit(change.clone())]).is_err()),
+        ),
+        (
+            "commit_events",
+            Box::new(|store| {
+                store
+                    .commit_events(std::slice::from_ref(&event), &[])
+                    .is_err()
+            }),
+        ),
+        (
+            "counts",
+            Box::new(|store| store.counts(&[MATCH.to_owned()]).is_ok()),
+        ),
+    ];
+    for (call, made) in calls {
+        let before = counters.stored();
+        assert!(made(&mut store), "{call} answers as the store did");
+        let gained = counters.stored() - before;
+        assert!(
+            gained >= REFUSING_SLEEP,
+            "{call}: the store's {REFUSING_SLEEP:?} is store time, but it gained {gained:?}"
+        );
+    }
+    let before = counters.stored();
+    store
+        .scan("rally.west.Player")
+        .expect("a scan of an entity rally-table does not own");
+    assert!(counters.stored() > before, "the scan is store time");
+    for histogram in counters.snapshot().histograms {
+        assert!(
+            histogram.counts.iter().all(|count| *count == 0),
+            "no call landed a sample: {histogram:?}"
+        );
+    }
+    assert_eq!(counters.uncatalogued(), 0);
+}

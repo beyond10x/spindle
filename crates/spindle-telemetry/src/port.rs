@@ -73,6 +73,15 @@ pub enum Record<'a> {
         /// How long it took; a call that landed several writes shares its time between them.
         elapsed: Duration,
     },
+    /// The store spent time on a call that lands no [`Record::Stored`]: a write it refused, a
+    /// write of nothing, or a count (`Store::counts`). It is store time all the same, which a
+    /// decision leaves out ([`Counters::stored`](crate::Counters::stored)).
+    StoreTime {
+        /// When the call started.
+        started: Instant,
+        /// How long it took.
+        elapsed: Duration,
+    },
     /// The kernel decided a command: the host's time around `execute`, less the time the stores
     /// it read and wrote took during the call ([`Sink::decided`]).
     Decided {

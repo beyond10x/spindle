@@ -53,8 +53,9 @@ impl Sink {
 /// A [`Store`] that records every change it commits: `store.rows_written`,
 /// `store.bytes_written` and `event.<Event>.appended`; and times each load and scan, and each
 /// write it lands, as a [`Record::Stored`] (two `Instant::now()` calls, one lookup and no
-/// allocation per call). Opening counts (`Store::counts`) and the event and dead-letter reads are
-/// not timed.
+/// allocation per call). A count (`Store::counts`), a refused write and a write of nothing land
+/// no sample but are store time all the same, a [`Record::StoreTime`]; the event and dead-letter
+/// reads are not timed.
 ///
 /// Bytes are the length of the JSON encoding of the row and of each event, the same for every
 /// backend; they are counted into a writer that keeps no bytes.
@@ -98,27 +99,40 @@ impl<S: Store> Store for CountingStore<S> {
         scanned
     }
 
+    /// No sample, but store time: a [`Record::StoreTime`].
     fn counts(
         &mut self,
         entities: &[String],
     ) -> Result<std::collections::BTreeMap<String, usize>, StoreError> {
-        self.inner.counts(entities)
+        let started = Instant::now();
+        let counted = self.inner.counts(entities);
+        self.untimed(started);
+        counted
     }
 
-    /// Timed once it lands: a [`Record::Stored`] of [`StoreOp::Append`].
+    /// Timed once it lands: a [`Record::Stored`] of [`StoreOp::Append`]; refused, a
+    /// [`Record::StoreTime`].
     fn commit(&mut self, change: &Change) -> Result<(), StoreError> {
         let started = Instant::now();
-        self.inner.commit(change)?;
+        if let Err(error) = self.inner.commit(change) {
+            self.untimed(started);
+            return Err(error);
+        }
         self.timed(&change.entity, StoreOp::Append, started, started.elapsed());
         self.committed(change);
         Ok(())
     }
 
     /// The writes land in `inner` together, then count as each would alone; each is timed with
-    /// an equal share of the call's time.
+    /// an equal share of the call's time. Refused, or with no write, the call is a
+    /// [`Record::StoreTime`].
     fn commit_all(&mut self, writes: &[Write]) -> Result<(), StoreError> {
         let started = Instant::now();
-        self.inner.commit_all(writes)?;
+        let landed = self.inner.commit_all(writes);
+        if landed.is_err() || writes.is_empty() {
+            self.untimed(started);
+            return landed;
+        }
         let share = shared(started.elapsed(), writes.len());
         for write in writes {
             match write {
@@ -135,10 +149,14 @@ impl<S: Store> Store for CountingStore<S> {
         Ok(())
     }
 
-    /// Timed once it lands: a [`Record::Stored`] of [`StoreOp::Append`].
+    /// Timed once it lands: a [`Record::Stored`] of [`StoreOp::Append`]; refused, a
+    /// [`Record::StoreTime`].
     fn remove(&mut self, removal: &Removal) -> Result<(), StoreError> {
         let started = Instant::now();
-        self.inner.remove(removal)?;
+        if let Err(error) = self.inner.remove(removal) {
+            self.untimed(started);
+            return Err(error);
+        }
         self.timed(&removal.entity, StoreOp::Append, started, started.elapsed());
         self.removed(removal);
         Ok(())
@@ -159,14 +177,18 @@ impl<S: Store> Store for CountingStore<S> {
 
     /// Not counted: an event no write of a row carries counts nothing appended. Timed once it
     /// lands: a [`Record::Stored`] of [`StoreOp::AppendEvent`] per event, each with an equal
-    /// share of the call's time.
+    /// share of the call's time. Refused, or with no event, the call is a [`Record::StoreTime`].
     fn commit_events(
         &mut self,
         events: &[spindle_kernel::Event],
         scanned: &[spindle_kernel::Scanned],
     ) -> Result<(), StoreError> {
         let started = Instant::now();
-        self.inner.commit_events(events, scanned)?;
+        let landed = self.inner.commit_events(events, scanned);
+        if landed.is_err() || events.is_empty() {
+            self.untimed(started);
+            return landed;
+        }
         let share = shared(started.elapsed(), events.len());
         for event in events {
             self.timed(&event.name, StoreOp::AppendEvent, started, share);
@@ -235,6 +257,14 @@ impl<S: Store> CountingStore<S> {
             op,
             started,
             elapsed,
+        });
+    }
+
+    /// Records that the store spent the time since `started` on a call that lands no sample.
+    fn untimed(&self, started: Instant) {
+        self.sink.record(Record::StoreTime {
+            started,
+            elapsed: started.elapsed(),
         });
     }
 

@@ -8,6 +8,7 @@
 mod adversary_deletes;
 mod adversary_record;
 mod adversary_transport;
+mod adversary_w39_u4;
 mod catalogue;
 mod record;
 mod transport;
