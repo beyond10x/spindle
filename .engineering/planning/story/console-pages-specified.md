@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:console-pages-specified
 kind: story
-status: active
+status: implemented
 title: The observability console's sources and pages are specified in spindle.observe
 relations:
 - serves: vision:spindle
@@ -33,10 +33,11 @@ scope:
   path: ess/generated/jsonschema
 - confidence: cited
   path: ui/src/api/generated
-revision: 14
+revision: 15
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T15:49:26Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-29T15:49:26Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "active", to: "implemented", at: "2026-11-29T17:21:00Z", actor: "human:operator", revision: 15, decided_on: {"recorded":{"test_result":2,"review_outcome":10}}}
 ---
 # The observability console's sources and pages are specified in spindle.observe
 
