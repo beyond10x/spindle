@@ -126,6 +126,61 @@ views:
     consistency: read_your_writes
     filter: note == "keep"
     fields: *fields
+  - name: cards.tray.NotedAs
+    source: cards.tray.Card
+    consistency: read_your_writes
+    params:
+      - name: wanted
+        type: String
+    filter:
+      all:
+        - defined(note)
+        - note == param.wanted
+    fields: *fields
+  - name: cards.tray.AsNoted
+    source: cards.tray.Card
+    consistency: read_your_writes
+    params:
+      - name: wanted
+        type: String
+    filter:
+      all:
+        - note == param.wanted
+        - defined(note)
+    fields: *fields
+  - name: cards.tray.NoteIs
+    source: cards.tray.Card
+    consistency: read_your_writes
+    params:
+      - name: wanted
+        type: String
+    filter: note == param.wanted
+    fields: *fields
+  - name: cards.tray.OpenNoteIs
+    source: cards.tray.Card
+    consistency: read_your_writes
+    params:
+      - name: wanted
+        type: String
+    filter:
+      all:
+        - archived == false
+        - note == param.wanted
+    fields: *fields
+  - name: cards.tray.KeepOrUrgent
+    source: cards.tray.Card
+    consistency: read_your_writes
+    filter:
+      any:
+        - note == "keep"
+        - priority >= 5
+    fields: *fields
+  - name: cards.tray.NotKeep
+    source: cards.tray.Card
+    consistency: read_your_writes
+    filter:
+      not: note == "keep"
+    fields: *fields
   - name: cards.tray.Flagged
     source: cards.tray.Card
     consistency: read_your_writes
