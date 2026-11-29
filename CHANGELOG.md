@@ -6,6 +6,22 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- `run` reading stdin without `--state` removes its temporary state directory on SIGINT or
+  SIGTERM in every run, and exits 130 or 143. A signal that came while the store was still
+  opening, up to about 10 ms after the line "state is kept in", left the directory behind with
+  the database file or SQLite's journal, WAL or shared-memory file in it: the signal thread
+  removed the directory while the open went on creating those files beside the removal. The
+  signal now waits for the open to finish, and the open never starts after the removal; 28 of
+  50 runs of the reproduction left the directory before the fix
+  (`story:stdin-sigterm-cleanup-steady`).
+- `run` reading stdin without `--state` removes its temporary state directory on SIGHUP too (its
+  terminal closed or its SSH session dropped) and exits 129. Before, SIGHUP ended the run by its
+  default action and left the directory holding the database file and its WAL and shared-memory
+  files, although the run prints that the state is removed when the run ends
+  (`story:stdin-sigterm-cleanup-steady`).
+
 ## [0.32.0] - 2026-11-29
 
 ### Added

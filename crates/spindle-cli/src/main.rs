@@ -24,13 +24,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
-use signal_hook::consts::{SIGINT, SIGTERM};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use spindle_capability::{
     Admission, Binding, Capability, DECISIONS_FILE, Environment, Requirements,
 };
@@ -1019,12 +1019,17 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
         }
         (Some("sqlite"), None) => {
             scratch = tempfile::tempdir().context("creating a temporary state directory")?;
-            removed_on_signal(scratch.path())?;
+            let opening = Arc::new(Mutex::new(()));
+            removed_on_signal(scratch.path(), Arc::clone(&opening))?;
             eprintln!(
                 "b10x-spindle: state is kept in {}, removed when the run ends",
                 scratch.path().display()
             );
-            Box::new(SqliteStore::open(&scratch.path().join("state.sqlite"))?)
+            let opened = {
+                let _opening = opening.lock().unwrap_or_else(PoisonError::into_inner);
+                SqliteStore::open(&scratch.path().join("state.sqlite"))?
+            };
+            Box::new(opened)
         }
         (Some(database::POSTGRES), _) => bail!(
             "store.durable is bound to postgres on {}, which keeps each component in tables of its \
@@ -1175,16 +1180,24 @@ fn held_identities(
     Ok(held)
 }
 
-/// Removes `directory` and exits 130 or 143 on SIGINT or SIGTERM: `run` reading stdin blocks in a
-/// read a signal does not interrupt, so a thread of its own waits for the signal instead.
-fn removed_on_signal(directory: &Path) -> Result<()> {
-    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM])
-        .context("handling SIGINT and SIGTERM")?;
+/// Removes `directory` and exits 130, 143 or 129 on SIGINT, SIGTERM or SIGHUP: `run` reading stdin
+/// blocks in a read a signal does not interrupt, so a thread of its own waits for the signal
+/// instead. SIGHUP is the terminal closing or the SSH session dropping under an interactive run.
+///
+/// The thread takes `opening` before it removes anything and exits holding it: the run holds it
+/// while its store opens, which creates the database file and SQLite's journal, WAL and
+/// shared-memory files in `directory`, so a signal during the open waits for it, and the open
+/// never creates a file after the removal or beside a removal still running
+/// (`story:stdin-sigterm-cleanup-steady`).
+fn removed_on_signal(directory: &Path, opening: Arc<Mutex<()>>) -> Result<()> {
+    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])
+        .context("handling SIGINT, SIGTERM and SIGHUP")?;
     let directory = directory.to_owned();
     std::thread::Builder::new()
         .name("spindle-signals".to_owned())
         .spawn(move || {
             if let Some(signal) = signals.forever().next() {
+                let _opening = opening.lock().unwrap_or_else(PoisonError::into_inner);
                 let _ = std::fs::remove_dir_all(&directory);
                 let signal = u8::try_from(signal).unwrap_or(u8::MAX - SIGNALLED);
                 std::process::exit(i32::from(SIGNALLED.saturating_add(signal)));
