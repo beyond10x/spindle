@@ -2562,14 +2562,25 @@ impl Host {
         let reached: BTreeSet<String> = self.components.keys().cloned().collect();
         let mut held = None;
         let mut others: BTreeMap<&str, &mut dyn Store> = BTreeMap::new();
+        // The counters of every other component, whose stores the command may read: with the
+        // held one's, the store time the call gains, which its decision leaves out.
+        let mut timing: Vec<&Counters> = Vec::with_capacity(self.components.len());
         for (name, running) in &mut self.components {
             if name == component {
                 held = Some(running);
             } else {
                 others.insert(name.as_str(), &mut running.store);
+                timing.push(&running.counters);
             }
         }
         let held = held.ok_or_else(|| HostError::NotAccepted(command.to_owned()))?;
+        let stored = |held: &Counters| {
+            timing
+                .iter()
+                .map(|counters| counters.stored())
+                .fold(held.stored(), |sum, stored| sum.saturating_add(stored))
+        };
+        let stored_before = stored(held.counters.as_ref());
         let started = Instant::now();
         let clock = &self.clock;
         let sequence = following(self.sequence.load(Ordering::SeqCst), clock.wall());
@@ -2608,7 +2619,10 @@ impl Host {
         );
         let appended = routed.running.appended;
         held.store.attribute(None);
-        held.sink.executed(command, &result, started.elapsed());
+        let elapsed = started.elapsed();
+        let stored_during = stored(held.counters.as_ref()).saturating_sub(stored_before);
+        held.sink.executed(command, &result, elapsed);
+        held.sink.decided(command, started, elapsed, stored_during);
         let mut emitted = self.emitted.lock().unwrap_or_else(PoisonError::into_inner);
         for event in appended {
             let count = emitted.entry((command.to_owned(), event)).or_default();

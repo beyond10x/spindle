@@ -516,7 +516,8 @@ pub enum Command {
         observe_requests: u16,
         /// How `GET /__spindle/metrics` of `--observe` writes the labels whose values come from
         /// the specification (`route`, `operation`, `command`, `outcome`, `event`, `binding`,
-        /// `entity`, and a bound command's `refusal` where it names a declared outcome).
+        /// `entity`, `domain`, `name`, and a bound command's `refusal` where it names a declared
+        /// outcome).
         /// `per-command`: each value its own series, so the series grow with the specification.
         /// `aggregated`: each of them written empty and the series that then share every label
         /// summed, so the series count does not grow with the number of commands or outcomes;

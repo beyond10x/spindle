@@ -6,6 +6,22 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- `GET /__spindle/metrics` times the decision and the store apart from the whole command:
+  `spindle_command_decision_duration_seconds` is the kernel's decision of each command with the
+  time its stores took during the call left out, `spindle_store_read_duration_seconds` each load
+  and scan of an entity, and `spindle_store_append_duration_seconds` each write a store landed
+  (a group's time shared between its writes; `kind="event"` for each event of a write without a
+  row), all three labelled `component`, `domain`, `kind` and `name` from the label vocabulary, with
+  `domain` and `name` written empty by `--observe-series aggregated`.
+  `spindle_command_duration_seconds` is unchanged. Each instance's catalogue gains the
+  histograms `command.<Command>.decision.duration_us`, `store.<Entity>.read.duration_us`,
+  `store.<Entity>.append.duration_us` and `event.<Event>.append.duration_us`, and the telemetry
+  port the records `Record::Stored` and `Record::Decided`, each with the instant its call started,
+  and `Record::StoreTime`, the time of a store call that lands no sample (a refused write, a write
+  of nothing, a count), which the decision leaves out too (`story:store-and-kernel-durations`).
+
 ### Fixed
 
 - `run` reading stdin without `--state` removes its temporary state directory on SIGINT or

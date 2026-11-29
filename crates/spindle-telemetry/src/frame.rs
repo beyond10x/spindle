@@ -35,7 +35,8 @@ pub const RECENT_LIMIT: usize = 16;
 ///
 /// 1 MiB holds that with 600 histograms and 4,000 counters whose names are up to 64 bytes each
 /// (checked at compile time below, and against a built frame in this module's tests); a catalogue
-/// has one histogram per command, so that is 600 commands. A frame of a larger catalogue is
+/// has two histograms per command it accepts, one per event and two per entity it owns, so that
+/// is, say, 200 commands with 100 events and 50 entities. A frame of a larger catalogue is
 /// dropped and counted by its sender, never cut.
 pub const FRAME_LIMIT: usize = 1 << 20;
 
