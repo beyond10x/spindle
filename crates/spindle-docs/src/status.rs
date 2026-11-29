@@ -2,8 +2,9 @@
 //! `website/docs/status.md`, both from [`CAPABILITIES`].
 //!
 //! Every `shipped` item names the test on `main` that holds it as `file::name`: a Rust `fn`, a
-//! Vitest `test('…')` in a `.ts` file, or a task in `Taskfile.yml`. [`missing_tests`] refuses an
-//! item whose test does not exist. A `planned` item is a story of
+//! Vitest `test('…')` in a `.ts` file, or a task in `Taskfile.yml`; an item held by several names
+//! each, separated by `, ` ([`TESTS`]). [`missing_tests`] refuses an item any of whose tests does
+//! not exist. A `planned` item is a story of
 //! the planning store that is not implemented, or a milestone of the design (§ 12) with no story
 //! yet.
 
@@ -30,8 +31,17 @@ pub struct Capability {
     pub status: &'static str,
     /// The documentation route that explains it, `/docs/...`.
     pub href: &'static str,
-    /// For a shipped item, the test that holds it: `path/to/file.rs::function`.
+    /// For a shipped item, the test that holds it: `path/to/file.rs::function`; several, each
+    /// so, separated by [`TESTS`].
     pub test: Option<&'static str>,
+}
+
+/// What separates the tests of one item that several hold.
+pub const TESTS: &str = ", ";
+
+/// Each test of `c`, as `file::function`; none for a planned item.
+fn tests(c: &Capability) -> impl Iterator<Item = &'static str> {
+    c.test.into_iter().flat_map(|test| test.split(TESTS))
 }
 
 const fn shipped(
@@ -275,9 +285,9 @@ pub const CAPABILITIES: &[Capability] = &[
     shipped(
         "Execution",
         "Values read through two rows",
-        "A value {related: {via: [input.<field>, <field>], field}} in sets: or an event payload reads the field or the state of the row a reference of the row the input names names, each row from the store as it was before the outcome, as ESS's interpreter reads it: an absent Optional reference on the way leaves the value absent, a row none carries gives no value and nothing is written, a field filled through a declared conversion is checked as a one-hop read is, and a row of an entity another component owns is read only where its owner's store is reached. A chain that starts at a field of the subject stays refused.",
+        "A value {related: {via: [input.<field>, <field>], field}} in sets: or an event payload reads the field or the state of the row a reference of the row the input names names, each row from the store as it was before the outcome, as ESS's interpreter reads it: an absent Optional reference on the way leaves the value absent, a row none carries gives no value and nothing is written, a field filled through a declared conversion is checked as a one-hop read is, and a row of an entity another component owns is read only where its owner's store is reached. A value {related: {via: <field>, field}} reads through a reference stored on the subject the same way, one hop, the subject as the store held it before the outcome, and on creates: the input the branch fills the field from; a chain that starts at the subject stays refused.",
         "/docs/concepts/specification",
-        "crates/spindle-kernel/tests/spindle-kernel/related_chain_values.rs::a_value_source_through_two_rows_reads_the_far_row",
+        "crates/spindle-kernel/tests/spindle-kernel/related_chain_values.rs::a_value_source_through_two_rows_reads_the_far_row, crates/spindle-kernel/tests/spindle-kernel/related_subject_values.rs::related_subject_values_agree_with_the_interpreter",
     ),
     shipped(
         "Execution",
@@ -598,29 +608,33 @@ pub const CAPABILITIES: &[Capability] = &[
 pub fn missing_tests(root: &Path) -> Vec<String> {
     let mut missing = Vec::new();
     for c in CAPABILITIES {
-        let Some(test) = c.test else {
+        if c.test.is_none() {
             if c.status == "shipped" {
                 missing.push(format!("{}: shipped without a test", c.label));
             }
             continue;
-        };
-        let Some((file, function)) = test.split_once("::") else {
-            missing.push(format!("{}: {test} is not file::function", c.label));
-            continue;
-        };
-        let needle = if file.ends_with(".rs") {
-            format!("fn {function}(")
-        } else if file.ends_with(".ts") {
-            format!("test('{function}'")
-        } else {
-            format!("{function}:")
-        };
-        let found = fs::read_to_string(root.join(file)).is_ok_and(|text| text.contains(&needle));
-        if !found {
-            missing.push(format!("{}: no test {test}", c.label));
+        }
+        for test in tests(c) {
+            missing.extend(missing_test(root, c, test));
         }
     }
     missing
+}
+
+/// Why `test`, one test of `c`, is not a test under `root`; `None` where it is one.
+fn missing_test(root: &Path, c: &Capability, test: &str) -> Option<String> {
+    let Some((file, function)) = test.split_once("::") else {
+        return Some(format!("{}: {test} is not file::function", c.label));
+    };
+    let needle = if file.ends_with(".rs") {
+        format!("fn {function}(")
+    } else if file.ends_with(".ts") {
+        format!("test('{function}'")
+    } else {
+        format!("{function}:")
+    };
+    let found = fs::read_to_string(root.join(file)).is_ok_and(|text| text.contains(&needle));
+    (!found).then(|| format!("{}: no test {test}", c.label))
 }
 
 /// `website/data/status.json`.
@@ -673,7 +687,7 @@ pub fn page() -> String {
     }
     page.push_str("\n## The tests that hold them\n\n");
     for c in CAPABILITIES {
-        if let Some((file, function)) = c.test.and_then(|test| test.split_once("::")) {
+        for (file, function) in tests(c).filter_map(|test| test.split_once("::")) {
             page.push_str(&format!(
                 "- {}: `{function}` in [`{file}`]({}/{file})\n",
                 cell(c.label),
@@ -687,6 +701,27 @@ pub fn page() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An item held by several tests has each checked: a missing second one is refused by name.
+    #[test]
+    fn every_test_an_item_names_is_checked() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let held = "crates/spindle-docs/src/status.rs::every_test_an_item_names_is_checked";
+        let absent = "crates/spindle-docs/src/status.rs::no_such_test";
+        let item = Capability {
+            area: "Docs",
+            label: "Two tests",
+            detail: "",
+            status: "shipped",
+            href: "/docs/",
+            test: Some(Box::leak(format!("{held}{TESTS}{absent}").into_boxed_str())),
+        };
+        assert_eq!(tests(&item).collect::<Vec<_>>(), [held, absent]);
+        let missing: Vec<_> = tests(&item)
+            .filter_map(|test| missing_test(&root, &item, test))
+            .collect();
+        assert_eq!(missing, [format!("Two tests: no test {absent}")]);
+    }
 
     #[test]
     fn every_shipped_item_names_a_test_that_exists() {
