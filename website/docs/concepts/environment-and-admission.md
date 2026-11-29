@@ -183,10 +183,12 @@ each event, the events of one write included. `log` is the id of that log: a res
 the store's SQLite file again starts a new log, whose positions start over, so `component`,
 `log` and `position` together name one event. `fields` are the event's fields as published, a
 `Decimal` among them as a decimal string, as ESS's published schema types it. The string is the
-decimal text of the value, not the spelling sent: the text serde_json writes for the binary64
-spindle holds, as ESS's interpreter answers it as a number (`"12.50"` sent is `"12.5"`, `1e2`
-sent is `"100.0"`), and ESS's exact text where that would be an exponent (`1e20` is
-`"100000000000000000000"`).
+decimal text of the value, not the spelling sent: one text per binary64, the text serde_json
+writes for that binary64 as a JSON number, as ESS's interpreter answers it (`"12.50"` sent is
+`"12.5"`). An integral value carries `.0` whatever its spelling (`"100"`, `100` and `1e2` are
+`"100.0"`), and an integer no binary64 carries is the one it rounds to (`9007199254740993` is
+`"9007199254740992.0"`). Where that text would hold an exponent it is ESS's exact text instead
+(`1e20` is `"100000000000000000000"`).
 
 | Case | What happens |
 |---|---|

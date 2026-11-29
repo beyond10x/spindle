@@ -84,6 +84,13 @@ pub(crate) fn value(ir: &EssIr, type_ref: &ResolvedTypeRef, held: &Value) -> Val
     written(ir, type_ref, held, Names::Wire)
 }
 
+/// `given`, a command input of `type_ref` as the request sent it, with every `Decimal` written as
+/// the text of the value the kernel holds for it ([`decimal`]), a decimal string read as the
+/// number it spells first, and nothing renamed: what a header read from the input carries.
+pub(crate) fn input(ir: &EssIr, type_ref: &ResolvedTypeRef, given: &Value) -> Value {
+    written(ir, type_ref, given, Names::Declared)
+}
+
 fn written(ir: &EssIr, type_ref: &ResolvedTypeRef, held: &Value, names: Names) -> Value {
     match (type_ref, held) {
         // `Primitive::Decimal`, by the name a specification writes it: this crate does not depend
@@ -92,6 +99,13 @@ fn written(ir: &EssIr, type_ref: &ResolvedTypeRef, held: &Value, names: Names) -
             if name.as_str() == "Decimal" =>
         {
             Value::String(decimal(number))
+        }
+        // A decimal string, as a request sends one: the number the kernel holds for it.
+        (ResolvedTypeRef::Primitive { name }, Value::String(text))
+            if name.as_str() == "Decimal" && decimal_text(text) =>
+        {
+            serde_json::from_str::<serde_json::Number>(text)
+                .map_or_else(|_| held.clone(), |number| Value::String(decimal(&number)))
         }
         (ResolvedTypeRef::Primitive { .. }, _)
         | (ResolvedTypeRef::Optional { .. }, Value::Null) => held.clone(),
@@ -114,18 +128,23 @@ fn written(ir: &EssIr, type_ref: &ResolvedTypeRef, held: &Value, names: Names) -
 }
 
 /// `number`, a `Decimal` the kernel holds, as the decimal text of its value, not the spelling a
-/// caller sent: the text serde_json writes for it as a JSON number, the text ESS's interpreter
-/// answers it as a number, so `"12.50"` sent is `"12.5"` and `1e2` sent is `"100.0"` (both are
-/// held as one binary64). Where that text is outside the grammar ESS publishes for a `Decimal`
-/// (`ess-gen`'s `DECIMAL_PATTERN`, `^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`), an exponent such as `1e20`,
-/// it is ESS's exact text of the value instead
+/// caller sent: one text per binary64, the text serde_json writes for the number's binary64
+/// (`as_f64`) as a JSON number, the text ESS's interpreter answers it as. So `"12.50"` sent is
+/// `"12.5"`, an integral value carries `.0` whatever its spelling (`"100"`, `100` and `1e2` are
+/// `"100.0"`), and an integer no binary64 carries is the binary64 it rounds to
+/// (`9007199254740993` is `"9007199254740992.0"`). Where that text is outside the grammar ESS
+/// publishes for a `Decimal` (`ess-gen`'s `DECIMAL_PATTERN`, `^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`),
+/// an exponent such as `1e20`, it is ESS's exact text of that binary64 instead
 /// ([`ess_primitives::facts::Number::exact_text`], never an exponent).
 fn decimal(number: &serde_json::Number) -> String {
-    let spelled = number.to_string();
+    let Some(binary) = number.as_f64().and_then(serde_json::Number::from_f64) else {
+        return number.to_string();
+    };
+    let spelled = binary.to_string();
     if decimal_text(&spelled) {
         return spelled;
     }
-    serde_json::from_value::<ess_primitives::facts::Number>(Value::Number(number.clone()))
+    serde_json::from_value::<ess_primitives::facts::Number>(Value::Number(binary))
         .map_or(spelled, ess_primitives::facts::Number::exact_text)
 }
 

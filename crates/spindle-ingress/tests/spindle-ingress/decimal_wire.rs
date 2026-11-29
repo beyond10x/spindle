@@ -1,9 +1,10 @@
 //! Every `Decimal` the ingress writes is the decimal string ESS publishes (`"12.50"`), and a
 //! command input reads one so (`story:command-input-decimal-text`): view rows, plain and
 //! aggregate, a command's published payloads and error fields, and the console's event list and
-//! instance history. The string is the decimal text of the value, not the spelling sent: the
-//! text serde_json writes for the binary64 the kernel holds, as ESS's interpreter answers it as a
-//! number (`"12.50"` and `12.5` both answer `"12.5"`, `1e2` answers `"100.0"`).
+//! instance history. The string is the decimal text of the value, not the spelling sent: one
+//! text per binary64, the text serde_json writes for it as a JSON number, as ESS's interpreter
+//! answers it (`"12.50"` and `12.5` both answer `"12.5"`, `1e2` answers `"100.0"`, an integral
+//! sum `"13.0"`).
 //!
 //! The fixture `tests/fixtures/locker` (see [`super::binding_shapes`]): `RentLocker` publishes
 //! `LockerRented` with the locker's `rent`, `TouchLocker` refuses a negative rent with
@@ -172,7 +173,7 @@ fn an_error_field_answers_a_decimal_as_a_decimal_string() {
 fn an_aggregate_decimal_is_a_decimal_string() {
     for (rents, total) in [
         (["\"12.50\"", "0.25"], "12.75"),
-        (["12.5", "\"0.5\""], "13"),
+        (["12.5", "\"0.5\""], "13.0"),
     ] {
         let mut served = Served::start();
         served.rent(FIRST, rents[0]);

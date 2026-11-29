@@ -32,10 +32,13 @@ are Spindle's releases.
   spindle writes on HTTP is the string: view rows, plain and aggregate (an `avg` in Rust's
   shortest round-trip spelling), a command's response, error fields and published payloads,
   the console's event list and instance history, and the egress webhook's `fields`. The string
-  is the decimal text of the value, not the spelling sent: the text serde_json writes for the
-  binary64 spindle holds, as ESS's interpreter answers it as a number (`"12.50"` sent is
-  `"12.5"`, `1e2` sent is `"100.0"`), and ESS's exact text where that would be an exponent
-  (`1e20` is `"100000000000000000000"`). Breaks a
+  is the decimal text of the value, not the spelling sent: one text per binary64, the text
+  serde_json writes for that binary64 as a JSON number, as ESS's interpreter answers it
+  (`"12.50"` sent is `"12.5"`). An integral value carries `.0` whatever its spelling (`"100"`,
+  `100` and `1e2` are `"100.0"`, an aggregate's `13` is `"13.0"`), an integer no binary64
+  carries is the one it rounds to (`9007199254740993` is `"9007199254740992.0"`), and where the
+  text would hold an exponent it is ESS's exact text (`1e20` is `"100000000000000000000"`). A
+  header an outcome reads from a `Decimal` input carries the same text. Breaks a
   client that read a `Decimal` from an answer as a JSON number, and every receiver of the egress
   webhook: the body's format is now `spindle-egress/2`, its shape otherwise unchanged
   (`story:command-input-decimal-text`).
