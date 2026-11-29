@@ -300,11 +300,14 @@ pub(super) fn listening(mut command: Command) -> Served {
     }
 }
 
-/// `run` on the fixture with `environment`, keeping its state in `state`.
-fn run(environment: &Path, state: &Path) -> Command {
+/// `run` on the specification `spec` (relative to the repository root) served through
+/// `binding`, with `environment`, keeping its state in `state`.
+fn run(spec: &str, binding: &Path, environment: &Path, state: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_b10x-spindle"));
     command
-        .args(["run", SPEC, "--http", BINDING, "--environment"])
+        .args(["run", spec, "--http"])
+        .arg(binding)
+        .arg("--environment")
         .arg(environment)
         .arg("--state")
         .arg(state);
@@ -369,7 +372,12 @@ fn a_committed_event_reaches_the_webhook() {
     let webhook = Webhook::start(200);
     let directory = scratch();
     let environment = environment(directory.path(), "sqlite", &webhook.url(), &[OPENED]);
-    let served = listening(run(&environment, &directory.path().join("state")));
+    let served = listening(run(
+        SPEC,
+        Path::new(BINDING),
+        &environment,
+        &directory.path().join("state"),
+    ));
     served.open("t1");
 
     let accepted = webhook.wait_for(1);
@@ -385,7 +393,7 @@ fn a_committed_event_reaches_the_webhook() {
     assert_eq!(
         body,
         &json!({
-            "format": "spindle-egress/1",
+            "format": "spindle-egress/2",
             "event": OPENED,
             "component": "board",
             "log": log,
@@ -406,7 +414,12 @@ fn an_event_committed_while_the_webhook_is_down_is_posted_when_it_returns() {
     let webhook = Webhook::start(503);
     let directory = scratch();
     let environment = environment(directory.path(), "sqlite", &webhook.url(), &[OPENED]);
-    let served = listening(run(&environment, &directory.path().join("state")));
+    let served = listening(run(
+        SPEC,
+        Path::new(BINDING),
+        &environment,
+        &directory.path().join("state"),
+    ));
     served.open("t1");
     webhook.wait_for_any();
     let answering = Instant::now() + Duration::from_secs(5);
@@ -438,13 +451,13 @@ fn an_unposted_event_is_posted_after_a_restart() {
     let directory = scratch();
     let state = directory.path().join("state");
     let environment = environment(directory.path(), "sqlite", &webhook.url(), &[OPENED]);
-    let served = listening(run(&environment, &state));
+    let served = listening(run(SPEC, Path::new(BINDING), &environment, &state));
     served.open("t1");
     webhook.wait_for_any();
     served.kill();
 
     webhook.answer_with(200);
-    let _again = listening(run(&environment, &state));
+    let _again = listening(run(SPEC, Path::new(BINDING), &environment, &state));
     let accepted = webhook.wait_for(1);
     assert_eq!(named(&accepted), [(OPENED.to_owned(), "t1".to_owned())]);
 }
@@ -455,12 +468,12 @@ fn a_posted_event_is_not_posted_again_after_a_restart() {
     let directory = scratch();
     let state = directory.path().join("state");
     let environment = environment(directory.path(), "sqlite", &webhook.url(), &[OPENED]);
-    let served = listening(run(&environment, &state));
+    let served = listening(run(SPEC, Path::new(BINDING), &environment, &state));
     served.open("t1");
     webhook.wait_for(1);
     assert_eq!(served.terminate().code(), Some(143));
 
-    let again = listening(run(&environment, &state));
+    let again = listening(run(SPEC, Path::new(BINDING), &environment, &state));
     again.open("t2");
     webhook.wait_for(2);
     std::thread::sleep(Duration::from_millis(500));
@@ -494,7 +507,12 @@ fn events_of_one_component_are_posted_in_commit_order() {
         &webhook.url(),
         &[OPENED, CLOSED],
     );
-    let served = listening(run(&environment, &directory.path().join("state")));
+    let served = listening(run(
+        SPEC,
+        Path::new(BINDING),
+        &environment,
+        &directory.path().join("state"),
+    ));
     served.open("t1");
     served.open("t2");
     served.close("t1");
@@ -528,7 +546,12 @@ fn an_event_committed_after_a_reset_is_posted() {
     let webhook = Webhook::start(200);
     let directory = scratch();
     let environment = environment(directory.path(), "sqlite", &webhook.url(), &[OPENED]);
-    let served = listening(run(&environment, &directory.path().join("state")));
+    let served = listening(run(
+        SPEC,
+        Path::new(BINDING),
+        &environment,
+        &directory.path().join("state"),
+    ));
     served.open("t1");
     webhook.wait_for(1);
     let (status, answer) = exchange(served.address, "POST", "/api/reset", None);
@@ -576,4 +599,85 @@ fn an_egress_on_a_memory_store_is_refused() {
         "the refusal names the event and the store: {stderr}"
     );
     assert!(webhook.received().is_empty());
+}
+
+/// The locker fixture of the ingress tests, whose `RentLocker` publishes `LockerRented` with the
+/// locker's `rent`, a `Decimal` (`story:command-input-decimal-text`).
+const LOCKER: &str = "crates/spindle-ingress/tests/fixtures/locker";
+const RENTED: &str = "locker.cabinet.LockerRented";
+
+/// The binding serving `RentLocker` at `POST /lockers`, written into `directory` with the locker
+/// specification's digest.
+fn locker_binding(directory: &Path) -> PathBuf {
+    let loaded = spindle_spec::load(&root().join(LOCKER)).expect("the locker fixture compiles");
+    let path = directory.join("locker-http.yaml");
+    std::fs::write(
+        &path,
+        format!(
+            "type: ess-http/1\nspecification:\n  system: locker\n  version: v1\n  source_digest: \
+             sha256:{}\nroutes:\n  - command: locker.cabinet.RentLocker\n    method: post\n    \
+             path: /lockers\n    outcomes:\n      rented: {{status: 201}}\n",
+            loaded.ir.source_digest()
+        ),
+    )
+    .expect("the binding is written");
+    path
+}
+
+#[test]
+fn a_decimal_field_is_posted_as_a_decimal_string() {
+    const LOCKER_ID: &str = "6f9619ff-8b86-4d01-b42d-00c04fc964ff";
+    let webhook = Webhook::start(200);
+    let directory = scratch();
+    let environment = environment(directory.path(), "sqlite", &webhook.url(), &[RENTED]);
+    let served = listening(run(
+        LOCKER,
+        &locker_binding(directory.path()),
+        &environment,
+        &directory.path().join("state"),
+    ));
+    let input: Value = serde_json::from_str(&format!(
+        r#"{{"locker_id": "{LOCKER_ID}", "code": "front door", "open": true, "rent": "12.50",
+            "since": "2026-11-25T10:00:00Z", "term": "PT30M",
+            "serial": "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "badge": "b-cd"}}"#
+    ))
+    .expect("the input is JSON");
+    let (status, answer) = exchange(served.address, "POST", "/lockers", Some(&input));
+    assert_eq!(status, 201, "{answer}");
+
+    let accepted = webhook.wait_for(1);
+    let body = &accepted[0];
+    assert_eq!(body["format"], "spindle-egress/2", "{body}");
+    assert_eq!(body["event"], RENTED, "{body}");
+    assert_eq!(
+        body["fields"],
+        json!({"locker_id": LOCKER_ID, "rent": "12.5"}),
+        "{body}"
+    );
+}
+
+/// Every place that names the egress body's format names `spindle-egress/2`, the format whose
+/// `fields` carry a `Decimal` as a decimal string, and none names `spindle-egress/1`.
+#[test]
+fn no_place_names_the_old_egress_format() {
+    let mut failed = Vec::new();
+    for path in [
+        "crates/spindle-docs/src/status.rs",
+        "README.md",
+        "crates/spindle-cli/src/egress.rs",
+        "crates/spindle-cli/src/cli.rs",
+        "website/docs/concepts/environment-and-admission.md",
+        "AGENTS.md",
+        "docs/design/spindle.md",
+    ] {
+        let text = std::fs::read_to_string(root().join(path))
+            .unwrap_or_else(|error| panic!("{path}: {error}"));
+        if text.contains("spindle-egress/1") {
+            failed.push(format!("{path} names spindle-egress/1"));
+        }
+        if !text.contains("spindle-egress/2") {
+            failed.push(format!("{path} does not name spindle-egress/2"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

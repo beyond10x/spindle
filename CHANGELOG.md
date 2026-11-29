@@ -48,6 +48,28 @@ are Spindle's releases.
   refused, as ESS's interpreter refuses it; under `any:`, `not:`, a quantifier or deeper nesting,
   and for a parameter left out or a `now` with no clock, the text is unchanged. The page on view
   filters names the `defined` guard.
+- **Breaking:** a `Decimal` is read and written on the wire as the decimal string ESS publishes
+  (`"12.50"`, ESS's grammar `^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`), as ESS's generated Go and
+  TypeScript clients read and write it. A command input admits the string at any depth (a
+  newtype, a `List` element, a `Map` value, a struct member, a union's payload) and still a JSON
+  number; the string is held as the number that text parses to, so the stored form, ranks,
+  identities and the conformance comparison, which keeps sending numbers, do not change. A
+  string outside the grammar (`"1e2"`, `"01.5"`, `".5"`) is refused `400` naming the field.
+  Departing from ESS's interpreter, which reads a `Decimal` as a number only. Every `Decimal`
+  spindle writes on HTTP is the string: view rows, plain and aggregate (an `avg` in Rust's
+  shortest round-trip spelling), a command's response, error fields and published payloads,
+  the console's event list and instance history, and the egress webhook's `fields`. The string
+  is the decimal text of the value, not the spelling sent: one text per binary64, the text
+  serde_json writes for that binary64 as a JSON number, as ESS's interpreter answers it
+  (`"12.50"` sent is `"12.5"`). An integral value carries `.0` whatever its spelling (`"100"`,
+  `100` and `1e2` are `"100.0"`, an aggregate's `13` is `"13.0"`), an integer no binary64
+  carries is the one it rounds to (`9007199254740993` is `"9007199254740992.0"`), and where the
+  text would hold an exponent it is ESS's exact text (`1e20` is `"100000000000000000000"`). A
+  header an outcome reads from a `Decimal` input carries the same text. Breaks a
+  client that read a `Decimal` from an answer as a JSON number, and every receiver of the egress
+  webhook: the body's format is now `spindle-egress/2`, its shape otherwise unchanged
+  (`story:command-input-decimal-text`).
+
 - CI's `macOS` job runs its test lanes with `task check:macos` under cargo-nextest instead of four
   `cargo test` lines, which killed no test and bounded no step: the tests `.config/nextest.toml`'s
   `macos` profile selects (the eight in-process packages, `spindle-cli`'s `admit::`, `conform::`,

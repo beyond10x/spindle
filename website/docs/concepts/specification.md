@@ -194,7 +194,8 @@ identity, and an aggregation beside a field read through a reference is refused.
 A computed field, `score_change: {type: Integer, expr: "score - coalesce(previous_score, score)"}`,
 answers what ESS's evaluator computes over the row's own fields, beside any field read through a
 reference. An absent optional operand, or a zero divisor outside
-`coalesce`, answers `null`. An `Integer` is answered as an integer, a `Decimal` as ESS writes it.
+`coalesce`, answers `null`. An `Integer` is answered as an integer, a `Decimal` as a decimal string,
+as ESS's published schema types it.
 A value ESS determines none of, such as an `Integer` past 64 bits, refuses the read.
 
 A paged view, `paging: {page: page, size: size, total: true}`, reads its page and its size from

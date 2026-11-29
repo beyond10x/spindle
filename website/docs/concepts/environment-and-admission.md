@@ -171,17 +171,24 @@ timeout_ms = 2000
 secret_env = "ORDERS_HOOK_TOKEN"
 ```
 
-Each request carries one event as `spindle-egress/1` JSON:
+Each request carries one event as `spindle-egress/2` JSON:
 
 ```json
-{"format": "spindle-egress/1", "event": "shop.order.OrderPlaced", "component": "shop",
+{"format": "spindle-egress/2", "event": "shop.order.OrderPlaced", "component": "shop",
  "log": 7311250318264215037, "position": 42, "fields": {"order_id": "o-1"}}
 ```
 
 `position` is the event's store position, its own place in the component's log; it rises with
 each event, the events of one write included. `log` is the id of that log: a reset that creates
 the store's SQLite file again starts a new log, whose positions start over, so `component`,
-`log` and `position` together name one event. `fields` are the event's fields as published.
+`log` and `position` together name one event. `fields` are the event's fields as published, a
+`Decimal` among them as a decimal string, as ESS's published schema types it. The string is the
+decimal text of the value, not the spelling sent: one text per binary64, the text serde_json
+writes for that binary64 as a JSON number, as ESS's interpreter answers it (`"12.50"` sent is
+`"12.5"`). An integral value carries `.0` whatever its spelling (`"100"`, `100` and `1e2` are
+`"100.0"`), and an integer no binary64 carries is the one it rounds to (`9007199254740993` is
+`"9007199254740992.0"`). Where that text would hold an exponent it is ESS's exact text instead
+(`1e20` is `"100000000000000000000"`).
 
 | Case | What happens |
 |---|---|

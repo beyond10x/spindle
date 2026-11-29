@@ -111,6 +111,7 @@ pub use surface::{
     Caller, CallerToken, Limits, Queried, Resolved, Route, Surface, SurfaceError, Unfixed,
     Unserved, Unverified, Variable,
 };
+pub use wire::decimals;
 
 /// The `ingress.network` implementation this crate serves: HTTP on the loopback address.
 pub const HTTP_LOOPBACK: &str = "http-loopback";

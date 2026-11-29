@@ -85,12 +85,14 @@ mod adversary_w33_u4;
 mod adversary_w39_u3_postgres;
 #[cfg(feature = "postgres")]
 mod adversary_w40_u1_postgres;
+mod adversary_w49_u5;
 #[cfg(feature = "sqlite")]
 mod affects_each;
 mod before_row;
 mod caller;
 mod creation_takes_unknown_row;
 mod decimal_identity;
+mod decimal_text;
 #[cfg(feature = "sqlite")]
 mod deletes;
 #[cfg(feature = "sqlite")]

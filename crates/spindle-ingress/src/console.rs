@@ -129,7 +129,8 @@ pub fn model(ir: &EssIr) -> String {
 /// stores that committed them ([`Host::published`]); `500` naming why where a store cannot be
 /// read.
 pub fn events(host: &mut Host) -> Answer {
-    answered(host.published())
+    let published = host.published();
+    answered(host.ir(), published)
 }
 
 /// What `GET /api/events` answers, read beside the host's thread through its `reader`, as
@@ -137,7 +138,7 @@ pub fn events(host: &mut Host) -> Answer {
 /// ([`Reader::stopped_by`]), as a listener's is once the run is stopping, answers `503` for a
 /// read it cut off while that read waited for the store; a read that completes answers normally.
 pub fn events_read(reader: &Reader) -> Answer {
-    answered(reader.published())
+    answered(reader.ir(), reader.published())
 }
 
 /// How many events a range of `GET /api/events` answers where its query names no `limit`.
@@ -179,8 +180,14 @@ enum Start {
 pub fn events_queried(host: &mut Host, query: &str) -> Answer {
     match ranged(query) {
         Ok(None) => events(host),
-        Ok(Some((Start::After(after), limit))) => paged(host.published_after(&after, limit)),
-        Ok(Some((Start::Head, _))) => paged(host.published_head().map(headed)),
+        Ok(Some((Start::After(after), limit))) => {
+            let page = host.published_after(&after, limit);
+            paged(host.ir(), page)
+        }
+        Ok(Some((Start::Head, _))) => {
+            let page = host.published_head().map(headed);
+            paged(host.ir(), page)
+        }
         Err(why) => Answer::refusal(400, why),
     }
 }
@@ -191,8 +198,10 @@ pub fn events_queried(host: &mut Host, query: &str) -> Answer {
 pub fn events_read_queried(reader: &Reader, query: &str) -> Answer {
     match ranged(query) {
         Ok(None) => events_read(reader),
-        Ok(Some((Start::After(after), limit))) => paged(reader.published_after(&after, limit)),
-        Ok(Some((Start::Head, _))) => paged(reader.published_head().map(headed)),
+        Ok(Some((Start::After(after), limit))) => {
+            paged(reader.ir(), reader.published_after(&after, limit))
+        }
+        Ok(Some((Start::Head, _))) => paged(reader.ir(), reader.published_head().map(headed)),
         Err(why) => Answer::refusal(400, why),
     }
 }
@@ -294,7 +303,8 @@ struct Asked {
 pub fn history_queried(host: &mut Host, query: &str) -> Answer {
     match history_asked(host.ir(), query) {
         Ok(asked) => {
-            historied(host.history(&asked.entity, &asked.identity, &asked.after, asked.limit))
+            let history = host.history(&asked.entity, &asked.identity, &asked.after, asked.limit);
+            historied(host.ir(), history)
         }
         Err(why) => Answer::refusal(400, why),
     }
@@ -305,9 +315,10 @@ pub fn history_queried(host: &mut Host, query: &str) -> Answer {
 /// while it waited, as [`events_read`] says.
 pub fn history_read_queried(reader: &Reader, query: &str) -> Answer {
     match history_asked(reader.ir(), query) {
-        Ok(asked) => {
-            historied(reader.history(&asked.entity, &asked.identity, &asked.after, asked.limit))
-        }
+        Ok(asked) => historied(
+            reader.ir(),
+            reader.history(&asked.entity, &asked.identity, &asked.after, asked.limit),
+        ),
         Err(why) => Answer::refusal(400, why),
     }
 }
@@ -416,12 +427,16 @@ fn stopping() -> Answer {
 
 /// `200` with `{"events": [...], "next": <cursor>}` for `history`; `400` for an entity the model
 /// does not declare, `500` naming why a store could not be read.
-fn historied(history: Result<History, HostError>) -> Answer {
+fn historied(ir: &EssIr, history: Result<History, HostError>) -> Answer {
     match history {
         Ok(history) => Answer {
             status: 200,
             body: Some(json!({
-                "events": history.events.iter().map(revision).collect::<Vec<_>>(),
+                "events": history
+                    .events
+                    .iter()
+                    .map(|event| revision(ir, event))
+                    .collect::<Vec<_>>(),
                 "next": history.next.to_string(),
             })),
             headers: Vec::new(),
@@ -440,8 +455,9 @@ fn historied(history: Result<History, HostError>) -> Answer {
 /// `null`), `caller` (`{"actor", "attributes", "request"}`: the caller of the request or seed
 /// entry that caused it, for a binding's command that of the command whose event the binding
 /// carried; `null` where none is known), `cause` (what caused it, [`spindle_kernel::Provenance`]
-/// as stored, or `null`), `event` and `payload`.
-fn revision(revision: &Revision) -> Value {
+/// as stored, or `null`), `event` and `payload`, each `Decimal` in it the decimal string ESS
+/// publishes ([`crate::wire::payload`]).
+fn revision(ir: &EssIr, revision: &Revision) -> Value {
     let caller = revision
         .cause
         .as_ref()
@@ -461,16 +477,16 @@ fn revision(revision: &Revision) -> Value {
         "caller": caller,
         "cause": revision.cause,
         "event": revision.event.name,
-        "payload": revision.event.payload,
+        "payload": crate::wire::payload(ir, &revision.event.name, &revision.event.payload),
     })
 }
 
 /// `200` with `{"events": [...], "next": <cursor>}` for `page`; `400` for a cursor of another
 /// run's components, `500` naming why a store could not be read.
-fn paged(page: Result<Page, HostError>) -> Answer {
+fn paged(ir: &EssIr, page: Result<Page, HostError>) -> Answer {
     match page {
         Ok(page) => {
-            let mut answer = listed(&page.events);
+            let mut answer = listed(ir, &page.events);
             if let Some(Value::Object(body)) = &mut answer.body {
                 body.insert("next".to_owned(), Value::String(page.next.to_string()));
             }
@@ -484,9 +500,9 @@ fn paged(page: Result<Page, HostError>) -> Answer {
     }
 }
 
-fn answered(published: Result<Vec<Published>, HostError>) -> Answer {
+fn answered(ir: &EssIr, published: Result<Vec<Published>, HostError>) -> Answer {
     match published {
-        Ok(published) => listed(&published),
+        Ok(published) => listed(ir, &published),
         Err(HostError::ReadStopped) => stopping(),
         Err(error) => Answer::refusal(500, error.to_string()),
     }
@@ -495,8 +511,9 @@ fn answered(published: Result<Vec<Published>, HostError>) -> Answer {
 /// `200` with `{"events": [...]}`, each of `published` in order as `{"component", "command",
 /// "at", "event", "payload"}`: `at` its command's time, RFC 3339 in UTC to the millisecond, as
 /// `GET /api/history` writes it ([`Published::at`]), or `null` for an event its store holds no
-/// command for.
-fn listed(published: &[Published]) -> Answer {
+/// command for; each `Decimal` of `payload` the decimal string ESS publishes
+/// ([`crate::wire::payload`]).
+fn listed(ir: &EssIr, published: &[Published]) -> Answer {
     let events = published
         .iter()
         .map(|published| {
@@ -505,7 +522,7 @@ fn listed(published: &[Published]) -> Answer {
                 "command": published.command,
                 "at": published.at,
                 "event": published.event.name,
-                "payload": published.event.payload,
+                "payload": crate::wire::payload(ir, &published.event.name, &published.event.payload),
             })
         })
         .collect::<Vec<_>>();

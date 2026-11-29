@@ -807,7 +807,12 @@ fn envelope(
         Value::Array(
             emitted
                 .iter()
-                .map(|event| json!({"event": event.name, "payload": event.payload}))
+                .map(|event| {
+                    json!({
+                        "event": event.name,
+                        "payload": crate::wire::payload(ir, &event.name, &event.payload),
+                    })
+                })
                 .collect(),
         ),
     );
@@ -859,7 +864,11 @@ fn declared_headers(
     let carried = refusal.filter(|refusal| !refusal.unknown_instance);
     let read = |source: &AnswerSource| -> Option<String> {
         match source {
-            AnswerSource::Input(field) => given.get(field).and_then(scalar_text),
+            AnswerSource::Input(field) => given
+                .get(field)
+                .map(|given| written.input(field, given))
+                .as_ref()
+                .and_then(scalar_text),
             AnswerSource::Response(field) => response
                 .and_then(|response| response.get(field))
                 .map(|held| written.field(field, held))
@@ -1115,6 +1124,17 @@ impl<'ir> Written<'ir> {
             .map_or_else(
                 || held.clone(),
                 |declared| crate::wire::value(self.ir, &declared.type_ref, held),
+            )
+    }
+
+    /// The value `given` of the command's input field `field` as the request sent it, with a
+    /// `Decimal` written as the text of the value the kernel holds ([`crate::wire::input`]).
+    fn input(&self, field: &str, given: &Value) -> Value {
+        self.command
+            .and_then(|command| command.input.iter().find(|declared| declared.name == field))
+            .map_or_else(
+                || given.clone(),
+                |declared| crate::wire::input(self.ir, &declared.type_ref, given),
             )
     }
 }

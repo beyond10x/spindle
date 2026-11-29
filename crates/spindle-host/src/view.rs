@@ -1430,7 +1430,9 @@ pub(crate) fn aggregate(
 
 /// `row`, one row of an aggregate view as ESS values, as JSON: a number ESS spells as an integer
 /// (a `count`, an `Integer` `sum`, an integral `Decimal`) as that integer, any other value as ESS
-/// writes it ([`Node`]'s serialisation, a `Decimal` as its binary64, as the kernel writes one).
+/// writes it ([`Node`]'s serialisation, a `Decimal` as its binary64, as the kernel writes one); the
+/// ingress writes a `Decimal` of the answer as the decimal string ESS publishes
+/// (`spindle_ingress`'s `wire::value`).
 /// Every field is answered, an absent one (an `avg` over no value, an `Optional` group key the
 /// group's rows hold nothing for) as `null`, as ESS's interpreter writes an aggregate row whatever
 /// the field's presence (`ess-conformance` `src/interpret/views.rs:393` and `:429` at ESS 0.92.0)

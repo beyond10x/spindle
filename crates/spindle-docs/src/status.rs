@@ -417,6 +417,13 @@ pub const CAPABILITIES: &[Capability] = &[
     ),
     shipped(
         "Execution",
+        "Decimals on the wire",
+        "A command input takes a Decimal as a decimal string, as ESS's published schema types it (\"12.50\"), at any depth, and still as a JSON number; the string is held as the number that text parses to, and a string outside ESS's decimal grammar is refused 400 naming the field. Every Decimal spindle writes on HTTP is answered as a decimal string: view rows, plain and aggregate, a command's response, error fields and published payloads, the console's event list and instance history, and the egress webhook's fields; the string is the decimal text of the value, not the spelling sent: one text per binary64 (\"12.50\" sent is \"12.5\"), an integral value with .0 whatever its spelling (\"100\", 100 and 1e2 are \"100.0\").",
+        "/docs/concepts/specification",
+        "crates/spindle-ingress/tests/spindle-ingress/decimal_wire.rs::a_view_row_answers_a_decimal_as_a_decimal_string",
+    ),
+    shipped(
+        "Execution",
         "View answer forms",
         "A view an ess-http/1 binding answers with body: array, body: single or either under one member, {<member>: array} or {<member>: single}, answers its rows bare, its first row bare, or the same as the one member of an object, as ess generate --kind openapi publishes it; a single view holding no row answers its empty status and body, unwrapped.",
         "/docs/concepts/capabilities",
@@ -516,7 +523,7 @@ pub const CAPABILITIES: &[Capability] = &[
     shipped(
         "Execution",
         "Published events posted to a webhook",
-        "An environment's [egress] table binds a published event to an [http.<name>] call with method POST; a served run posts each such event there as one spindle-egress/1 JSON body (format, event, component, log, position, fields; component, log and position name one event, the log another once a reset created the store's file again), at least once and in commit order per component store. A post that fails or is answered anything but 2xx is sent again after a pause that doubles up to 5 s, the component's later events waiting for it. The position up to which the call answered 2xx is kept in the component's own store, SQLite or PostgreSQL, as no published event, and a restart posts the events after it. An egress naming an event no component publishes, or one a component kept in memory publishes, exits 3 before listening.",
+        "An environment's [egress] table binds a published event to an [http.<name>] call with method POST; a served run posts each such event there as one spindle-egress/2 JSON body (format, event, component, log, position, fields; component, log and position name one event, the log another once a reset created the store's file again), at least once and in commit order per component store. A post that fails or is answered anything but 2xx is sent again after a pause that doubles up to 5 s, the component's later events waiting for it. The position up to which the call answered 2xx is kept in the component's own store, SQLite or PostgreSQL, as no published event, and a restart posts the events after it. An egress naming an event no component publishes, or one a component kept in memory publishes, exits 3 before listening.",
         "/docs/concepts/environment-and-admission#published-events-posted-to-a-webhook",
         "crates/spindle-cli/tests/spindle-cli/egress.rs::a_posted_event_is_not_posted_again_after_a_restart",
     ),

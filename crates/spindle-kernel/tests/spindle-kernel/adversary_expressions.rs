@@ -186,7 +186,8 @@ fn step(meter: &str, span: &str) -> (&'static str, Value) {
 }
 
 /// Odd values a caller sends: an Integer written as a JSON float, Decimals binary64 does not
-/// carry, a leap second, offsets and a lowercase `t`/`z`, durations in other ISO forms, a chain
+/// carry, a Decimal string outside ESS's decimal grammar (one inside it is the kernel's stated
+/// departure from the interpreter, `decimal_text`), a leap second, offsets and a lowercase `t`/`z`, durations in other ISO forms, a chain
 /// of `coalesce` over absent and `null`, a member of an absent or present struct input, a
 /// negative quotient rounded half-even on a tie, and an Integer whose product passes `i64` only
 /// before the subtraction brings it back.
@@ -202,7 +203,7 @@ fn odd_steps() -> Vec<(&'static str, Value)> {
         json!({"n": 1e20}),
         json!({"n": -0.0}),
         json!({"d": 1e300}),
-        json!({"d": "0.10"}),
+        json!({"d": "0.1x"}),
         json!({"d": 0.300_000_000_000_000_04}),
         json!({"d": 1e-7}),
         json!({"d": -0.0}),

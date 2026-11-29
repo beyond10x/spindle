@@ -11,9 +11,9 @@
 //!
 //! The fixture `tests/fixtures/locker` declares one component, `locker`, reached over the network:
 //! `RentLocker` creates a locker holding one value of each such type, `TouchLocker` sets them all,
-//! `AllLockers` lists the lockers, and one view per type lists those holding the value given. The
-//! views leave out `rent`, a `Decimal`: Spindle writes one as a JSON number where ESS publishes a
-//! decimal string (`story:command-input-decimal-text`), which the projected schema would refuse.
+//! `AllLockers` lists the lockers, and one view per type lists those holding the value given. A
+//! view answers `rent`, a `Decimal`, as the decimal string ESS publishes
+//! (`story:command-input-decimal-text`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -36,7 +36,7 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
-fn ir() -> EssIr {
+pub(super) fn ir() -> EssIr {
     spindle_spec::load(&fixtures().join("locker"))
         .expect("the locker fixture compiles")
         .ir
@@ -81,11 +81,11 @@ routes:
     ess_gen::http::Binding::new(http).map_err(|refused| format!("not servable: {refused}"))
 }
 
-fn binding(ir: &EssIr, routes: &str) -> ess_gen::http::Binding {
+pub(super) fn binding(ir: &EssIr, routes: &str) -> ess_gen::http::Binding {
     compiled(ir, routes).unwrap_or_else(|refused| panic!("ESS refuses the binding: {refused}"))
 }
 
-fn surface(ir: &EssIr, binding: &ess_gen::http::Binding) -> Surface {
+pub(super) fn surface(ir: &EssIr, binding: &ess_gen::http::Binding) -> Surface {
     Surface::new(ir, &[COMPONENT.to_owned()], Some(binding))
         .unwrap_or_else(|refused| panic!("the locker surface is served: {refused}"))
 }
@@ -100,7 +100,7 @@ fn not_served(surface: &Surface, operation: &str) -> Option<String> {
         .not_served()
 }
 
-fn host(ir: &EssIr, state: &Path) -> Host {
+pub(super) fn host(ir: &EssIr, state: &Path) -> Host {
     Host::new(
         ir.clone(),
         &in_memory(),
@@ -110,7 +110,7 @@ fn host(ir: &EssIr, state: &Path) -> Host {
     .expect("the host admits the locker")
 }
 
-fn send(
+pub(super) fn send(
     surface: &Surface,
     host: &mut Host,
     method: &str,
@@ -134,16 +134,16 @@ fn send(
     .response
 }
 
-fn parsed(response: &Response) -> Value {
+pub(super) fn parsed(response: &Response) -> Value {
     serde_json::from_str(&response.body)
         .unwrap_or_else(|error| panic!("{} is not JSON: {error}", response.body))
 }
 
 /// The `OpenAPI` document ESS projects for the component with the binding.
-struct Contract(Value);
+pub(super) struct Contract(Value);
 
 impl Contract {
-    fn of(ir: &EssIr, binding: &ess_gen::http::Binding) -> Self {
+    pub(super) fn of(ir: &EssIr, binding: &ess_gen::http::Binding) -> Self {
         let component = ir
             .components()
             .values()
@@ -155,7 +155,7 @@ impl Contract {
 
     /// Fails unless `body` validates against the JSON schema the contract declares for the
     /// operation `id` under `status`.
-    fn validate(&self, id: &str, status: u16, body: &Value) {
+    pub(super) fn validate(&self, id: &str, status: u16, body: &Value) {
         let paths = self.0["paths"].as_object().expect("the document has paths");
         let schema = paths
             .values()
@@ -332,7 +332,7 @@ fn carried() -> Vec<Carried> {
             field: "rent",
             view: "locker.cabinet.LockersByRent",
             segment: "7.25",
-            value: json!(7.25),
+            value: json!("7.25"),
             refused: Some("cheap"),
         },
         Carried {
@@ -418,13 +418,10 @@ fn a_path_variable_of_each_admitted_type_is_read_as_the_type() {
         if found.status == 200 {
             let body = parsed(&found);
             contract.validate(case.view, 200, &body);
-            // `rent` is no view field: the view filtering on it finds the locker only when the
-            // touch stored the value the segment spells.
             let row = &body["rows"][0];
             if body["rows"].as_array().map(Vec::len) != Some(1)
                 || row["locker_id"] != FIRST
-                || (row.get(field).is_some() && row[field] != case.value)
-                || (row.get(field).is_none() && field != "rent")
+                || row[field] != case.value
             {
                 failed.push(format!(
                     "{field}: GET /by/{} answered {body}, not the locker holding {}",

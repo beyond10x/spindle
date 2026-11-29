@@ -36,13 +36,57 @@ pub(crate) fn validate(ir: &EssIr, kind: &ResolvedTypeRef, value: &Value) -> Res
 /// An `Integer` that is not an integral number within `i64`: one ESS does not admit
 /// (`Number::is_integral` is `as_i64`), so none reaches here from an admitted value.
 pub(crate) fn integers(ir: &EssIr, kind: &ResolvedTypeRef, value: &Value) -> Result<Value, String> {
-    integral(ir, kind, value, 0)
+    let integer = |value: &Value| {
+        serde_json::from_value::<Number>(value.clone())
+            .ok()
+            .and_then(Number::as_i64)
+            .map(Value::from)
+            .ok_or_else(|| format!("{value} is not an Integer within 64 bits"))
+    };
+    retyped(ir, kind, value, Primitive::Integer, &integer, 0)
 }
 
-fn integral(
+/// `value`, of `kind`, with every string the model types `Decimal` that is a decimal in the
+/// grammar ESS publishes for one ([`decimal_text`]) held as the JSON number that text parses to
+/// (`"1.50"` as the binary64 `1.5`, as ESS's interpreter holds `1.50`), through the shapes [`integers`] walks. ESS's published schema types a
+/// `Decimal` as that string and its generated clients send one, while ESS's interpreter reads a
+/// `Decimal` as a number only (`Primitive::admits`), so the kernel reads the string before it
+/// checks the input ([`validate`]) and holds the number ESS reads. Everything else is held as
+/// written, a string the grammar refuses among it, which the check then refuses; so is the whole
+/// value where its type nests deeper than [`MAX_TYPE_DEPTH`], which the check refuses too.
+pub(crate) fn decimals(ir: &EssIr, kind: &ResolvedTypeRef, value: &Value) -> Value {
+    let decimal = |value: &Value| {
+        Ok(match value {
+            Value::String(text) if decimal_text(text) => {
+                serde_json::from_str(text).unwrap_or_else(|_| value.clone())
+            }
+            _ => value.clone(),
+        })
+    };
+    retyped(ir, kind, value, Primitive::Decimal, &decimal, 0).unwrap_or_else(|_| value.clone())
+}
+
+/// Whether `text` is a decimal as ESS publishes one: `ess-gen`'s `DECIMAL_PATTERN`,
+/// `^-?(0|[1-9][0-9]*)(\.[0-9]+)?$` (no exponent, no leading zero, no bare point).
+fn decimal_text(text: &str) -> bool {
+    let unsigned = text.strip_prefix('-').unwrap_or(text);
+    let (whole, fraction) = match unsigned.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (unsigned, None),
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    digits(whole) && (whole == "0" || !whole.starts_with('0')) && fraction.is_none_or(digits)
+}
+
+/// `value`, of `kind`, with every value at a position the model types `primitive` (through
+/// `Optional` and newtypes, [`EssIr::literal_primitive`]) written by `leaf`: through `List`
+/// elements, `Map` values, struct members and a union's payload. `null` is held as `null`.
+fn retyped(
     ir: &EssIr,
     kind: &ResolvedTypeRef,
     value: &Value,
+    primitive: Primitive,
+    leaf: &dyn Fn(&Value) -> Result<Value, String>,
     depth: usize,
 ) -> Result<Value, String> {
     if depth > MAX_TYPE_DEPTH {
@@ -51,14 +95,11 @@ fn integral(
     if value.is_null() {
         return Ok(Value::Null);
     }
-    if ir.literal_primitive(kind) == Some(Primitive::Integer) {
-        return serde_json::from_value::<Number>(value.clone())
-            .ok()
-            .and_then(Number::as_i64)
-            .map(Value::from)
-            .ok_or_else(|| format!("{value} is not an Integer within 64 bits"));
+    if ir.literal_primitive(kind) == Some(primitive) {
+        return leaf(value);
     }
-    let nested = |of: &ResolvedTypeRef, value: &Value| integral(ir, of, value, depth + 1);
+    let nested =
+        |of: &ResolvedTypeRef, value: &Value| retyped(ir, of, value, primitive, leaf, depth + 1);
     match (kind.required(), value) {
         (ResolvedTypeRef::List { of }, Value::Array(elements)) => elements
             .iter()
