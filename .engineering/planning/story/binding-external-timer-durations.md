@@ -60,7 +60,7 @@ scope:
   path: ess/domains/observe.yaml
 - confidence: cited
   path: ess/fixtures/observe/metrics/families.json
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T10:52:44Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-29T10:52:45Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":8}}}
@@ -107,15 +107,17 @@ Decided when planned (wave 44, against 77d4de07a):
   accepts, and `binding.<binding>.tick_lag_us` for each periodic binding it accepts
   (`crates/spindle-telemetry/src/catalogue.rs`). They are written as
   `spindle_binding_delivery_duration_seconds` (level `binding`) and
-  `spindle_timer_tick_lag_seconds` (level `timer`), labelled `component`, `domain` (the domain
-  that declares the binding), `kind` (`binding`) and `name` (the binding's name), read from the
+  `spindle_timer_tick_lag_seconds` (level `timer`), labelled `component`, `domain` (the domain of
+  the command the binding invokes; an ESS binding declares no domain of its own), `kind`
+  (`binding`) and `name` (the binding's name), read from the
   model as the view histograms read theirs (`metrics.rs:979-995`). Being catalogue-fed, they reach
   the control process of `deploy` through `framed` (`story:control-process-metrics` D12), with
   `placement` appended, and its `FRAMED_FAMILIES`
   (`crates/spindle-control/tests/spindle-control/control.rs:838`) goes from 15 to 17.
 - D5: the external answer histogram, `spindle_external_answer_duration_seconds` (level
   `external`), is labelled `component`, `domain` (the command's domain), `kind` (`external`),
-  `name` (the command's name) and `source` (`world`, `file`, `default`, `call`, `unanswered`, the
+  `name` (the external cause, `<command>/<outcome>`, as the topology and `MetricLabel` name it;
+  one series per cause and source) and `source` (`world`, `file`, `default`, `call`, `unanswered`, the
   values of `spindle.observe.AnswerSource`). It is timed around the observed decider's whole
   answer (`crates/spindle-cli/src/decisions.rs:59-84`, the call included) and written by the
   served run beside `spindle_external_causes_total` (`metrics.rs:765-771`). Its `source` is not in
