@@ -6,7 +6,7 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, anyhow};
 use ess_compiler::ir::{ResolvedBody, ResolvedTypeRef};
 use ess_domain::types::Primitive;
 use serde_json::{Map, Value};
@@ -70,41 +70,52 @@ pub(crate) fn starts_bindings(mode: Mode) -> bool {
     matches!(mode, Mode::Served | Mode::Component)
 }
 
-/// Why a periodic binding has no host context: the field that has no value, and the variable it
-/// is read from.
+/// Why a periodic binding has no host context: each of its fields that has no value, in the order
+/// the binding declares them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Missing {
     /// The binding.
     pub binding: String,
-    /// The host context field without a value.
+    /// Each host context field without a value; never empty.
+    pub fields: Vec<Unset>,
+}
+
+/// One host context field without a value, and the variable it is read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Unset {
+    /// The host context field.
     pub field: String,
     /// The variable it is read from.
     pub variable: String,
-    /// Where the variable is set but does not parse by the field's type: why.
+    /// Where the variable is set but is no value of the field's type: why.
     pub unparsed: Option<String>,
 }
 
 impl fmt::Display for Missing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            binding,
-            field,
-            variable,
-            unparsed,
-        } = self;
-        let setting = setting(field);
-        match unparsed {
-            None => write!(
-                f,
-                "periodic binding {binding} is not started: its host context field {field} has no \
-                 value; give it in the setting {setting} ({variable})"
-            ),
-            Some(why) => write!(
-                f,
-                "periodic binding {binding} is not started: its host context field {field}, read \
-                 from the setting {setting} ({variable}), {why}"
-            ),
+        write!(f, "periodic binding {} is not started:", self.binding)?;
+        for (at, unset) in self.fields.iter().enumerate() {
+            let Unset {
+                field,
+                variable,
+                unparsed,
+            } = unset;
+            let setting = setting(field);
+            let between = if at == 0 { " " } else { "; " };
+            match unparsed {
+                None => write!(
+                    f,
+                    "{between}its host context field {field} has no value, give it in the setting \
+                     {setting} ({variable})"
+                )?,
+                Some(why) => write!(
+                    f,
+                    "{between}its host context field {field}, read from the setting {setting} \
+                     ({variable}), {why}"
+                )?,
+            }
         }
+        Ok(())
     }
 }
 
@@ -113,8 +124,8 @@ pub(crate) type Context = Map<String, Value>;
 
 /// The host context of each periodic binding of `ir`, by binding, in name order: one JSON object
 /// of its fields, each read through `lookup` from its variable ([`variable`]) and parsed by its
-/// type ([`field_value`]), or the first field that has no value or does not parse. An empty value
-/// counts as none.
+/// type ([`field_value`]), or every field that has no value or no value of its type. An empty
+/// value counts as none.
 pub(crate) fn contexts(
     ir: &EssIr,
     lookup: impl Fn(&str) -> Option<String>,
@@ -125,41 +136,56 @@ pub(crate) fn contexts(
             let periodic = binding.cause.periodic()?;
             let name = binding.name.as_str().to_owned();
             let mut context = Map::new();
+            let mut unset = Vec::new();
             for field in &periodic.context {
                 let variable = variable(&field.name);
-                let missing = |unparsed| Missing {
-                    binding: name.clone(),
+                let unparsed = match lookup(&variable).filter(|raw| !raw.is_empty()) {
+                    None => None,
+                    Some(raw) => match field_value(ir, &field.type_ref, &raw) {
+                        Ok(value) => {
+                            context.insert(field.name.clone(), value);
+                            continue;
+                        }
+                        Err(error) => Some(format!("{error:#}")),
+                    },
+                };
+                unset.push(Unset {
                     field: field.name.clone(),
-                    variable: variable.clone(),
+                    variable,
                     unparsed,
-                };
-                let Some(raw) = lookup(&variable).filter(|raw| !raw.is_empty()) else {
-                    return Some((name.clone(), Err(missing(None))));
-                };
-                match field_value(ir, &field.type_ref, &raw) {
-                    Ok(value) => {
-                        context.insert(field.name.clone(), value);
-                    }
-                    Err(error) => {
-                        return Some((name.clone(), Err(missing(Some(format!("{error:#}"))))));
-                    }
-                }
+                });
             }
-            Some((name, Ok(context)))
+            let context = if unset.is_empty() {
+                Ok(context)
+            } else {
+                Err(Missing {
+                    binding: name.clone(),
+                    fields: unset,
+                })
+            };
+            Some((name, context))
         })
         .collect()
 }
 
 /// The value of one host context field of type `type_ref` given as `raw`: the text as given where
-/// the type is `String` underneath `Optional` and every newtype, else `raw` parsed as JSON.
+/// the type is `String` underneath `Optional` and every newtype, else `raw` parsed as JSON; either
+/// one a value of `type_ref` as the kernel checks every command input ([`spindle_kernel::admits`]:
+/// each primitive, a newtype's prefix, alphabet and invariants, an enum's variants, a struct's
+/// members).
 ///
 /// # Errors
-/// `raw` that does not parse as JSON, for a field whose type is not `String`.
+/// `raw` that does not parse as JSON, for a field whose type is not `String`, and a value that is
+/// not one of `type_ref`, naming the type.
 pub(crate) fn field_value(ir: &EssIr, type_ref: &ResolvedTypeRef, raw: &str) -> Result<Value> {
-    if base(ir, type_ref) == Some(Primitive::String) {
-        return Ok(Value::String(raw.to_owned()));
-    }
-    serde_json::from_str(raw).context("does not parse as JSON")
+    let value = if base(ir, type_ref) == Some(Primitive::String) {
+        Value::String(raw.to_owned())
+    } else {
+        serde_json::from_str(raw).context("does not parse as JSON")?
+    };
+    spindle_kernel::admits(ir, type_ref, &value)
+        .map_err(|why| anyhow!("is not a value of its type {type_ref}: {why}"))?;
+    Ok(value)
 }
 
 /// The primitive `type_ref` is underneath `Optional` and every newtype; `None` for an enum, a
@@ -274,7 +300,7 @@ mod tests {
     use ess_domain::types::Primitive;
     use serde_json::json;
 
-    use super::{Mode, contexts, field_value, starts_bindings, wait};
+    use super::{Mode, Unset, contexts, field_value, starts_bindings, wait};
 
     const VARIABLE: &str = "SPINDLE_SETTING_HOST_CONTEXT_MATCH_ID";
 
@@ -321,8 +347,14 @@ mod tests {
             assert_eq!(binding, "tick");
             let missing = context.as_ref().expect_err("no value, no context");
             assert_eq!(missing.binding, "tick");
-            assert_eq!(missing.field, "match_id");
-            assert_eq!(missing.variable, VARIABLE);
+            assert_eq!(
+                missing.fields,
+                [Unset {
+                    field: "match_id".to_owned(),
+                    variable: VARIABLE.to_owned(),
+                    unparsed: None,
+                }]
+            );
             let line = missing.to_string();
             for named in ["tick", "match_id", VARIABLE] {
                 assert!(line.contains(named), "{line:?} names {named}");
@@ -372,6 +404,76 @@ mod tests {
         );
     }
 
+    /// D1 against every primitive of the IR: a value parses only where it is one of the field's
+    /// type, and one that is not names the type. The match has no wildcard arm, so a primitive
+    /// added to the IR does not build until it is given its values here.
+    #[test]
+    fn each_primitive_takes_only_its_values() {
+        let ir = rally();
+        for &primitive in Primitive::ALL {
+            let (taken, refused): (&[&str], &[&str]) = match primitive {
+                Primitive::String => (&["m1", "3", "true", "\"m1\"", "{}"], &[]),
+                Primitive::Boolean => (&["true", "false"], &["1", "\"true\"", "yes", "{}"]),
+                Primitive::Integer => (&["3", "-4", "3.0"], &["3.5", "\"3\"", "true", "{}"]),
+                Primitive::Decimal => (&["3.5", "3"], &["\"3.5\"", "true", "{}", "3,5"]),
+                Primitive::Binary64 => (&["3.5", "-0.0", "3"], &["\"3.5\"", "true", "{}"]),
+                Primitive::Timestamp => (&["\"2026-02-01T00:00:00Z\""], &["3", "true", "{}"]),
+                Primitive::Duration => (&["\"PT1S\""], &["1", "true", "{}"]),
+                Primitive::Uuid => (
+                    &["\"123e4567-e89b-42d3-a456-426614174000\""],
+                    &["\"not-a-uuid\"", "3", "{}"],
+                ),
+                Primitive::Bytes => (&["\"aGk=\""], &["\"%%\"", "3", "{}"]),
+                Primitive::Json => (&["{}", "3", "\"m1\"", "[true]"], &["not json", "{"]),
+            };
+            let type_ref = ResolvedTypeRef::Primitive { name: primitive };
+            for raw in taken {
+                assert!(
+                    field_value(&ir, &type_ref, raw).is_ok(),
+                    "{raw} is a {primitive}: {:?}",
+                    field_value(&ir, &type_ref, raw)
+                );
+            }
+            for raw in refused {
+                let error = field_value(&ir, &type_ref, raw)
+                    .expect_err(&format!("{raw} is no {primitive}"));
+                let said = format!("{error:#}");
+                assert!(
+                    said.contains("does not parse as JSON")
+                        || said.contains(&format!("is not a value of its type {primitive}")),
+                    "{said:?} names the parse or the type"
+                );
+            }
+        }
+    }
+
+    /// D1, D2: a value of the wrong type is a missing field, its line naming the field's type.
+    #[test]
+    fn a_value_of_another_type_is_named_with_the_type() {
+        let ir = spindle_spec::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/adversary-w46-u1"),
+        )
+        .expect("the fixture compiles")
+        .ir;
+        let given = contexts(&ir, |variable| match variable {
+            "SPINDLE_SETTING_HOST_CONTEXT_TAG" => Some("m1".to_owned()),
+            "SPINDLE_SETTING_HOST_CONTEXT_COUNT" => Some("true".to_owned()),
+            _ => None,
+        });
+        let missing = given[0].1.as_ref().expect_err("true is no Count");
+        assert_eq!(missing.fields.len(), 1, "{missing:?}");
+        assert_eq!(missing.fields[0].field, "count");
+        let line = missing.to_string();
+        for named in [
+            "pulse",
+            "count",
+            "SPINDLE_SETTING_HOST_CONTEXT_COUNT",
+            "beat.clock.Count",
+        ] {
+            assert!(line.contains(named), "{line:?} names {named}");
+        }
+    }
+
     /// D3: the wait is the smaller of the poll and the time to the next deadline, and zero once
     /// the deadline has passed.
     #[test]
@@ -418,7 +520,7 @@ mod tests {
         use ess_compiler::ir::ResolvedTypeRef;
         use serde_json::json;
 
-        use super::super::{contexts, field_value, wait};
+        use super::super::{Unset, contexts, field_value, wait};
 
         const TAG: &str = "SPINDLE_SETTING_HOST_CONTEXT_TAG";
         const COUNT: &str = "SPINDLE_SETTING_HOST_CONTEXT_COUNT";
@@ -505,7 +607,7 @@ mod tests {
                 assert!(
                     said.contains(variable),
                     "{field} has no setting either, yet the line names only {:?}: {said:?}",
-                    missing.field
+                    missing.fields
                 );
             }
         }
@@ -516,8 +618,14 @@ mod tests {
             let ir = fixture();
             let given = contexts(&ir, |variable| (variable == TAG).then(|| "m1".to_owned()));
             let missing = given[0].1.as_ref().expect_err("count has no setting");
-            assert_eq!(missing.field, "count");
-            assert_eq!(missing.variable, COUNT);
+            assert_eq!(
+                missing.fields,
+                [Unset {
+                    field: "count".to_owned(),
+                    variable: COUNT.to_owned(),
+                    unparsed: None,
+                }]
+            );
             let given = contexts(&ir, |variable| match variable {
                 TAG => Some("m1".to_owned()),
                 COUNT => Some("4".to_owned()),

@@ -125,15 +125,16 @@ The processes print one JSON line per command they run. SIGINT or SIGTERM exits 
 variables, for any specification, not only rally. It opens no match: the match is driven through
 the table's ingress, which a component reached over the network serves at the setting `ingress`
 (`SPINDLE_SETTING_INGRESS`) with the token in `ingress_token`, and without which it exits 1. Send
-`OpenMatch` and then `Tick` commands there, and the `MatchState` view answers what a served `run`
-of the whole specification answers after the same commands. The table fires its periodic binding
-`tick` once every link is up when its host context field is given: set
+`OpenMatch` and then `Tick` commands there, and read the `MatchState` view. The table fires its
+periodic binding `tick` once every link is up when its host context field is given: set
 `SPINDLE_SETTING_HOST_CONTEXT_MATCH_ID` (the setting `host_context_match_id`) to the match it
 ticks, and each tick that ran prints a line with `"cause":"tick"`. Without it the table writes one
-line on stderr naming `tick`, `match_id` and that variable, and ticks only when sent `Tick`. A
-served `run` reads the same setting. A
-request waits until every link is up, and each command is answered once everything it led to has
-run on every process. `--state`, `--scenario`, `--stdin` and the flags only a served run reads are
+line on stderr naming `tick`, `match_id` and that variable, and ticks only when sent `Tick`; its
+`MatchState` then answers what a served `run` of the whole specification without the setting
+answers after the same commands. A served `run` reads the same setting. With it, each run fires
+`tick` on its own wall clock, so the two states differ by the ticks each has fired. A request
+waits until every link is up, and each command is answered once everything it led to has run on
+every process. `--state`, `--scenario`, `--stdin` and the flags only a served run reads are
 refused with `--component` (exit 2).
 
 ## Three microVMs

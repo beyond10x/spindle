@@ -273,8 +273,10 @@ pub enum Command {
     /// host context field a binding declares (`host.context_fields`) is read from the setting
     /// `host_context_<field>`, the variable `SPINDLE_SETTING_HOST_CONTEXT_<FIELD>`: a field whose
     /// type is `String`, through its newtypes, takes the value as given, any other parses it as
-    /// JSON. A binding with a field whose setting is unset, empty or does not parse is not started:
-    /// one line on stderr names the binding, the field and the variable, and the run goes on. A
+    /// JSON; either must be a value of the field's type, as a command's input is. A binding with a
+    /// field whose setting is unset, empty, does not parse or is no value of its type is not
+    /// started: one line on stderr names the binding, each such field and its variable, and the
+    /// run goes on. A
     /// tick that ran prints nothing; one its command refused prints one line on stderr naming the
     /// binding and the refusal. A pending tick is not kept: a restart starts each binding again,
     /// and a reset keeps them running. With `--stdin`, `--scenario` or `--clock` no periodic
