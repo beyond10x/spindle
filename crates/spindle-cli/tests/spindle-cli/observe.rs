@@ -977,9 +977,16 @@ fn the_metrics_count_a_scripted_request_sequence() {
     };
     assert_eq!(durations("_count"), 7.0, "{samples:#?}");
     assert_eq!(durations("_bucket"), 7.0, "{samples:#?}");
+    // story:request-histogram-operation-labels: and by the command's domain, kind and name.
     let closing = series(
         "spindle_http_request_duration_seconds_count",
-        &[("method", "POST"), ("route", close)],
+        &[
+            ("method", "POST"),
+            ("route", close),
+            ("domain", "tasks.board"),
+            ("kind", "command"),
+            ("name", close_command),
+        ],
     );
     assert_eq!(sample(&samples, &closing), 2.0, "{closing}");
     let total = samples
@@ -1361,9 +1368,16 @@ fn a_reset_leaves_counters_and_the_log_intact() {
         }
         assert_eq!(sample(&after, key), *value, "{key} is kept by the reset");
     }
+    // story:request-histogram-operation-labels: a console request names no domain and no name.
     let reset_count = series(
         &format!("{duration}_count"),
-        &[("method", "POST"), ("route", "/api/reset")],
+        &[
+            ("method", "POST"),
+            ("route", "/api/reset"),
+            ("domain", ""),
+            ("kind", "console"),
+            ("name", ""),
+        ],
     );
     assert_eq!(sample(&after, &reset_count), 1.0, "{reset_count}");
     assert!(after.contains_key(scraped), "{after:#?}");

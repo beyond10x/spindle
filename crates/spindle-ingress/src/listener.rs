@@ -1361,13 +1361,14 @@ fn standing_by() -> Answer {
 }
 
 /// What a record notes of a request for `asked`, answered as `answered` says: the route
-/// template, and the qualified command or view, or the console route as `GET /api/model`; none
-/// of them for the metrics or the topology.
+/// template, and the qualified command or view with its domain, or the console route as
+/// `GET /api/model` and no domain; none of them for the metrics or the topology.
 fn noted(asked: &Asked, answered: Answered) -> Note {
     match asked {
         Asked::Route(route) => Note {
             route: Some(route.path.clone()),
             operation: Some(route.operation.name().to_string()),
+            domain: Some(route.domain.clone()),
             kind: Some(match route.operation {
                 Operation::Command(_) => "command",
                 Operation::View(_) => "view",
@@ -1381,6 +1382,7 @@ fn noted(asked: &Asked, answered: Answered) -> Note {
                 console.method().as_str().to_uppercase(),
                 console.path()
             )),
+            domain: None,
             kind: Some("console"),
             answered,
         },
@@ -1388,6 +1390,7 @@ fn noted(asked: &Asked, answered: Answered) -> Note {
         Asked::Hosted(_) => Note {
             route: None,
             operation: None,
+            domain: None,
             kind: None,
             answered,
         },

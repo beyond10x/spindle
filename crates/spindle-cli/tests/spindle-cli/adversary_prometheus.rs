@@ -232,10 +232,11 @@ fn adversary_concurrent_requests_are_each_counted_once() {
     let opened = "spindle_http_requests_total{method=\"PUT\",route=\"/tasks/{task_id}\",operation=\"tasks.board.OpenTask\",kind=\"command\",class=\"served\",status_class=\"2xx\"}";
     let expected = MANY as f64;
     assert_eq!(samples.get(opened), Some(&expected), "{exposition}");
-    // story:metrics-observed-series: the durations are counted by method and route template.
+    // story:metrics-observed-series: the durations are counted by method and route template;
+    // story:request-histogram-operation-labels: and by the operation's domain, kind and name.
     assert_eq!(
         samples.get(
-            "spindle_http_request_duration_seconds_count{method=\"PUT\",route=\"/tasks/{task_id}\"}"
+            "spindle_http_request_duration_seconds_count{method=\"PUT\",route=\"/tasks/{task_id}\",domain=\"tasks.board\",kind=\"command\",name=\"tasks.board.OpenTask\"}"
         ),
         Some(&expected),
         "{exposition}"

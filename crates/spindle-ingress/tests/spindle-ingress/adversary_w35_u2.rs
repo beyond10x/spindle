@@ -506,8 +506,9 @@ fn every_http_label_value_the_model_does_not_declare_is_under_a_label_the_except
             .iter()
             .any(|(label, value)| label == "kind" && value == "console")
     };
-    // A family without a `kind` label (the duration histogram) writes a console request's series
-    // under the route a `kind="console"` series of the request counter wrote.
+    // A family without a `kind` label writes a console request's series under the route a
+    // `kind="console"` series of the request counter wrote. The duration histogram had none
+    // before `story:request-histogram-operation-labels` and now writes `kind` itself.
     let console_routes = series
         .iter()
         .filter(|pairs| is_console(pairs))

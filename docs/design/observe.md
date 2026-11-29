@@ -304,10 +304,12 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   vocabulary has its cardinality bounded by the model. The series of a request to the console
   (their `kind` is `console` where the family has that label) hold values Spindle defines in two
   labels whose values otherwise come from the specification: `route` holds the console's own path
-  and `operation` holds `<METHOD> <path>`. The 18 families specified with the vocabulary
-  (`story:observe-label-vocabulary`) keep their own labels, some of them with values Spindle
-  defines, not the model: `carried`, `class`, `counted`, `failure`, `method`, `mode`, `refusal`,
-  `retried`, `source`, `status_class` and `timed`.
+  and `operation` holds `<METHOD> <path>`. The 21 families specified with the vocabulary
+  (`story:observe-label-vocabulary`) keep their own labels, and
+  `spindle_http_request_duration_seconds` carries `domain`, `kind` and `name` beside its own
+  `method` and `route` (`story:request-histogram-operation-labels`). Some of their labels hold
+  values Spindle defines, not the model: `carried`, `class`, `counted`, `failure`, `method`,
+  `mode`, `refusal`, `retried`, `source`, `status_class` and `timed`.
 - **The decision and the store are timed apart from the command**
   (`story:store-and-kernel-durations`). `spindle_command_decision_duration_seconds` exposes the
   catalogue's `command.<CommandName>.decision.duration_us`; `spindle_store_read_duration_seconds`

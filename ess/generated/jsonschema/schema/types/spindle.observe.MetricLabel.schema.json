@@ -5,13 +5,13 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:b1e00de6595c66231d50bbda527eba5fb144ff18accd18add37bd2185103dacd",
+    "contract_digest": "slice-sha256/2:548d664850e163449c0813befe938b344a4de89573051606afef2dea95d346fc",
     "regenerate": "ess generate"
   },
   "$defs": {
     "spindle.observe.MetricLabel": {
       "title": "MetricLabel",
-      "description": "The label vocabulary of the metric families. `domain`: a domain by its qualified name. `component`: a component the run places. `kind`: what `name` names, one of the fixed values of `spindle.observe.MetricLabelKind`. `name`: the qualified name of an entity, command, view, event, external cause or binding (a binding by its binding id); a series whose `kind` is `console` carries no `name`, since a console request names nothing of the model. No label value is an entity identity, an actor, a path value or anything else the model does not declare, so a family whose labels all come from this vocabulary has its cardinality bounded by the model. The series of a request to the console (their `kind` is `console` where the family has that label) hold values Spindle defines in two labels whose values otherwise come from the specification: `route` holds the console's own path and `operation` holds `<METHOD> <path>`. The 18 families specified with the vocabulary (`story:observe-label-vocabulary`) keep their own labels, some of them with values Spindle defines, not the model: `carried`, `class`, `counted`, `failure`, `method`, `mode`, `refusal`, `retried`, `source`, `status_class` and `timed`.",
+      "description": "The label vocabulary of the metric families. `domain`: a domain by its qualified name. `component`: a component the run places. `kind`: what `name` names, one of the fixed values of `spindle.observe.MetricLabelKind`. `name`: the qualified name of an entity, command, view, event, external cause or binding (a binding by its binding id); a series whose `kind` is `console` carries no `name`, since a console request names nothing of the model. No label value is an entity identity, an actor, a path value or anything else the model does not declare, so a family whose labels all come from this vocabulary has its cardinality bounded by the model. The series of a request to the console (their `kind` is `console` where the family has that label) hold values Spindle defines in two labels whose values otherwise come from the specification: `route` holds the console's own path and `operation` holds `<METHOD> <path>`. The 21 families specified with the vocabulary (`story:observe-label-vocabulary`) keep their own labels, and `spindle_http_request_duration_seconds` carries `domain`, `kind` and `name` beside its own `method` and `route` (`story:request-histogram-operation-labels`). Some of their labels hold values Spindle defines, not the model: `carried`, `class`, `counted`, `failure`, `method`, `mode`, `refusal`, `retried`, `source`, `status_class` and `timed`.",
       "x-ess-name": "spindle.observe.MetricLabel",
       "x-ess-kind": "enum",
       "type": "string",

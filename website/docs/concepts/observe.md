@@ -67,7 +67,10 @@ and `spindle_metrics_series_mode`:
 | `spindle_seed_commands_total` | the first scrape of a run given a [seed](environment-and-admission.md#a-seed-submitted-at-start), each of `sent`, `applied`, `already_there` and `refused`; a run without one never writes it |
 
 `spindle_http_request_duration_seconds` is labelled by `method` and `route`, the route template,
-so a slow route shows in its own series. An unrouted request has an empty `route`.
+so a slow route shows in its own series, and by the `domain`, `kind` and `name` of the command or
+view the request routed to, so ingress time splits by operation as the histograms below do. An
+unrouted request has an empty `route`, `domain`, `kind` and `name`; a request to the console has
+the `kind` `console` and an empty `domain` and `name`.
 
 `spindle_command_duration_seconds` times the whole command. Three histograms take it apart, each
 labelled with the label vocabulary: `component`, `domain`, `kind` and `name`, the qualified name
