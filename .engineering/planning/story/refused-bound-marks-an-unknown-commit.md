@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:refused-bound-marks-an-unknown-commit
 kind: story
-status: draft
+status: active
 title: A request record marks a bound command whose commit is unknown
 relations:
 - serves: vision:spindle
@@ -31,7 +31,10 @@ scope:
   path: ui/src/api/shapes.ts
 - confidence: cited
   path: website/docs/concepts/observe.md
-revision: 6
+revision: 8
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T00:52:56Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":4}}}
+- {from: "proposed", to: "active", at: "2026-11-29T00:52:56Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":4}}}
 ---
 ## Outcome
 
@@ -59,12 +62,13 @@ already mark the same case (`"committed": "unknown"`).
 - `ess/fixtures/observe/requests/refused-bound.json` holds one `refused_bound` entry with
   `"committed": "unknown"`, and `slot task check:every_fixture_answer_validates_against_its_schema`
   passes; against the schema before the change (`additionalProperties: false`) that entry fails.
-- In `ess/domains/observe.yaml`, the summary of `spindle.observe.RefusedBound` names the `committed`
-  field and no longer says without condition that nothing the command would have written was
-  written.
+- In `ess/domains/observe.yaml`, the summary of `spindle.observe.RefusedBound` no longer contains
+  the clause "so nothing it would have written was written" in its parsed (folded) text, present
+  before the change at lines 887-888.
+- The same summary contains the word `committed`, naming the field (absent before the change).
 - After `task generate:observe`, `slot task check:the_generated_types_have_no_drift` passes.
-- The console's `ui/src/api/types.test.ts` passes with `committed` declared in `ui/src/api/shapes.ts`
-  (`slot yarn vitest run --maxWorkers=4`).
+- `ui/src/api/types.test.ts` (`slot yarn vitest run --maxWorkers=4`) is red against the new
+  `refused-bound.json` until `committed` is declared in `ui/src/api/shapes.ts`, and green after.
 - No test is added to the PostgreSQL lane.
 
 ## Notes

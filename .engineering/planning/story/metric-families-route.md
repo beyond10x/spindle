@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:metric-families-route
 kind: story
-status: draft
+status: active
 title: An observed run describes its metric families at /__spindle/metrics/families
 relations:
 - serves: vision:spindle
@@ -25,7 +25,10 @@ scope:
   path: docs/design/observe.md
 - confidence: inferred
   path: website/docs/reference/cli.md
-revision: 6
+revision: 8
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T00:52:56Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":4}}}
+- {from: "proposed", to: "active", at: "2026-11-29T00:52:56Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":4}}}
 ---
 # An observed run describes its metric families at /__spindle/metrics/families
 
