@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:docs-page-check-cached
 kind: story
-status: draft
+status: active
 title: The generated-page check of Build documentation compiles from a restored cache
 relations:
 - decomposes: epic:kpi-ratchet
@@ -12,7 +12,10 @@ scope:
   path: .github/workflows/pages.yml
 - confidence: cited
   path: scripts/gate-scripts.adversary-test.sh
-revision: 3
+revision: 5
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T18:23:05Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":8}}}
+- {from: "proposed", to: "active", at: "2026-11-29T18:23:06Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":8}}}
 ---
 # The generated-page check of Build documentation compiles from a restored cache
 

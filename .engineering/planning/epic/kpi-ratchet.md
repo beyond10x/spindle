@@ -2,12 +2,14 @@
 format: aep.planning-md/3
 id: epic:kpi-ratchet
 kind: epic
-status: draft
+status: proposed
 title: Key figures declared in the specification, and no change makes one worse
 summary: spindle.kpi and per-lane enums declare runtime, test, build, CI, artefact and docs figures; a committed baseline per lane and spindle-kpi check in the required jobs hold each one
 relations:
 - serves: vision:spindle
-revision: 6
+revision: 8
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T18:23:05Z", actor: "human:operator", revision: 8}
 ---
 ## Outcome
 
@@ -66,9 +68,10 @@ of its 100 s bound. No benchmark, no performance baseline and no ratchet runs in
 - D1: the declaration is spindle's own domain `spindle.kpi`, generated and drift-checked like the
   observe domain; the sibling `ratchet/1` format is not used while its CLI answers "unavailable"
   (0.0.5). The domain's names follow `ratchet/1` where they overlap, so a later move is a rename.
-- D2: exact figures have tolerance 0. A wall-clock figure's band is set from the spread of the last
-  20 `main` runs, read when the story that adds the figure is implemented and recorded beside the
-  figure.
+- D2: exact figures have tolerance 0, with one stated exception: the artefact sizes take a 1 % band
+  (`story:kpi-release-artefact-figures` D1), because every merged change moves a size a little. A
+  wall-clock figure's band is set from the spread of the last 20 `main` runs, read when the story
+  that adds the figure is implemented and recorded beside the figure.
 - D3: budget defects found by the measurement come first: the macOS lanes get the 60 s / 120 s
   bounds, and the generated-page check stops compiling `spindle-cli` uncached.
 - D4 (plan critics round 1): the Gate builds no release binary; the release workflow holds every

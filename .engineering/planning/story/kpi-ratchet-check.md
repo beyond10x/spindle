@@ -20,7 +20,7 @@ scope:
   path: Taskfile.yml
 - confidence: inferred
   path: crates/spindle-kpi
-revision: 5
+revision: 6
 ---
 # task check:kpi holds every measured figure against the committed baseline
 
@@ -54,8 +54,9 @@ measurement file.
     enum holds;
   - `baseline-worse-without-decision`: a baseline value worse than on the compared revision, or a
     tolerance wider, without `authorized_by` on the baseline entry;
-  - `stale`: a measurement of another commit than `HEAD`, or on CI of another run than
-    `GITHUB_RUN_ID`;
+  - `stale`: a measurement of another commit than the one expected (`HEAD`, or `--commit <sha>`
+    when given, D9), or on CI of another run than `GITHUB_RUN_ID`; a stale measurement is reported
+    as `stale` only and is not compared;
   - `unmatched`, for a lane with a baseline file: a lane enum variant without a catalogue entry or a
     baseline entry, a catalogue or baseline entry whose id the lane enum does not hold, or a
     catalogue entry whose `lane` is not the file's lane.
@@ -64,7 +65,11 @@ measurement file.
   that call. `task check` removes `target/kpi/measured/` first and runs `check:kpi` last, after
   `check:the_tests_pass_within_the_budget`.
 - `task kpi:take` writes measured exact values into the baseline (`ratchet.ts:72-105`): a better
-  value replaces the old one; a worse one only with `AUTHORIZED_BY=<id>`, which it records.
+  value replaces the old one; a worse one only with `AUTHORIZED_BY=<id>`, which it records; a
+  lane's baseline file is created when absent. It refuses a stale measurement as `check` does.
+- `check` and `take` read `target/kpi/measured/` unless `--measured <dir>` names another
+  directory, and expect the commit `HEAD` unless `--commit <sha>` names another; the tasks pass
+  `MEASURED` and `COMMIT` (D9).
 - `task kpi:seed FIGURE=<id> RUNS=<file>` sets a sampled figure from a file of `<run-id> <value>`
   lines: the median as its value and the spread in `kpi/baseline/<lane>.json`, the band of
   `story:kpi-catalogue-specified` D5 as its `percent` in `ess/kpi/<lane>.json`; a worse median or a
@@ -103,10 +108,13 @@ writes later (design, blocker); a measurement left by an earlier run read like a
 - D2: the compared revision is `--against <rev>`: the task passes `main`, then `origin/main` when
   `main` is absent, as `website/ux/cli/ratchet.ts:32` does; every check step on CI passes `HEAD^1`,
   which a checkout with `fetch-depth: 2` holds (`ci.yml:27`, `:239`, `pages.yml:25`): the tip of
-  the base branch on a pull request, the previous commit on a push to `main`. The Gate step
-  `ci.yml:129-131` sets `KPI_AGAINST: HEAD^1` for `task check`. A revision without the lane's
-  baseline file skips the rule for that lane and prints one line (`ratchet.ts:40`); `--against
-  none` skips it.
+  the base branch on a pull request, the previous commit on a push to `main`. `task check:kpi`
+  passes `KPI_AGAINST` when it is set; `ci.yml`'s workflow `env:` (`:15-16`) sets `KPI_AGAINST:
+  HEAD^1`, so the Gate's `task check` and the PostgreSQL job's `task check:postgres` both name
+  their base, which their checkouts hold (`fetch-depth: 2`, `ci.yml:27`, `:145`). The release
+  workflow passes the previous release tag (`story:kpi-release-artefact-figures` D3). A revision
+  without the lane's baseline file skips the rule for that lane and prints one line
+  (`ratchet.ts:40`); `--against none` skips it.
 - D3 (default A): A, a sampled figure is compared only when `GITHUB_ACTIONS=true`, where its band
   was measured; elsewhere it is printed as not compared and is not `missing`. Exact figures are
   compared everywhere. B: sampled figures compared everywhere, the workstation pool against bands
@@ -127,6 +135,11 @@ writes later (design, blocker); a measurement left by an earlier run read like a
 - D8: the lane filter is a list, so the Gate's `task check` holds `runtime,test,build`, the
   PostgreSQL job `test` with `--job postgres`, and the last step of a job its `ci` figure alone
   (`story:kpi-ci-job-figures`); a lane with no baseline file yet holds nothing and passes.
+- D9 (plan critics round 2, design): measurements a CI run recorded are taken or checked on the
+  workstation from the run's uploaded artifact (`gh run download`, at implementation time, never in
+  a test), with `--measured <dir> --commit <sha>`: the commit is the one the run checked out (a
+  pull request's merge commit), so `stale` compares against it and not against the local `HEAD`;
+  the run-id comparison applies only where `GITHUB_RUN_ID` is set.
 
 ## Acceptance
 
@@ -149,7 +162,12 @@ with modules), on a temporary directory with a stub lane schema, catalogue and b
   without the lane's baseline file passes with the printed line.
 - `a_measurement_of_another_commit_is_stale`: in a temporary git repository, a measurement recorded
   at the previous commit fails `stale` after a new commit, and one recorded at `HEAD` passes; with
-  `GITHUB_RUN_ID` set, one of another run id fails and one of the same passes.
+  `GITHUB_RUN_ID` set, one of another run id fails and one of the same passes; a stale measurement
+  far worse than its baseline is reported as `stale` and not as `worse`.
+- `measurements_of_another_commit_are_taken_with_commit`: a directory of measurements recorded at
+  another commit, given with `--measured <dir> --commit <that commit>`, is checked and taken; the
+  same directory without `--commit` fails `stale` in `check` and is refused by `take`; `take` on a
+  lane without a baseline file creates it.
 - `a_lane_that_does_not_match_its_enum_fails`: a variant without a catalogue entry, a variant
   without a baseline entry, a catalogue entry and a baseline entry with an id the enum does not
   hold, and a catalogue entry of another lane each fail `unmatched`; a lane whose three agree
@@ -183,12 +201,12 @@ Lines read at fca2e6444. Every line is **cited** or **inferred**.
   `website/ux/core/ratchet.test.ts:16-52` — cited; the TypeScript files stay as they are
 - `Taskfile.yml`: tasks `check:kpi`, `kpi:take`, `kpi:seed`; `check` `:11-41` gains the removal of
   `target/kpi/measured/` first and `check:kpi` last — cited
-- `.github/workflows/ci.yml`: the Gate step `:129-131` sets `KPI_AGAINST` (D2) — cited
+- `.github/workflows/ci.yml`: the workflow `env:` `:15-16` sets `KPI_AGAINST` (D2) — cited
 - `Cargo.lock`: the new member — inferred
 - `AGENTS.md`: one paragraph on `record`, `check:kpi`, `kpi:take` and `kpi:seed` — inferred;
   `CHANGELOG.md` one line, not a scope entry — inferred
 - Would collide with: `story:macos-lanes-within-budget` on `.github/workflows/ci.yml` (it edits the
-  macOS job `:231-272`, this story the Gate step `:129-131`; ordered by a `depends_on` edge) and on
+  macOS job `:231-272`, this story the workflow `env:` `:15-16`; ordered by a `depends_on` edge) and on
   `Taskfile.yml` (ordered through the same edge); `story:kpi-catalogue-specified` on `Taskfile.yml`
   and `crates/spindle-kpi-api` (ordered); `story:kpi-test-figures` and `story:kpi-build-figures` on
   `crates/spindle-kpi/` and `Taskfile.yml`, `story:kpi-runtime-figures` on `Cargo.lock` (all three

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:kpi-catalogue-specified
 kind: story
-status: draft
+status: active
 title: The key figures are specified in spindle.kpi and their baseline validates against it
 relations:
 - decomposes: epic:kpi-ratchet
@@ -44,7 +44,10 @@ scope:
   path: ess/system.yaml
 - confidence: inferred
   path: ui/src/api/generated
-revision: 7
+revision: 9
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T18:23:06Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":8}}}
+- {from: "proposed", to: "active", at: "2026-11-29T18:23:06Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":8}}}
 ---
 # The key figures are specified in spindle.kpi and their baseline validates against it
 

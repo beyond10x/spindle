@@ -25,7 +25,7 @@ scope:
   path: kpi/baseline/test.json
 - confidence: cited
   path: scripts/within.sh
-revision: 6
+revision: 7
 ---
 # No test is lost and the test steps keep their time, held by the baseline
 
@@ -93,7 +93,10 @@ of its 15 s bound. `within.sh` prints its time and nothing keeps it
 - D5 (default A): A, `check:postgres:run` runs `check:kpi JOB=postgres LANES=test` after its run;
   the PostgreSQL job is not a required check (inventory § 1.6), so a regression there turns that job
   red without blocking a merge, and the report says so. B: no PostgreSQL figure until the job is
-  required, which is the owner's ruleset and not changed here.
+  required, which is the owner's ruleset and not changed here. Its base is named, not defaulted:
+  `check:kpi` reads `KPI_AGAINST`, which `ci.yml`'s workflow `env:` sets to `HEAD^1` for every job
+  (`story:kpi-ratchet-check` D2), and the PostgreSQL job's checkout holds that commit
+  (`fetch-depth: 2`, `ci.yml:145`).
 - D6: the test step grows with the tests (61.2 to 80.4 s in 20 runs): a change that takes it past
   its band seeds again with `authorized_by`, and the 120 s bound stays the hard limit.
 - D7: the readers are modules `crates/spindle-kpi/src/measure/nextest.rs` and `junit.rs`; the JUnit
