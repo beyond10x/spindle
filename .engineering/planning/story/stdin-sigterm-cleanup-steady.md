@@ -13,14 +13,19 @@ scope:
   path: crates/spindle-cli/src/main.rs
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/adversary_unserved.rs
-revision: 3
+revision: 4
 ---
 ## Outcome
 
-A stdin run (`b10x-spindle run` with its state kept in a temporary SQLite directory) removes that
-directory on SIGTERM and exits 143 whatever the store is doing when the signal comes: before its
-store opens, while it opens, or after a write. `adversary_unserved::adversary_stdin_run_removes_its_temporary_state_on_sigterm`
-passes in 20 of 20 runs inside the full `spindle-cli` nextest run.
+A stdin run (`b10x-spindle run` with its state kept in a temporary SQLite directory) that gets
+SIGTERM after it printed "state is kept in" removes that directory and exits 143, whatever the
+store is doing when the signal comes: while it opens, or after a write.
+`adversary_unserved::adversary_stdin_run_removes_its_temporary_state_on_sigterm` passes in 20 of 20
+runs inside the full `spindle-cli` nextest run.
+
+Out of scope: a signal before the handler thread starts (`crates/spindle-cli/src/main.rs:1021-1022`,
+after the directory is made and before `removed_on_signal` registers) ends the run by the default
+SIGTERM disposition; no test signals before the printed line.
 
 ## Why
 
@@ -39,17 +44,31 @@ reproduction.
 ## Acceptance
 
 - `adversary_unserved::a_stdin_run_signalled_while_its_store_opens_leaves_no_state` spawns the
-  stdin run 20 times and signals each at once and after short random delays; it runs under 60 s.
-- Before the fix the unit runs that test against the unchanged `main.rs` 50 times and reports how
-  many runs were red; 0 of 50 is recorded as a finding, not hidden.
-- With the fix, that test passes 50 of 50 runs under load, and the directory is gone after each.
+  stdin run once per delay in a fixed list written in the test (no randomness), signals each that
+  long after the printed line, and asserts the directory is gone; it runs under 60 s.
+- Red first: against the unchanged `main.rs` that test fails in at least 1 of 50 runs through the
+  pool, and the unit reports the count. If 0 of 50 fail, the unit takes D2 B: a test-only pause
+  between the printed line and the open, read from an environment variable only under
+  `cfg(debug_assertions)` (or an equivalent the unit names), and the test sets it, so the red is
+  deterministic. The fix lands only after a red.
+- With the fix, that test passes 50 of 50 runs through the pool, and the directory is gone after
+  each.
 - `adversary_unserved::a_stdin_run_signalled_after_a_write_removes_its_state`: after one line is
-  written and answered, SIGTERM leaves no directory and the run exits 143.
-- `adversary_unserved::adversary_stdin_run_removes_its_temporary_state_on_sigterm` also checks exit
-  status 143, its doc comment says the directory is removed when the run ends, and it passes 20 of
-  20 runs in the full `spindle-cli` nextest run.
-- `CHANGELOG.md` `[Unreleased]` `### Fixed` names the cause: the store's open made the directory
-  again after the signal removed it.
+  written and answered, SIGTERM leaves no directory.
+- `adversary_unserved::adversary_stdin_run_removes_its_temporary_state_on_sigterm` passes 20 of 20
+  runs in the full `spindle-cli` nextest run.
+- `CHANGELOG.md` `[Unreleased]` `### Fixed` names the cause the red run showed.
+
+## Accepted additions
+
+The coordinator accepted two changes the filed story did not ask for, in the same test file:
+
+- `adversary_stdin_run_removes_its_temporary_state_on_sigterm` and
+  `a_stdin_run_signalled_after_a_write_removes_its_state` assert exit status 143; an open that
+  fails and exits 1 is the race's second symptom.
+- The doc comment of `adversary_stdin_run_removes_its_temporary_state_on_sigterm`
+  (`adversary_unserved.rs:349-350`) says the directory is removed when the run ends, as the run
+  prints (`main.rs:1024`), instead of the old defect.
 
 ## Scope
 
@@ -80,11 +99,14 @@ the tree) or **inferred** (a reading that could be wrong).
 
 ## Decided when scoped
 
-Each option below is the scoper's default A, taken by the coordinator on 2026-11-29.
+Each option below is the scoper's default A, taken by the coordinator on 2026-11-29, revised after
+the plan critics' round 1 where noted.
 
 - D1 a shared gate (`Arc<Mutex<()>>`): the main thread holds it across `SqliteStore::open`; the
   signal thread takes it, removes the directory and exits while holding it. All in `main.rs`.
-- D2 the reproduction is a committed test that spawns the stdin run 20 times and signals each at
-  once and after short random delays; each run is under 1 s.
-- D3 the existing test checks exit status 143.
-- D4 the stale doc comment at `adversary_unserved.rs:349-350` is rewritten in the same unit.
+- D2 the reproduction is a committed test that signals the stdin run at fixed delays listed in the
+  test; each run is under 1 s. Revised: if it goes red in 0 of 50 runs on the unchanged `main.rs`,
+  D2 B (a test-only pause between the printed line and the open) makes the red deterministic.
+- D3 the existing test checks exit status 143 (an accepted addition).
+- D4 the stale doc comment at `adversary_unserved.rs:349-350` is rewritten in the same unit (an
+  accepted addition).

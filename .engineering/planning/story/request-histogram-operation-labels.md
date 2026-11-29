@@ -23,7 +23,7 @@ scope:
   path: ess/fixtures/observe/metrics/families.json
 - confidence: inferred
   path: website/docs/concepts/observe.md
-revision: 3
+revision: 4
 ---
 # The request histogram names the operation it routed
 
@@ -48,10 +48,14 @@ the first part, so it runs after it.
   each sample of a routed request carries the routed command's or view's `domain`, `kind` and `name`.
 - `an_unrouted_request_has_an_empty_name` (same file): a request to no route is counted with an
   empty `name`.
+- `a_console_request_has_an_empty_name` (same file): a request of kind `console` is counted with
+  an empty `name`.
 - `metrics::tests::an_aggregated_scrape_drops_the_specified_labels`: an aggregated scrape writes
   `domain` and `name` empty on the request histogram.
 - `ess/fixtures/observe/metrics/families.json` lists the request histogram with its new labels, and
   `metrics::tests::the_families_are_the_specified_families` holds it equal to `FAMILIES`.
+- The tests that pin the request histogram's labels (`tests/spindle-ingress/observe.rs:457`,
+  `adversary_prometheus.rs:238`, `metrics.rs:848-849`) expect the new label set.
 
 ## Scope
 
@@ -63,11 +67,12 @@ that could be wrong).
   `[String; 2]` (`:614`, `:665`, built at `:782`, counted `:797-803`) and `Note` (`:507-512`,
   `operation` = the routed command's or view's qualified name, `listener.rs:1366-1376`) — cited
 - **Files:** `crates/spindle-ingress/src/observe/metrics.rs` (the request histogram `:80-88`,
-  `SPECIFIED_LABELS` `:288-296`, `KEPT_LABELS` `:770`) and `ess/fixtures/observe/metrics/families.json`
+  `KEPT_LABELS` `:770`) and `ess/fixtures/observe/metrics/families.json`; `SPECIFIED_LABELS`
+  already holds `domain` and `name` from `story:store-and-kernel-durations`
   — cited
 - **Tests that pin the labels:** `crates/spindle-ingress/tests/spindle-ingress/observe.rs:457`,
   `crates/spindle-cli/tests/spindle-cli/adversary_prometheus.rs:238`, `metrics.rs:848-849` (the
-  byte-for-byte test) — cited
+  expected request histogram lines of `an_aggregated_scrape_drops_the_specified_labels`) — cited
 - **Documents:** `website/docs/concepts/observe.md:56-67`, `CHANGELOG.md` `[Unreleased]` — inferred
 - **Would collide with:** `story:store-and-kernel-durations` (`metrics.rs`, `families.json`); it
   runs after that story
@@ -79,4 +84,5 @@ story is scoped for a wave.
 
 - The request histogram keeps `method` and `route` and gains `domain`, `kind` and `name`; `name` is
   empty when unrouted and for `kind="console"`.
-- `domain` and `name` are in `SPECIFIED_LABELS`, so the aggregated mode empties them.
+- No change to `SPECIFIED_LABELS`: `story:store-and-kernel-durations`, which this story depends on,
+  adds `domain` and `name` to it, so the aggregated mode already empties them.

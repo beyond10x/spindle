@@ -19,16 +19,19 @@ scope:
   path: crates/spindle-kernel/src/sqlite.rs
 - confidence: inferred
   path: crates/spindle-kernel/tests/spindle-kernel/postgres.rs
-- confidence: inferred
-  path: scripts/gate-scripts.adversary-test.sh
-revision: 4
+revision: 6
 ---
 ## Outcome
 
 `spindle-host postgres::the_head_reads_no_event_of_a_long_log` passes in the PostgreSQL lane, under
-the lane's 15 s per-test limit, while the long-scan tests run beside it on the same database. A
-PostgreSQL feed read no longer fails at a fixed 30 s: it keeps waiting while an older write
-transaction is open, and fails at once, naming that transaction's absence, when none is.
+the lane's 15 s per-test limit, while the long-scan tests run beside it on the same database, and
+it no longer depends on the event feed publishing within a fixed 30 s. A PostgreSQL feed read whose
+position an older transaction holds back keeps waiting past the 30 s bound, up to 120 s in all,
+then fails; with no older transaction open the 30 s bound stays as today.
+
+The two parts ship together, as one story and one unit: the lane order keeps the test under the
+15 s limit, and the kernel wait removes the dependency on a fixed 30 s that the filed Outcome
+names. Neither meets the Outcome alone.
 
 ## Why
 
@@ -46,26 +49,31 @@ the scans opened their transactions.
 
 ## Acceptance
 
-- `a_feed_read_waits_while_an_older_write_transaction_is_open` (spindle-kernel, `sqlite.rs`
-  `mod tests`, a stub log with `WITHHOLDS = true`): the read waits past its bound while the stub
-  reports an older open transaction, and returns once it closes.
-- `a_feed_read_fails_at_once_when_no_older_transaction_withholds` (same module): with no older
-  transaction reported, a withheld position fails at once with an error that says so.
+Every error text below is the unit's wording; the tests check substrings: the position, the bound
+waited (`30 s`, or `120 s` while an older transaction held the position back; in a test, the
+bounds it set), and whether an older transaction held it back.
+
+- `a_feed_read_waits_while_an_older_transaction_is_open` (spindle-kernel, `sqlite.rs` `mod tests`,
+  a stub log with `WITHHOLDS = true`, the bounds set low): the read waits past its bound while the
+  stub reports an older open transaction, and returns once it closes.
+- `a_feed_read_fails_at_its_ceiling_while_an_older_transaction_stays_open` (same module): the read
+  fails at the ceiling, and the error names the position, the ceiling and the older transaction.
+- `a_feed_read_without_an_older_transaction_fails_at_its_bound` (same module): with no older
+  transaction reported, the read fails at the bound as today, and the error names the position and
+  the bound and says no older transaction held it back.
 - `postgres::a_feed_read_outlasts_its_bound_while_an_older_transaction_runs` (spindle-kernel
-  PostgreSQL tests, through `older_transaction`, `tests/spindle-kernel/postgres.rs:136`): with the
-  bound set low, a read outlasts it while the older transaction runs and returns after it commits;
-  under 15 s.
+  PostgreSQL tests, an older write transaction opened through `older_transaction`,
+  `tests/spindle-kernel/postgres.rs:136`, the bound set low): the read outlasts the bound while the
+  transaction runs and returns after it commits; under 15 s.
 - `postgres::a_writer_reads_its_own_events_while_an_older_transaction_is_open` (`:171`) and
   `postgres::a_stopped_feed_read_returns_while_an_older_transaction_is_open` (`:232`) still pass.
-- A case in `scripts/gate-scripts.adversary-test.sh` fails on a copy of `.config/nextest.toml`
-  where the postgres profile does not run `postgres::the_head_reads_no_event_of_a_long_log` before
-  the `postgres-heavy` group.
-- `task check:postgres` passes 10 runs in a row with the test under the lane's 15 s per-test limit
-  in each.
+- `.config/nextest.toml`'s postgres profile runs `postgres::the_head_reads_no_event_of_a_long_log`
+  before the `postgres-heavy` group, and `task check:postgres` passes 10 runs in a row with that
+  test under the lane's 15 s per-test limit in each.
 - The test still fails when the head reads an event of the long log: the `read == 0` assertions at
   `crates/spindle-host/tests/spindle-host/events_range.rs:1046,1056,1071` are unchanged.
-- `CHANGELOG.md` `[Unreleased]` `### Fixed` says a PostgreSQL feed read waits while an older write
-  transaction is open instead of failing after 30 s.
+- `CHANGELOG.md` `[Unreleased]` `### Fixed` says a PostgreSQL feed read keeps waiting, up to 120 s,
+  while an older transaction holds its position back, instead of failing after 30 s.
 
 ## Scope
 
@@ -86,8 +94,6 @@ the tree) or **inferred** (a reading that could be wrong).
 - **Also likely:** `crates/spindle-host/tests/spindle-host/events_range.rs:989` (the shared test
   body) — inferred, read only
 - **Tests:** `crates/spindle-kernel/tests/spindle-kernel/postgres.rs:136`, `:171`, `:232` — inferred
-- **Tests:** `scripts/gate-scripts.adversary-test.sh:165` (already reads `.config/nextest.toml`) —
-  inferred
 - **Documents:** `CHANGELOG.md` `[Unreleased]` — inferred
 - **Would collide with:** any unit touching spindle-kernel's PostgreSQL feed read (`sqlite.rs`
   1190-1270, the callers at 1655, 1672, 1748, 1757), or the PostgreSQL lane's scheduling
@@ -100,15 +106,22 @@ the tree) or **inferred** (a reading that could be wrong).
 - **Open in the code:** whether the server withholds the feed for any older transaction or only an
   older write transaction (`postgres.rs:1385` says write, `:1395` says every); the unit settles it
   before it picks the query — inferred
+- **Write or any transaction:** the unit settles from the server first which older transactions
+  hold the feed back; the acceptance test opens an older write transaction, which both readings
+  cover — cited
 
 ## Decided when scoped
 
-Each option below is the scoper's default A, taken by the coordinator on 2026-11-29.
+Each option below is the scoper's default A, taken by the coordinator on 2026-11-29, revised after
+the plan critics' round 1 where noted.
 
-- D1 the fix lands in the kernel and the lane: the kernel wait keeps waiting while an older write
-  transaction is open and fails at once when none is; `.config/nextest.toml` runs the head test
-  before the `postgres-heavy` scans.
-- D2 acceptance 1 names the lane's 15 s per-test limit.
+- D1 the fix lands in the kernel and the lane, in one unit: the kernel wait keeps waiting while an
+  older transaction holds the position back, up to 120 s in all, and keeps the 30 s bound when none
+  is open (revised: the "fails at once when none is" behaviour is dropped); `.config/nextest.toml`
+  runs the head test before the `postgres-heavy` scans. No gate-script case guards the order
+  (revised).
+- D2 the lane acceptance names the lane's 15 s per-test limit.
 - D3 "the long-scan tests" are the ones the `postgres-heavy` filters name (`.config/nextest.toml:17`,
   `:22`).
-- D4 acceptance 2 is covered by the existing `read == 0` assertions; nothing is added for it.
+- D4 "the test still fails when the head reads an event" is covered by the existing `read == 0`
+  assertions; nothing is added for it.
