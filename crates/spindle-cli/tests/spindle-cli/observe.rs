@@ -1314,6 +1314,36 @@ fn every_counted_catalogue_counter_is_exposed() {
                             ("le", "+Inf"),
                         ],
                     ),
+                    // story:view-read-families.
+                    Key::ViewReads { domain, view, read } => series(
+                        "spindle_view_reads_total",
+                        &[
+                            ("component", component),
+                            ("domain", domain),
+                            ("kind", "view"),
+                            ("name", view),
+                            ("result", read.as_str()),
+                        ],
+                    ),
+                    Key::ViewDuration { domain, view } => series(
+                        "spindle_view_read_duration_seconds_bucket",
+                        &[
+                            ("component", component),
+                            ("domain", domain),
+                            ("kind", "view"),
+                            ("name", view),
+                            ("le", "+Inf"),
+                        ],
+                    ),
+                    Key::RowsReturned { domain, view } => series(
+                        "spindle_view_rows_returned_total",
+                        &[
+                            ("component", component),
+                            ("domain", domain),
+                            ("kind", "view"),
+                            ("name", view),
+                        ],
+                    ),
                 };
                 kinds.insert(std::mem::discriminant(&counter.key));
                 assert!(
@@ -1337,6 +1367,9 @@ fn every_counted_catalogue_counter_is_exposed() {
             "spindle_command_decision_duration_seconds_bucket{",
             "spindle_store_read_duration_seconds_bucket{",
             "spindle_store_append_duration_seconds_bucket{",
+            "spindle_view_reads_total{",
+            "spindle_view_read_duration_seconds_bucket{",
+            "spindle_view_rows_returned_total{",
         ];
         let exposed = samples
             .keys()
@@ -1355,7 +1388,8 @@ fn every_counted_catalogue_counter_is_exposed() {
         counted_any |= !exposed.is_empty();
     }
     assert!(counted_any, "the scripted requests are counted");
-    assert_eq!(kinds.len(), 11, "the fixtures hold every kind of counter");
+    // story:view-read-families: 14 with the view reads, their durations and rows returned.
+    assert_eq!(kinds.len(), 14, "the fixtures hold every kind of counter");
 }
 
 #[test]

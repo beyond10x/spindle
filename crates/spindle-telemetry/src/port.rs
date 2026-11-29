@@ -100,6 +100,48 @@ pub enum Record<'a> {
         /// How long the decision took, the store's time left out.
         elapsed: Duration,
     },
+    /// The host read a view it has ([`Sink::viewed`]): one record per read, answered or refused
+    /// once the view was found. A read of a view the host does not have records nothing.
+    Viewed {
+        /// The view's qualified name.
+        view: &'a str,
+        /// What came of the read.
+        read: ViewRead,
+        /// The rows an answered read returned: the rows of its page, not its total; 0 for a
+        /// refused read.
+        rows: u64,
+        /// When the read started.
+        started: Instant,
+        /// How long it took.
+        elapsed: Duration,
+    },
+}
+
+/// What came of one read of a view ([`Record::Viewed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ViewRead {
+    /// The view answered, with rows or with none.
+    Answered,
+    /// The view was found and the read then failed: a parameter refused, a construct the host
+    /// does not read, or a store that could not be read.
+    Refused,
+}
+
+impl ViewRead {
+    /// Every result, in declaration order.
+    pub const ALL: [Self; 2] = [Self::Answered, Self::Refused];
+
+    /// Its name in a counter and in the `result` label: `answered` or `refused`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Answered => "answered",
+            Self::Refused => "refused",
+        }
+    }
+
+    pub(crate) fn index(self) -> usize {
+        self as usize
+    }
 }
 
 /// What a store did in one [`Record::Stored`].
@@ -342,6 +384,26 @@ impl Sink {
             command,
             started,
             elapsed: elapsed.saturating_sub(stored),
+        });
+    }
+
+    /// Records one read of the view `view` that started at `started` and ends now: answered with
+    /// `rows` rows, or refused where `rows` is `None`, as a [`Record::Viewed`]. Does nothing for
+    /// the default sink, which then reads no clock.
+    pub fn viewed(&self, view: &str, rows: Option<u64>, started: Instant) {
+        if self.0.is_none() {
+            return;
+        }
+        let (read, rows) = match rows {
+            Some(rows) => (ViewRead::Answered, rows),
+            None => (ViewRead::Refused, 0),
+        };
+        self.record(Record::Viewed {
+            view,
+            read,
+            rows,
+            started,
+            elapsed: started.elapsed(),
         });
     }
 

@@ -6,8 +6,9 @@
 //! its decision, the store's time left out ([`Sink::decided`]), a [`CountingStore`] each
 //! committed row, its bytes and its events, and how long each load, scan and write took, the
 //! channel endpoints each
-//! envelope sent, delivered, redelivered or dropped, and the timer each tick fired, late or
-//! dropped.
+//! envelope sent, delivered, redelivered or dropped, the timer each tick fired, late or
+//! dropped, and the host each view read, answered or refused, its time and the rows it returned
+//! ([`Sink::viewed`]).
 //!
 //! # The port
 //!
@@ -34,6 +35,9 @@
 //! | `timer.<binding>.<fired\|late\|dropped>` | periodic binding whose command it accepts |
 //! | `store.rows_written`, `store.bytes_written` | component owning an entity |
 //! | `store.<Entity>.<read\|append>.duration_us` (histograms) | entity it owns: each load or scan, each write landed |
+//! | `view.<View>.<answered\|refused>` | view whose source entity it owns: each read the host answered, or refused once the view was found ([`Sink::viewed`]) |
+//! | `view.<View>.duration_us` (histogram) | view whose source entity it owns: each read, answered or refused |
+//! | `view.<View>.rows_returned` | view whose source entity it owns: the rows of each answered read, a page's and not its total |
 //!
 //! Names use the ESS handles as they display, so a name is the name in the specification. An
 //! outcome name is lower-kebab and holds no dot, so `failed.<kind>` never collides with one.
@@ -84,7 +88,9 @@ pub use frame::{
 };
 #[cfg(feature = "kernel")]
 pub use kernel::CountingStore;
-pub use port::{Carried, Failure, Outcome, Record, Retried, Sink, StoreOp, Telemetry, Timed};
+pub use port::{
+    Carried, Failure, Outcome, Record, Retried, Sink, StoreOp, Telemetry, Timed, ViewRead,
+};
 #[cfg(unix)]
 pub use resources::{READINGS_REFUSAL, Readings, read_resources};
 #[cfg(unix)]

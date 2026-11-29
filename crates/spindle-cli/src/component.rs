@@ -218,7 +218,7 @@ fn linked(
             print(&mut out, &report)?;
             if opens {
                 let view = host
-                    .view(MATCH_STATE, &json!(playing.match_id))?
+                    .view_uncounted(MATCH_STATE, &json!(playing.match_id))?
                     .with_context(|| format!("no match {}", playing.match_id))?;
                 let won = rally::winner(&view).is_some();
                 writeln!(out, "{}", json!({ "view": Value::Object(view) }))?;

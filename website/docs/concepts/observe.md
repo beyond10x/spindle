@@ -57,6 +57,7 @@ component:
 | `spindle_commands_total`, `spindle_command_failures_total`, `spindle_command_duration_seconds` | the first command of that name counted with that outcome or failure |
 | `spindle_command_decision_duration_seconds` | the first command of that name decided |
 | `spindle_store_read_duration_seconds`, `spindle_store_append_duration_seconds` | the first load or scan of that entity, the first write of it landed, or the first event of that type appended by a write without a row |
+| `spindle_view_reads_total`, `spindle_view_read_duration_seconds`, `spindle_view_rows_returned_total` | the first read of that view, answered or refused; the rows from the first answered read that returned a row |
 | `spindle_events_appended_total` | the first event of that type appended |
 | `spindle_bindings_total`, `spindle_binding_retries_total`, `spindle_timer_ticks_total` | the first envelope, retry or tick of that binding |
 | `spindle_store_rows_written_total`, `spindle_store_bytes_written_total` | the component's first write |
@@ -84,6 +85,21 @@ of what `kind` names.
 | `spindle_store_read_duration_seconds` | `store` | `component`, `domain`, `kind` (`entity`), `name` | load or scan of an entity by the component's store |
 | `spindle_store_append_duration_seconds` | `store` | `component`, `domain`, `kind` (`entity` or `event`), `name` | write the component's store landed, a group's time shared between its writes; `kind` is `event` for each event of a write without a row |
 
+Each view read is counted and timed on the component that owns the view's source, labelled
+`component`, `domain`, `kind` (`view`) and `name`, the view's qualified name. A read is refused
+when the view is found and the read then fails: a parameter the run refuses (one the view does
+not declare, a required one left out, or one not of its type), a construct the run does not read,
+or a store that could not be read. A read of a view the run does not have is not counted, and
+neither is a request whose query value does not parse: the route answers it 400 before the run
+reads the view. The reads the run makes for itself, such as the frame `play` draws on each tick,
+are not counted either.
+
+| Family | Level | Kind, unit | Counts |
+|---|---|---|---|
+| `spindle_view_reads_total` | `view` | counter, `none` | reads, by `result`: `answered` or `refused` |
+| `spindle_view_read_duration_seconds` | `view` | histogram, `seconds` | how long each read took, answered or refused |
+| `spindle_view_rows_returned_total` | `view` | counter, `rows` | the rows each answered read returned as the run read them: a page's rows, not its total; a one-row read adds 1 when found and 0 when absent; a route answering in the `single` form adds every row it read, though it answers the first |
+
 [`--observe-series`](../reference/cli.md#run--observe-series) sets how a scrape writes the labels
 whose values come from the specification: `route`, `operation`, `command`, `outcome`, `event`,
 `binding`, `entity`, `domain` and `name`, and the `refusal` of a bound command where it names an
@@ -92,7 +108,7 @@ outcome the specification declares. The scrape names the mode in `spindle_metric
 | Mode | Series a scrape writes |
 |---|---|
 | `per-command`, the default | one for each value counted, so the series grow with the specification: a generated model whose commands were each answered once writes about 33 sample lines per command |
-| `aggregated` | each of those labels empty, and the series that then share every label summed. The number of series does not grow with the number of commands or outcomes, nor with the events, bindings or entities the specification declares. It is bounded by the labels kept: a request's method, kind, class and status class, a failure kind, what a binding carried, retried or timed, a cause's source, a seed entry's count, the kernel's error kind of a rejected bound command, and `component`, which keeps one value per declared component. Generated models of 30 and of 300 commands, each answered once, write the same series |
+| `aggregated` | each of those labels empty, and the series that then share every label summed. The number of series does not grow with the number of commands or outcomes, nor with the events, bindings, entities or views the specification declares. It is bounded by the labels kept: a request's method, kind, class and status class, a failure kind, what a binding carried, retried or timed, a cause's source, a seed entry's count, the kernel's error kind of a rejected bound command, a view read's result, and `component`, which keeps one value per declared component. Generated models of 30 and of 300 commands, each answered once, write the same series |
 
 The mode changes the scrape only. The request log and the topology keep every route and operation,
 in either mode.

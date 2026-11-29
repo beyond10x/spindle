@@ -353,3 +353,229 @@ fn store_reads_and_appends_are_timed() {
         "every tick loads and writes the match: {table:?}"
     );
 }
+
+/// The rally components, each with the view it owns: the table the match's, each player its own.
+const RALLY_VIEWS: [(&str, &str); 3] = [
+    ("rally-table", "rally.table.MatchState"),
+    ("rally-player-west", "rally.west.PlayerState"),
+    ("rally-player-east", "rally.east.PlayerState"),
+];
+
+/// A rally host on the laptop environment with the match `m1` open and five ticks played, so
+/// each player holds a row; its state directory with it.
+fn rally_played() -> (Host, tempfile::TempDir) {
+    let loaded = spindle_spec::load(&root().join("examples/rally/ess")).expect("rally compiles");
+    let text = std::fs::read_to_string(root().join("examples/environments/laptop.toml"))
+        .expect("laptop.toml reads");
+    let environment = Environment::parse(&text).expect("an environment");
+    let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state directory");
+    let clock = Arc::new(ManualClock::new());
+    let mut host = Host::new(loaded.ir, &environment, clock.clone(), state.path())
+        .expect("laptop admits rally");
+    host.submit(
+        "rally.table.OpenMatch",
+        object(json!({"match_id": "m1", "target_score": 99})),
+    )
+    .expect("the match opens");
+    host.start("tick", object(json!({"match_id": "m1"})))
+        .expect("the tick starts");
+    for _ in 0..5 {
+        clock.advance(Duration::from_secs(1));
+        let report = host.advance().expect("the host advances");
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+    }
+    (host, state)
+}
+
+/// The value of the counter `name` of `component`'s counters; a test failure where the
+/// catalogue has no such counter.
+fn counted(host: &Host, component: &str, name: &str) -> u64 {
+    host.counters(component)
+        .unwrap_or_else(|| panic!("{component} runs"))
+        .value(name)
+        .unwrap_or_else(|| panic!("{component} catalogues no counter {name}"))
+}
+
+/// The reads of `view` with the result `result` (`answered` or `refused`) on `component`: the
+/// counter `spindle_view_reads_total{component,domain,kind="view",name,result}` exposes.
+fn view_reads(host: &Host, component: &str, view: &str, result: &str) -> u64 {
+    counted(host, component, &format!("view.{view}.{result}"))
+}
+
+/// The rows the answered reads of `view` on `component` returned: the counter
+/// `spindle_view_rows_returned_total` exposes.
+fn rows_returned(host: &Host, component: &str, view: &str) -> u64 {
+    counted(host, component, &format!("view.{view}.rows_returned"))
+}
+
+/// Every view read count of every rally component, by component, view and result.
+fn every_view_read(host: &Host) -> BTreeMap<(String, String, String), u64> {
+    let mut counts = BTreeMap::new();
+    for (component, view) in RALLY_VIEWS {
+        for result in ["answered", "refused"] {
+            counts.insert(
+                (component.to_owned(), view.to_owned(), result.to_owned()),
+                view_reads(host, component, view, result),
+            );
+        }
+    }
+    counts
+}
+
+/// story:view-read-families: three `Host::view` reads of `MatchState` and two `Host::list` reads
+/// of a player's view are counted under each view's name as answered, on the component that owns
+/// its source, and the catalogue takes every read (none is uncatalogued: the catalogue's rule
+/// for which component owns a view is the host's).
+#[test]
+fn view_reads_are_counted_by_view() {
+    let (mut host, _state) = rally_played();
+    for _ in 0..3 {
+        host.view("rally.table.MatchState", &json!("m1"))
+            .expect("the view reads")
+            .expect("the match is shown");
+    }
+    for _ in 0..2 {
+        host.list("rally.west.PlayerState").expect("the list reads");
+    }
+    assert_eq!(
+        view_reads(&host, "rally-table", "rally.table.MatchState", "answered"),
+        3
+    );
+    assert_eq!(
+        view_reads(
+            &host,
+            "rally-player-west",
+            "rally.west.PlayerState",
+            "answered"
+        ),
+        2
+    );
+    assert_eq!(
+        view_reads(
+            &host,
+            "rally-player-east",
+            "rally.east.PlayerState",
+            "answered"
+        ),
+        0
+    );
+    for (component, view) in RALLY_VIEWS {
+        assert_eq!(view_reads(&host, component, view, "refused"), 0, "{view}");
+        assert_eq!(
+            host.counters(component).expect("it runs").uncatalogued(),
+            0,
+            "{component}"
+        );
+    }
+}
+
+/// story:view-read-families: one read through `Host::reader().listed_with` adds exactly 1 to
+/// its view's answered series, and no other view read series moves; `Reader::list` reads through
+/// `listed_with` and counts once too.
+#[test]
+fn a_read_beside_the_host_is_counted_once() {
+    let (host, _state) = rally_played();
+    let reader = host.reader();
+    let before = every_view_read(&host);
+    reader
+        .listed_with("rally.table.MatchState", &Map::new())
+        .expect("the reader reads the view");
+    let mut expected = before.clone();
+    *expected
+        .get_mut(&(
+            "rally-table".to_owned(),
+            "rally.table.MatchState".to_owned(),
+            "answered".to_owned(),
+        ))
+        .expect("the series") += 1;
+    assert_eq!(every_view_read(&host), expected);
+    reader
+        .list("rally.west.PlayerState")
+        .expect("the reader lists the view");
+    *expected
+        .get_mut(&(
+            "rally-player-west".to_owned(),
+            "rally.west.PlayerState".to_owned(),
+            "answered".to_owned(),
+        ))
+        .expect("the series") += 1;
+    assert_eq!(every_view_read(&host), expected);
+    for (component, _) in RALLY_VIEWS {
+        assert_eq!(
+            host.counters(component).expect("it runs").uncatalogued(),
+            0,
+            "{component}"
+        );
+    }
+}
+
+/// story:view-read-families: the rows returned are the rows the scripted reads answered, summed:
+/// a one-row read adds 1 when found and 0 when absent, a list the rows of its answer.
+#[test]
+fn rows_returned_follow_the_answer() {
+    let (mut host, _state) = rally_played();
+    let mut answered: BTreeMap<&str, u64> = BTreeMap::new();
+    let found = host
+        .view("rally.table.MatchState", &json!("m1"))
+        .expect("the view reads");
+    assert!(found.is_some(), "the match is shown");
+    *answered.entry("rally.table.MatchState").or_default() += u64::from(found.is_some());
+    let absent = host
+        .view("rally.table.MatchState", &json!("no-such-match"))
+        .expect("the view reads");
+    assert!(absent.is_none(), "no match is shown: {absent:?}");
+    *answered.entry("rally.table.MatchState").or_default() += u64::from(absent.is_some());
+    for view in ["rally.table.MatchState", "rally.west.PlayerState"] {
+        let rows = host.list(view).expect("the list reads");
+        *answered.entry(view).or_default() += rows.len() as u64;
+    }
+    let rows = host
+        .reader()
+        .listed_with("rally.east.PlayerState", &Map::new())
+        .expect("the reader reads the view")
+        .rows;
+    *answered.entry("rally.east.PlayerState").or_default() += rows.len() as u64;
+    let mut total = 0;
+    for (component, view) in RALLY_VIEWS {
+        let expected = answered.get(view).copied().unwrap_or(0);
+        assert_eq!(rows_returned(&host, component, view), expected, "{view}");
+        total += expected;
+    }
+    assert!(
+        total >= 2,
+        "the reads answered the match once by its identity and once in its list: {answered:?}"
+    );
+}
+
+/// story:view-read-families: each view's read histogram counts every read, answered and
+/// refused alike, on the duration bounds of every other histogram.
+#[test]
+fn every_view_read_is_timed() {
+    let (mut host, _state) = rally_played();
+    host.view("rally.table.MatchState", &json!("m1"))
+        .expect("the view reads");
+    host.list("rally.west.PlayerState").expect("the list reads");
+    host.reader()
+        .list("rally.east.PlayerState")
+        .expect("the reader lists the view");
+    // A parameter the view does not declare: the view is found, and the read refused.
+    let refused = host.list_with("rally.table.MatchState", &object(json!({"wanted": "x"})));
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(
+        view_reads(&host, "rally-table", "rally.table.MatchState", "refused"),
+        1
+    );
+    for (component, view) in RALLY_VIEWS {
+        let reads = view_reads(&host, component, view, "answered")
+            + view_reads(&host, component, view, "refused");
+        assert!(reads > 0, "{view} was read");
+        let name = format!("view.{view}.duration_us");
+        let histogram = host
+            .counters(component)
+            .expect("it runs")
+            .histogram(&name)
+            .unwrap_or_else(|| panic!("{component} catalogues no histogram {name}"));
+        assert_eq!(histogram.bounds, spindle_telemetry::DURATION_BOUNDS_US);
+        assert_eq!(observed(&host, component, &name), reads, "{view}");
+    }
+}

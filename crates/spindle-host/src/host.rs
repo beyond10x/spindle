@@ -1841,6 +1841,7 @@ impl Host {
                             name.clone(),
                             reader::Read {
                                 counters: Arc::clone(&component.counters),
+                                sink: component.sink.clone(),
                                 shared: component.store.shared(),
                             },
                         )
@@ -2395,7 +2396,44 @@ impl Host {
     /// whose rows are groups and none an instance's,
     /// [`HostError::Parameters`] for a view with a required parameter, and [`HostError::Store`]
     /// when the store cannot be read.
+    ///
+    /// Each read is counted once on the counters of the component that owns the view's source
+    /// ([`Sink::viewed`]): answered, with 1 row returned where it answers one and 0 where it
+    /// answers none, or refused, by any of these errors but [`HostError::NoView`], which is not
+    /// counted.
     pub fn view(
+        &mut self,
+        view: &str,
+        identity: &Value,
+    ) -> Result<Option<Map<String, Value>>, HostError> {
+        let started = Instant::now();
+        let answer = self.row_of(view, identity);
+        if let Some(component) = viewed_by(&self.ir, view, answer.as_ref().err())
+            .and_then(|owner| self.components.get(&owner))
+        {
+            let rows = answer.as_ref().ok().map(|row| u64::from(row.is_some()));
+            component.sink.viewed(view, rows, started);
+        }
+        answer
+    }
+
+    /// The row [`Host::view`] answers, read for the runtime's own use and not counted as a view
+    /// read: `play` and a deployed component read the match on each tick to draw the grid and
+    /// look for a winner, which no client asked for. A client's read goes through
+    /// [`Host::view`], [`Host::listed_with`] or [`Reader::listed_with`], and is counted.
+    ///
+    /// # Errors
+    /// As [`Host::view`].
+    pub fn view_uncounted(
+        &mut self,
+        view: &str,
+        identity: &Value,
+    ) -> Result<Option<Map<String, Value>>, HostError> {
+        self.row_of(view, identity)
+    }
+
+    /// The row [`Host::view`] answers, read without counting the read.
+    fn row_of(
         &mut self,
         view: &str,
         identity: &Value,
@@ -2534,9 +2572,31 @@ impl Host {
     /// `paging: {total: true}`, how many rows its filter keeps, counted before the page is cut, as
     /// ESS's interpreter counts them ([`Listed`]).
     ///
+    /// Each read, [`Host::list`]'s and [`Host::list_with`]'s among them, is counted once on the
+    /// counters of the component that owns the view's source ([`Sink::viewed`]): answered, with
+    /// the rows of its answer returned (a page's rows, not its total), or refused, by any error
+    /// but [`HostError::NoView`], which is not counted.
+    ///
     /// # Errors
     /// As [`Host::list_with`].
     pub fn listed_with(
+        &mut self,
+        view: &str,
+        parameters: &Map<String, Value>,
+    ) -> Result<Listed, HostError> {
+        let started = Instant::now();
+        let answer = self.list_of(view, parameters);
+        if let Some(component) = viewed_by(&self.ir, view, answer.as_ref().err())
+            .and_then(|owner| self.components.get(&owner))
+        {
+            let rows = answer.as_ref().ok().map(Listed::returned);
+            component.sink.viewed(view, rows, started);
+        }
+        answer
+    }
+
+    /// The rows [`Host::listed_with`] answers, read without counting the read.
+    fn list_of(
         &mut self,
         view: &str,
         parameters: &Map<String, Value>,
@@ -3655,6 +3715,30 @@ pub struct Listed {
     /// How many rows the view's filter keeps, counted before the page is cut, where the view
     /// declares `paging: {total: true}`; `None` for every other view.
     pub total: Option<u64>,
+}
+
+impl Listed {
+    /// The rows the read returned, as a view read counts them ([`Sink::viewed`]): those of
+    /// [`Listed::rows`], not [`Listed::total`].
+    fn returned(&self) -> u64 {
+        u64::try_from(self.rows.len()).unwrap_or(u64::MAX)
+    }
+}
+
+/// The component whose counters take a read of `view` on a host running `ir` ([`Sink::viewed`]),
+/// `refused` the error that refused the read and `None` where it was answered: the one that owns
+/// the view's source, whose store the read reads. `None` for a read of a view the host does not
+/// have ([`HostError::NoView`]), which is not counted, and for a view whose source no component
+/// owns, which no catalogue lists.
+fn viewed_by(ir: &EssIr, view: &str, refused: Option<&HostError>) -> Option<String> {
+    if matches!(refused, Some(HostError::NoView(_))) {
+        return None;
+    }
+    let declared = ir
+        .views()
+        .values()
+        .find(|declared| declared.name.to_string() == view)?;
+    owner_of(ir, ir.entity(&declared.source)).ok()
 }
 
 /// A read of a view, checked before any store is read: the view, the component that owns its

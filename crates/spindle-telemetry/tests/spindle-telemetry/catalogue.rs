@@ -136,6 +136,9 @@ fn every_binding_and_timer_of_a_component_has_its_counters() {
             Source::Store
         } else if counter.name.starts_with("binding.") {
             Source::Channel
+        } else if counter.name.starts_with("view.") {
+            // story:view-read-families: each view of an entity it owns.
+            Source::View
         } else {
             Source::Timer
         };
@@ -169,6 +172,68 @@ fn the_catalogue_serialises_as_name_kind_and_source() {
     assert!(first["name"].is_string());
     assert!(first["kind"] == "counter" || first["kind"] == "histogram");
     assert_eq!(first["source"], "kernel");
+}
+
+/// story:view-read-families: each view whose source entity a component owns has, on that
+/// component and no other, its answered and refused read counters, its rows returned counter and
+/// its read histogram, measured by the view source; and no counter of any other view.
+#[test]
+fn every_view_of_an_owned_entity_has_its_read_counters() {
+    for path in [rally(), relay()] {
+        let loaded = spindle_spec::load(&path).expect("the specification compiles");
+        let ir = &loaded.ir;
+        let mut catalogued_views = 0;
+        for component in ir.components().values() {
+            let name = component.name.as_str();
+            let catalogue = catalogue(ir, name).expect("the component exists");
+            let mut expected = BTreeSet::new();
+            for view in ir
+                .views()
+                .values()
+                .filter(|view| component.owns.contains(&ir.entity(&view.source).domain))
+            {
+                for suffix in ["answered", "refused", "rows_returned", "duration_us"] {
+                    expected.insert(format!("view.{}.{suffix}", view.name));
+                }
+            }
+            let held = catalogue
+                .counters
+                .iter()
+                .filter(|counter| counter.name.starts_with("view."))
+                .map(|counter| {
+                    assert_eq!(counter.source.to_string(), "view", "{}", counter.name);
+                    assert_eq!(
+                        counter.kind,
+                        if counter.name.ends_with(".duration_us") {
+                            Kind::Histogram
+                        } else {
+                            Kind::Counter
+                        },
+                        "{}",
+                        counter.name
+                    );
+                    counter.name.clone()
+                })
+                .collect::<BTreeSet<_>>();
+            assert_eq!(held, expected, "{name}");
+            catalogued_views += expected.len() / 4;
+        }
+        assert!(
+            catalogued_views > 0 || ir.views().is_empty(),
+            "{}: every view is catalogued on its owner",
+            path.display()
+        );
+    }
+    let loaded = spindle_spec::load(&rally()).expect("rally compiles");
+    let table = names(&loaded.ir, "rally-table");
+    for name in [
+        "view.rally.table.MatchState.answered",
+        "view.rally.table.MatchState.refused",
+        "view.rally.table.MatchState.rows_returned",
+        "view.rally.table.MatchState.duration_us",
+    ] {
+        assert!(table.contains(name), "rally-table lacks {name}: {table:?}");
+    }
 }
 
 #[test]

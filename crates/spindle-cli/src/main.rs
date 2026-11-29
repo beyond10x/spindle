@@ -455,7 +455,7 @@ fn play(
     let mut out = stdout.lock();
     loop {
         let view = host
-            .view(MATCH_STATE, &serde_json::json!(match_id))?
+            .view_uncounted(MATCH_STATE, &serde_json::json!(match_id))?
             .with_context(|| format!("no match {match_id}"))?;
         write!(out, "{CLEAR}{}", rally::frame(&view)?)?;
         if let Some(counters) = host.counters(TABLE) {

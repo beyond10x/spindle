@@ -477,6 +477,66 @@ fn a_slow_view_read_shows_in_its_route_duration_series_only() {
     assert_eq!(value(bucket("", "+Inf")), "1", "{metrics}");
 }
 
+/// story:view-read-families: a view read through the surface is written in the three view
+/// families, labelled with the component, the view's domain, `kind="view"` and its name: one
+/// answered read, one timed read, and the rows it returned.
+#[test]
+fn a_view_read_is_written_in_the_view_families() {
+    let (listener, mut host, surface, _state) = served_desk();
+    for desk in ["d1", "d2"] {
+        let mut input = serde_json::Map::new();
+        input.insert("desk_id".to_owned(), Value::from(desk));
+        input.insert("holder".to_owned(), Value::from("Ada"));
+        host.submit("study.desk.OpenDesk", input)
+            .unwrap_or_else(|error| panic!("{desk} opens: {error}"));
+    }
+    let view = surface
+        .routes()
+        .iter()
+        .find(|route| route.operation.name() == "study.desk.AllDesks")
+        .expect("the surface serves the view")
+        .path
+        .clone();
+    let address = listener.local_addr();
+    let asked = thread::spawn(move || send(address, "GET", &view));
+    listener
+        .next(ARRIVAL)
+        .expect("the view read arrives as an exchange")
+        .serve(&mut host);
+    let (status, body) = asked.join().expect("the request thread ends");
+    assert_eq!(status, 200, "{body}");
+
+    let metrics = scraped(&listener, &mut host, address);
+    let labels = format!(
+        "component=\"{COMPONENT}\",domain=\"study.desk\",kind=\"view\",name=\"study.desk.AllDesks\""
+    );
+    for line in [
+        format!("spindle_view_reads_total{{{labels},result=\"answered\"}} 1"),
+        format!("spindle_view_read_duration_seconds_count{{{labels}}} 1"),
+        format!("spindle_view_rows_returned_total{{{labels}}} 2"),
+    ] {
+        assert!(
+            metrics.lines().any(|held| held == line),
+            "no {line}:\n{metrics}"
+        );
+    }
+    assert!(
+        !metrics.contains("result=\"refused\""),
+        "no read was refused:\n{metrics}"
+    );
+    for (family, kind) in [
+        ("spindle_view_reads_total", "counter"),
+        ("spindle_view_read_duration_seconds", "histogram"),
+        ("spindle_view_rows_returned_total", "counter"),
+    ] {
+        let typed = format!("# TYPE {family} {kind}");
+        assert!(
+            metrics.lines().any(|line| line == typed),
+            "no {typed}:\n{metrics}"
+        );
+    }
+}
+
 /// `story:metrics-observed-series`: a gauge reports how long the last metrics scrape took.
 #[test]
 fn the_last_scrape_duration_is_a_gauge() {

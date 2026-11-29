@@ -15,6 +15,22 @@ are Spindle's releases.
   through `Host::new`, `Host::supplied` or `Host::admitted` times no admission and writes no
   sample; `spindle_host::Reader::admission_durations` reads the durations
   (`story:admission-durations`).
+- Three metric families at level `view`, labelled `component`, `domain`, `kind` (`view`) and
+  `name`: `spindle_view_reads_total`, the reads of each view by `result` (`answered`, or `refused`
+  once the view was found); `spindle_view_read_duration_seconds`, how long each read took,
+  answered or refused; and `spindle_view_rows_returned_total`, unit `rows`, the rows each answered
+  read returned (a page's rows, not its total). `Host::view`, `Host::listed_with` and
+  `Reader::listed_with` record each read once on the component that owns the view's source
+  (`spindle_telemetry::Record::Viewed`, `Sink::viewed`, `ViewRead`); the catalogue gains
+  `view.<View>.answered`, `.refused`, `.rows_returned` and `.duration_us` under the source `view`.
+  A read of a view the run does not have is not counted. The runtime's own reads are not client
+  reads: `play` and a deployed component read the match on each tick through the new
+  `Host::view_uncounted`, so `play` prints no `view.` counter. A request whose query value does
+  not parse is refused 400 before the host reads and is not counted; `rows_returned` counts the
+  rows the host read, which a `single`-form route answers as one.
+  `GET /__spindle/metrics/families` lists 25 families, and the `spindle.observe.MetricLabel`
+  description counts 25 and names `result` among the labels whose values Spindle defines
+  (`story:view-read-families`).
 
 ### Fixed
 

@@ -7,7 +7,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::catalogue::{Catalogue, Key, Kind};
-use crate::port::{Carried, Failure, Outcome, Record, Retried, StoreOp, Telemetry, Timed};
+use crate::port::{
+    Carried, Failure, Outcome, Record, Retried, StoreOp, Telemetry, Timed, ViewRead,
+};
 
 /// The upper bounds, in microseconds, of a duration histogram's buckets. A histogram has one
 /// count per bound, each counting the values above the previous bound and at most this one, and
@@ -49,6 +51,15 @@ struct Index {
     bytes_written: Option<usize>,
     /// By entity or event, the histogram of each [`StoreOp`].
     stored: HashMap<String, [Option<usize>; StoreOp::ALL.len()]>,
+    /// By view, its read counters, its read histogram and its rows returned.
+    views: HashMap<String, ViewIndex>,
+}
+
+#[derive(Debug, Default)]
+struct ViewIndex {
+    reads: [Option<usize>; ViewRead::ALL.len()],
+    duration: Option<usize>,
+    rows: Option<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -237,6 +248,15 @@ impl Index {
             Key::Stored { name, op, .. } => {
                 self.stored.entry(name.clone()).or_default()[op.index()] = Some(position);
             }
+            Key::ViewReads { view, read, .. } => {
+                self.views.entry(view.clone()).or_default().reads[read.index()] = Some(position);
+            }
+            Key::ViewDuration { view, .. } => {
+                self.views.entry(view.clone()).or_default().duration = Some(position);
+            }
+            Key::RowsReturned { view, .. } => {
+                self.views.entry(view.clone()).or_default().rows = Some(position);
+            }
         }
     }
 }
@@ -366,6 +386,27 @@ impl Telemetry for Counters {
                     .and_then(|index| index.decision),
                 elapsed,
             ),
+            // The read is counted by its result and timed whatever it was; only an answered
+            // read adds the rows it returned.
+            Record::Viewed {
+                view,
+                read,
+                rows,
+                elapsed,
+                ..
+            } => match self.index.views.get(view) {
+                None => false,
+                Some(index) => {
+                    let counted = self.add(index.reads[read.index()], 1);
+                    if counted {
+                        let _ = self.observe(index.duration, elapsed);
+                        if read == ViewRead::Answered {
+                            let _ = self.add(index.rows, rows);
+                        }
+                    }
+                    counted
+                }
+            },
         };
         if !counted {
             self.miss();
