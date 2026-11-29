@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-11-29
+
 ### Added
 
 - Four gauges at level `queue` a served run writes of what waits: `spindle_outbox_envelopes` and

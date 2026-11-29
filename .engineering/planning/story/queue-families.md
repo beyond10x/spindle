@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:queue-families
 kind: story
-status: active
+status: implemented
 title: 'An observed run exposes what waits: outbox, unacknowledged envelopes, pending ticks'
 relations:
 - serves: vision:spindle
@@ -77,10 +77,11 @@ scope:
   path: ui/src/api/generated
 - confidence: inferred
   path: website/docs/concepts/observe.md
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T11:56:23Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-29T11:56:23Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "active", to: "implemented", at: "2026-11-29T16:26:08Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":2,"review_outcome":8}}}
 ---
 # An observed run exposes what waits: outbox, unacknowledged envelopes, pending ticks
 
