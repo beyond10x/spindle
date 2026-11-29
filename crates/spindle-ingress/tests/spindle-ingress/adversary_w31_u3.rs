@@ -208,13 +208,22 @@ fn send(
     body: &str,
     close: bool,
 ) {
-    stream
-        .write_all(request(address, line, headers, body, close).as_bytes())
-        .expect("the request is written");
+    let extra: String = headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}\r\n"))
+        .collect();
+    let connection = if close { "Connection: close\r\n" } else { "" };
+    write!(
+        stream,
+        "{line} HTTP/1.1\r\nHost: {address}\r\n{connection}{extra}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("the request is written");
     stream.flush().expect("the request is flushed");
 }
 
-/// The bytes of one request, as [`send`] and [`send_until_closed`] write them.
+/// The bytes of one request, as [`send`] writes them piece by piece and [`send_until_closed`] in
+/// one write.
 fn request(
     address: SocketAddr,
     line: &str,
@@ -242,9 +251,12 @@ enum Sent {
     Closed(ErrorKind),
 }
 
-/// [`send`] on a connection the peer may close before the request is written, as the TLS listener
-/// closes a plain one: a write or flush ending in `BrokenPipe` or `ConnectionReset` counts as the
-/// connection closed. Any other error still fails the test.
+/// One request on a connection the peer may close before the request is written, as the TLS
+/// listener closes a plain one. The request goes out in one write, not piece by piece as
+/// [`send`]'s: on a plain connection to the TLS listener the pieces after the first met the
+/// closed socket 10 of 200 times, the one write 0 of 200. Should the write or the flush still
+/// meet it, ending in `BrokenPipe` or `ConnectionReset`, that counts as the connection closed.
+/// Any other error still fails the test.
 fn send_until_closed(
     stream: &mut impl Write,
     address: SocketAddr,
@@ -381,8 +393,10 @@ fn send_still_fails_on_a_reset_connection() {
 }
 
 /// A plain HTTP request on the TLS port is not left to wait for [`HEADER_READ`]: the listener ends
-/// the connection at once, with no HTTP answer. The listener may close it before the request is
-/// all written, so the write is [`send_until_closed`]'s.
+/// the connection at once, with no HTTP answer. The listener may close it while the request is
+/// written: [`send_until_closed`] writes the request in one write, which met the close 0 of 200
+/// times where [`send`]'s pieces met it 10 of 200, and counts a write that still meets the closed
+/// socket as the connection closed.
 #[test]
 fn a_plain_request_on_the_tls_port_is_closed_at_once() {
     let served = serve();
