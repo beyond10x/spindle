@@ -186,8 +186,10 @@ pub fn parse_job(name: &str) -> Result<Job> {
     })
 }
 
-/// How much worse `value` is than `base` in the direction of `better`: negative is better.
-pub fn worse_by(value: i64, base: i64, better: &Direction) -> i64 {
+/// How much worse `value` is than `base` in the direction of `better`: negative is better. In
+/// i128, so no two i64 values overflow it.
+pub fn worse_by(value: i64, base: i64, better: &Direction) -> i128 {
+    let (value, base) = (i128::from(value), i128::from(base));
     match better {
         Direction::Lower => value - base,
         Direction::Higher => base - value,
@@ -195,10 +197,11 @@ pub fn worse_by(value: i64, base: i64, better: &Direction) -> i64 {
 }
 
 /// The band of a figure: the wider of `percent` of the baseline value, rounded up to a whole
-/// unit, and `absolute` (`ratchet.specification.Tolerance`).
-pub fn band(base: i64, (percent, absolute): (i64, i64)) -> i64 {
+/// unit, and `absolute` (`ratchet.specification.Tolerance`). In i128: `|i64::MIN| * i64::MAX`
+/// is below 2^126.
+pub fn band(base: i64, (percent, absolute): (i64, i64)) -> i128 {
     let relative = (i128::from(base).abs() * i128::from(percent) + 99) / 100;
-    i64::try_from(relative).unwrap_or(i64::MAX).max(absolute)
+    relative.max(i128::from(absolute))
 }
 
 /// An integer figure value.

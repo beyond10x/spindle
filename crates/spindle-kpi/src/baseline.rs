@@ -231,13 +231,16 @@ pub fn seed(paths: &Paths, seed: &Seed) -> Result<Vec<String>> {
     let median = if n % 2 == 1 {
         values[n / 2]
     } else {
-        (values[n / 2 - 1] + values[n / 2] + 1).div_euclid(2)
+        // The mean of the two middle values, rounded half up; in i128, then back in i64's range.
+        let mean = (i128::from(values[n / 2 - 1]) + i128::from(values[n / 2]) + 1).div_euclid(2);
+        i64::try_from(mean).context("the median is over i64")?
     };
     let (min, max) = (values[0], values[n - 1]);
     if median <= 0 {
         bail!("{id}: a median of {median} gives no band in percent");
     }
-    let reach = i128::from((max - median).max(median - min));
+    let wide = |a: i64, b: i64| i128::from(a) - i128::from(b);
+    let reach = wide(max, median).max(wide(median, min));
     let percent = i64::try_from((100 * reach + i128::from(median) - 1) / i128::from(median))
         .context("the band is over i64")?;
 

@@ -409,3 +409,82 @@ fn a_baseline_that_does_not_parse_or_holds_a_broken_spread_is_refused() {
     tree.record("s.a", 10);
     tree.check("test").ok();
 }
+
+/// The class of the adversary's round-1 cases: every way a baseline loosens against the compared
+/// revision (a worse value, a wider tolerance, `better` flipped, an exact figure made sampled, the
+/// baseline file deleted) fails without a decision of this change, and an `authorized_by` the
+/// compared entry already carries is none; a new one lets each pass but the deletion.
+#[test]
+fn every_loosening_against_the_compared_revision_needs_a_decision_of_this_change() {
+    let tree = Tree::new("loosening");
+    tree.lane("test", &["t.a", "t.p"]);
+    let mut postgres = figure("t.p", "test", "lower", "exact", json!({}));
+    postgres["job"] = json!("postgres");
+    let with = |better: &str, kind: &str, absolute: i64| {
+        vec![
+            figure("t.a", "test", better, kind, json!({ "absolute": absolute })),
+            postgres.clone(),
+        ]
+    };
+    let decided = |value: i64, decision: &str| {
+        let mut e = entry("t.a", value);
+        e["authorized_by"] = json!(decision);
+        vec![e, entry("t.p", 1)]
+    };
+    tree.catalogue("test", with("lower", "exact", 0));
+    tree.baseline("test", decided(10, "D-1"));
+    let base = tree.commit("baseline, authorized by D-1");
+    tree.record("t.a", 10);
+    let against = || {
+        tree.kpi(
+            &[
+                "check",
+                "--job",
+                "gate",
+                "--lane",
+                "test",
+                "--against",
+                &base,
+            ],
+            &[],
+        )
+    };
+    against().ok();
+
+    // Each loosening, with the carried D-1, fails; with D-2, passes.
+    let cases: [(&str, &str, i64, i64); 4] = [
+        ("lower", "exact", 1, 10),
+        ("higher", "exact", 0, 10),
+        ("lower", "sampled", 0, 10),
+        ("lower", "exact", 0, 11),
+    ];
+    for (better, kind, absolute, value) in cases {
+        tree.catalogue("test", with(better, kind, absolute));
+        tree.baseline("test", decided(value, "D-1"));
+        tree.record("t.a", value);
+        against()
+            .fails(&[("baseline-worse-without-decision", "t.a")])
+            .says("is the compared entry's");
+        tree.baseline("test", decided(value, "D-2"));
+        against().ok();
+    }
+
+    // The baseline file deleted: the figure of the job is named, the one of another job is not,
+    // and no entry is left to authorize it.
+    tree.catalogue("test", with("lower", "exact", 0));
+    std::fs::remove_file(tree.path("kpi/baseline/test.json")).unwrap();
+    against().fails(&[("baseline-worse-without-decision", "t.a")]);
+    tree.kpi(
+        &[
+            "check",
+            "--job",
+            "postgres",
+            "--lane",
+            "test",
+            "--against",
+            &base,
+        ],
+        &[],
+    )
+    .fails(&[("baseline-worse-without-decision", "t.p")]);
+}

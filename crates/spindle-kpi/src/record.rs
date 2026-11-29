@@ -44,6 +44,10 @@ pub fn integer_of(file: &Path) -> Result<i64> {
 
 /// The bytes of the files, a directory summed over every file under it.
 pub fn bytes_of(paths: &[PathBuf]) -> Result<i64> {
+    fn add(a: u64, b: u64) -> Result<u64> {
+        a.checked_add(b)
+            .ok_or_else(|| anyhow!("the byte count is over u64"))
+    }
     fn size(path: &Path) -> Result<u64> {
         let meta = fs::symlink_metadata(path)
             .with_context(|| format!("{} does not exist", path.display()))?;
@@ -52,7 +56,7 @@ pub fn bytes_of(paths: &[PathBuf]) -> Result<i64> {
             for entry in
                 fs::read_dir(path).with_context(|| format!("reading {}", path.display()))?
             {
-                sum += size(&entry?.path())?;
+                sum = add(sum, size(&entry?.path())?)?;
             }
             Ok(sum)
         } else {
@@ -61,7 +65,7 @@ pub fn bytes_of(paths: &[PathBuf]) -> Result<i64> {
     }
     let mut sum: u64 = 0;
     for path in paths {
-        sum += size(path)?;
+        sum = add(sum, size(path)?)?;
     }
     i64::try_from(sum).context("the byte count is over i64")
 }

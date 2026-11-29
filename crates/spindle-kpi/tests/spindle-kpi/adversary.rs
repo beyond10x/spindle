@@ -32,7 +32,13 @@ fn a_baseline_file_deleted_since_the_compared_revision_is_not_a_lane_not_yet_hel
     tree.lane("test", &["t.a"]);
     tree.catalogue(
         "test",
-        vec![figure("t.a", "test", "lower", "exact", json!({ "absolute": 0 }))],
+        vec![figure(
+            "t.a",
+            "test",
+            "lower",
+            "exact",
+            json!({ "absolute": 0 }),
+        )],
     );
     tree.baseline("test", vec![entry("t.a", 10)]);
     let base = tree.commit("baseline");
@@ -50,13 +56,25 @@ fn a_flipped_direction_does_not_make_a_worse_baseline_better() {
     tree.lane("test", &["t.a"]);
     tree.catalogue(
         "test",
-        vec![figure("t.a", "test", "lower", "exact", json!({ "absolute": 0 }))],
+        vec![figure(
+            "t.a",
+            "test",
+            "lower",
+            "exact",
+            json!({ "absolute": 0 }),
+        )],
     );
     tree.baseline("test", vec![entry("t.a", 10)]);
     let base = tree.commit("baseline, lower is better");
     tree.catalogue(
         "test",
-        vec![figure("t.a", "test", "higher", "exact", json!({ "absolute": 0 }))],
+        vec![figure(
+            "t.a",
+            "test",
+            "higher",
+            "exact",
+            json!({ "absolute": 0 }),
+        )],
     );
     tree.baseline("test", vec![entry("t.a", 50)]);
     tree.record("t.a", 50);
@@ -71,7 +89,13 @@ fn a_decision_of_the_compared_revision_does_not_authorize_a_further_worsening() 
     tree.lane("test", &["t.a"]);
     tree.catalogue(
         "test",
-        vec![figure("t.a", "test", "lower", "exact", json!({ "absolute": 0 }))],
+        vec![figure(
+            "t.a",
+            "test",
+            "lower",
+            "exact",
+            json!({ "absolute": 0 }),
+        )],
     );
     let mut decided = entry("t.a", 12);
     decided["authorized_by"] = json!("D-1");
@@ -92,10 +116,17 @@ fn a_value_at_the_edge_of_i64_is_judged_not_panicked_on() {
     tree.lane("test", &["t.a"]);
     tree.catalogue(
         "test",
-        vec![figure("t.a", "test", "lower", "exact", json!({ "absolute": 0 }))],
+        vec![figure(
+            "t.a",
+            "test",
+            "lower",
+            "exact",
+            json!({ "absolute": 0 }),
+        )],
     );
     tree.baseline("test", vec![entry("t.a", 10)]);
     tree.commit("baseline");
-    tree.kpi(&["record", "t.a", &i64::MIN.to_string()], &[]).ok();
+    tree.kpi(&["record", "t.a", &i64::MIN.to_string()], &[])
+        .ok();
     tree.check("test").fails(&[("improved-not-taken", "t.a")]);
 }

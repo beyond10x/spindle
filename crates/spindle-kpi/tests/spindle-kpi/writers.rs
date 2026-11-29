@@ -65,17 +65,88 @@ fn mentions(token: &str) -> bool {
         .contains(MEASURED)
 }
 
-/// Whether a line writes to `target/kpi/measured`: a redirect `>` or `>>`, `tee`, `cp` or `mv` with
-/// the path as their target, or `fs::write`, `File::create`, `create_dir` or `writeFileSync` on it.
-/// A line that only mentions the path is not a writer.
+/// The calls that write a file or make a directory.
+const CALLS: [&str; 4] = ["fs::write", "File::create", "create_dir", "writeFileSync"];
+
+/// The statement that starts at line `at`: the line, joined with the lines a trailing `\` continues
+/// it onto, and, when it opens one of `CALLS`, with the lines up to that call's closing parenthesis
+/// (rustfmt splits a call that does not fit one line). At most 64 lines.
+fn statement(lines: &[&str], at: usize) -> (String, usize) {
+    let mut text = lines[at].to_owned();
+    let mut next = at + 1;
+    let limit = (at + 64).min(lines.len());
+    while text.ends_with('\\') && next < limit {
+        text.pop();
+        text.push(' ');
+        text.push_str(lines[next]);
+        next += 1;
+    }
+    let Some(call) = CALLS.iter().filter_map(|c| text.find(c)).min() else {
+        return (text, next);
+    };
+    let (mut opened, mut depth) = (false, 0i32);
+    let count = |part: &str, opened: &mut bool, depth: &mut i32| {
+        for c in part.chars() {
+            match c {
+                '(' => {
+                    *opened = true;
+                    *depth += 1;
+                }
+                ')' => *depth -= 1,
+                _ => {}
+            }
+        }
+    };
+    count(&text[call..], &mut opened, &mut depth);
+    // rustfmt keeps a call's `(` on its line; a name without one (a comment, a path) joins nothing.
+    while opened && depth > 0 && next < limit {
+        text.push(' ');
+        text.push_str(lines[next]);
+        count(lines[next], &mut opened, &mut depth);
+        next += 1;
+    }
+    (text, next)
+}
+
+/// The target a `cp`, `mv`, `install` or `ln` names: `-t <dir>`, `-t<dir>`, a short-option cluster
+/// ending in `t` then `<dir>`, `--target-directory=<dir>` or `--target-directory <dir>`, else its
+/// last operand.
+fn copy_target<'a>(args: &[&'a str]) -> Option<&'a str> {
+    let mut operands = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let word = args[i];
+        if let Some(dir) = word.strip_prefix("--target-directory=") {
+            return Some(dir);
+        }
+        if word == "--target-directory" {
+            return args.get(i + 1).copied();
+        }
+        if let Some(cluster) = word.strip_prefix('-').filter(|c| !c.starts_with('-')) {
+            if let Some(t) = cluster.find('t') {
+                let rest = &cluster[t + 1..];
+                return if rest.is_empty() {
+                    args.get(i + 1).copied()
+                } else {
+                    Some(rest)
+                };
+            }
+        } else if !word.starts_with("--") {
+            operands.push(word);
+        }
+        i += 1;
+    }
+    operands.last().copied()
+}
+
+/// Whether a statement writes to `target/kpi/measured`: a redirect `>` or `>>`, `tee`, `cp`, `mv`,
+/// `install` or `ln` with the path as their target, or one of `CALLS` on it. A statement that only
+/// mentions the path is not a writer.
 fn writes(line: &str) -> bool {
     if !line.contains(MEASURED) {
         return false;
     }
-    if ["fs::write", "File::create", "create_dir", "writeFileSync"]
-        .iter()
-        .any(|call| line.contains(call))
-    {
+    if CALLS.iter().any(|call| line.contains(call)) {
         return true;
     }
     // Redirects: the word after `>` or `>>`.
@@ -92,18 +163,17 @@ fn writes(line: &str) -> bool {
     // tee, cp and mv: each simple command of the line.
     for command in line.split(['|', ';', '&']) {
         let words: Vec<&str> = command.split_whitespace().collect();
-        let Some(at) = words.iter().position(|w| matches!(*w, "tee" | "cp" | "mv")) else {
+        let Some(at) = words
+            .iter()
+            .position(|w| matches!(*w, "tee" | "cp" | "mv" | "install" | "ln"))
+        else {
             continue;
         };
-        let args: Vec<&str> = words[at + 1..]
-            .iter()
-            .copied()
-            .filter(|w| !w.starts_with('-'))
-            .collect();
+        let args = &words[at + 1..];
         let target = if words[at] == "tee" {
-            args.iter().any(|w| mentions(w))
+            args.iter().any(|w| !w.starts_with('-') && mentions(w))
         } else {
-            args.last().is_some_and(|w| mentions(w))
+            copy_target(args).is_some_and(mentions)
         };
         if target {
             return true;
@@ -119,14 +189,19 @@ fn writers(root: &Path) -> Vec<String> {
         let Ok(text) = fs::read_to_string(&path) else {
             continue;
         };
-        for (n, line) in text.lines().enumerate() {
-            if writes(line) {
+        let lines: Vec<&str> = text.lines().collect();
+        // Each statement once, at its first line; the lines it joined are not read again alone.
+        let mut n = 0;
+        while n < lines.len() {
+            let (statement, next) = statement(&lines, n);
+            if writes(&statement) {
                 found.push(format!(
                     "{}:{}",
                     path.strip_prefix(root).unwrap().display(),
                     n + 1
                 ));
             }
+            n = next;
         }
     }
     found
@@ -263,5 +338,48 @@ fn a_cp_or_mv_naming_its_target_directory_by_flag_is_found() {
         "scripts/flag.sh",
         "cp -t target/kpi/measured/ x.json\nmv --target-directory=target/kpi/measured x.json\n",
     );
-    assert_eq!(writers(&tree.dir), ["scripts/flag.sh:1", "scripts/flag.sh:2"]);
+    assert_eq!(
+        writers(&tree.dir),
+        ["scripts/flag.sh:1", "scripts/flag.sh:2"]
+    );
+}
+
+/// The rest of both classes the adversary's two cases are members of: a statement split over lines
+/// (each call of `CALLS`, a shell line continued by `\`) is found at its first line, and a copy whose
+/// target a flag names (`-t<dir>`, a cluster ending in `t`, `--target-directory <dir>`, `install`
+/// and `ln`) is found; a split call or a copy that only reads the directory is not.
+#[test]
+fn every_split_statement_and_target_flag_of_the_class_is_found() {
+    let tree = Tree::new("writers-class-split");
+    tree.write(
+        "crates/other/src/lib.rs",
+        "fn f() {\n    std::fs::File::create(\n        root.join(\"target/kpi/measured/a.json\"),\n    )\n    .unwrap();\n    std::fs::create_dir_all(\n        \"target/kpi/measured\",\n    )\n    .unwrap();\n    let x = std::fs::read(\n        \"target/kpi/measured/b.json\",\n    );\n    // create_dir is named here without a call\n    let y = \"target/kpi/measured\";\n}\n",
+    );
+    tree.write(
+        "website/x.ts",
+        "writeFileSync(\n  'target/kpi/measured/c.json',\n  '1',\n);\n",
+    );
+    tree.write(
+        "scripts/split.sh",
+        "cp x.json \\\n  target/kpi/measured/\necho 1 \\\n  > target/kpi/measured/d.json\ncp \\\n  target/kpi/measured/e.json out/\n",
+    );
+    tree.write(
+        "scripts/flags.sh",
+        "cp -ttarget/kpi/measured x.json\nmv -ft target/kpi/measured x.json\ncp --target-directory target/kpi/measured x.json\ninstall -t target/kpi/measured x.json\nln -s x.json target/kpi/measured/x.json\ncp -t out/ target/kpi/measured/x.json\n",
+    );
+    assert_eq!(
+        writers(&tree.dir),
+        [
+            "crates/other/src/lib.rs:2",
+            "crates/other/src/lib.rs:6",
+            "scripts/flags.sh:1",
+            "scripts/flags.sh:2",
+            "scripts/flags.sh:3",
+            "scripts/flags.sh:4",
+            "scripts/flags.sh:5",
+            "scripts/split.sh:1",
+            "scripts/split.sh:3",
+            "website/x.ts:1",
+        ]
+    );
 }

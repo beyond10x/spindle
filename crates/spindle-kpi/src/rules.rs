@@ -178,19 +178,54 @@ pub fn check(paths: &Paths, check: &Check) -> Result<Report> {
             figures: Vec::new(),
             lane: Box::new(spindle_kpi_api::Lane::Test),
         });
+        let old = match &check.against {
+            Some(rev) => on_revision(paths, lane, rev)?,
+            None => None,
+        };
         let Some(baseline) = read_baseline(paths, lane)? else {
-            report.notes.push(format!(
-                "kpi: lane {lane}: not held: no {} yet",
-                baseline_path(lane)
-            ));
+            match (&old, &check.against) {
+                // A baseline file the compared revision holds and this tree does not: every rule of
+                // the lane would be off, so each of its figures of the job is a baseline made worse,
+                // which no entry can authorize.
+                (Some((old_baseline, old_catalogue)), Some(rev)) => {
+                    for e in &old_baseline.figures {
+                        let id = e.id.0.as_str();
+                        let of_job = |c: &KpiCatalogue| {
+                            c.figures
+                                .iter()
+                                .find(|k| k.id.0 == id)
+                                .map(|k| job_name(&k.job) == job)
+                        };
+                        let held = of_job(&catalogue)
+                            .or_else(|| old_catalogue.as_ref().and_then(of_job))
+                            .unwrap_or(true);
+                        if held {
+                            report.violations.push(Violation {
+                                rule: Rule::BaselineWorseWithoutDecision,
+                                id: id.to_owned(),
+                                detail: format!(
+                                    "{} holds it on {rev} and is gone from this tree, which drops every rule of lane {lane}",
+                                    baseline_path(lane)
+                                ),
+                            });
+                        }
+                    }
+                }
+                _ => report.notes.push(format!(
+                    "kpi: lane {lane}: not held: no {} yet",
+                    baseline_path(lane)
+                )),
+            }
             continue;
         };
         report.held += 1;
         unmatched(lane, &variants, &catalogue, &baseline, &mut report);
-        let old = match &check.against {
-            Some(rev) => on_revision(paths, lane, rev, &mut report)?,
-            None => None,
-        };
+        if let (None, Some(rev)) = (&old, &check.against) {
+            report.notes.push(format!(
+                "kpi: lane {lane}: no {} on {rev}; the baseline is not compared with it",
+                baseline_path(lane)
+            ));
+        }
         for id in &variants {
             let Some(kpi) = catalogue.figures.iter().find(|k| &k.id.0 == id) else {
                 continue;
@@ -209,7 +244,7 @@ pub fn check(paths: &Paths, check: &Check) -> Result<Report> {
                     kpi,
                     base_value,
                     tol,
-                    base.authorized_by.clone(),
+                    &base.authorized_by,
                     old_baseline,
                     old_catalogue.as_ref(),
                     &mut report,
@@ -342,13 +377,12 @@ fn unmatched(
     }
 }
 
-/// The lane's baseline and catalogue on the compared revision, or `None` with a printed line when
-/// the revision has no baseline file of the lane.
+/// The lane's baseline and catalogue on the compared revision, or `None` when the revision has no
+/// baseline file of the lane.
 fn on_revision(
     paths: &Paths,
     lane: &str,
     rev: &str,
-    report: &mut Report,
 ) -> Result<Option<(KpiBaseline, Option<KpiCatalogue>)>> {
     let show = |rel: &str| -> Result<Option<String>> {
         let spec = format!("{rev}:./{rel}");
@@ -361,10 +395,6 @@ fn on_revision(
         }
     };
     let Some(baseline) = show(&baseline_path(lane))? else {
-        report.notes.push(format!(
-            "kpi: lane {lane}: no {} on {rev}; the baseline is not compared with it",
-            baseline_path(lane)
-        ));
         return Ok(None);
     };
     let baseline = parse_baseline(&baseline, &format!("{rev}:{}", baseline_path(lane)))?;
@@ -378,43 +408,65 @@ fn on_revision(
     Ok(Some((baseline, catalogue)))
 }
 
-/// `baseline-worse-without-decision`: a baseline value worse than on the compared revision, or a
-/// tolerance wider, without `authorized_by` on the baseline entry.
+/// `baseline-worse-without-decision`: against the compared revision, a baseline value worse, a
+/// tolerance wider, `better` flipped, or an exact figure made sampled, without a decision of this
+/// change: an `authorized_by` on the baseline entry that the compared entry does not carry already
+/// (a decision carried over authorized the compared value, not a further one).
 #[allow(clippy::too_many_arguments)]
 fn widened(
     id: &str,
     kpi: &Kpi,
     value: i64,
     (percent, absolute): (i64, i64),
-    authorized_by: EssPresence<String>,
+    authorized_by: &EssPresence<String>,
     old_baseline: &KpiBaseline,
     old_catalogue: Option<&KpiCatalogue>,
     report: &mut Report,
 ) -> Result<()> {
-    if !matches!(authorized_by, EssPresence::Absent) {
-        return Ok(());
-    }
     let Some(old) = entry(old_baseline, id) else {
         return Ok(());
     };
-    let old_value = integer(&old.value, id)?;
-    if worse_by(value, old_value, &kpi.better) > 0 {
+    if let EssPresence::Present(decision) = authorized_by
+        && old.authorized_by != EssPresence::Present(decision.clone())
+    {
+        return Ok(());
+    }
+    let without = match authorized_by {
+        EssPresence::Present(decision) => format!(
+            "and its authorized_by {decision} is the compared entry's, no decision of this change"
+        ),
+        EssPresence::Absent => "and the entry has no authorized_by".to_owned(),
+    };
+    let mut push = |detail: String| {
         report.violations.push(Violation {
             rule: Rule::BaselineWorseWithoutDecision,
             id: id.to_owned(),
-            detail: format!("baseline {value} is worse than {old_value} on the compared revision, and the entry has no authorized_by"),
-        });
+            detail: format!("{detail} on the compared revision, {without}"),
+        })
+    };
+    let old_kpi = old_catalogue.and_then(|c| c.figures.iter().find(|k| k.id.0 == id));
+    let old_value = integer(&old.value, id)?;
+    if worse_by(value, old_value, &kpi.better) > 0 {
+        push(format!("baseline {value} is worse than {old_value}"));
     }
-    if let Some(old_kpi) = old_catalogue.and_then(|c| c.figures.iter().find(|k| k.id.0 == id)) {
+    if let Some(old_kpi) = old_kpi {
         let (old_percent, old_absolute) = tolerance(&old_kpi.tolerance, id)?;
         if percent > old_percent || absolute > old_absolute {
-            report.violations.push(Violation {
-                rule: Rule::BaselineWorseWithoutDecision,
-                id: id.to_owned(),
-                detail: format!(
-                    "tolerance percent {percent}, absolute {absolute} is wider than percent {old_percent}, absolute {old_absolute} on the compared revision, and the entry has no authorized_by"
-                ),
-            });
+            push(format!(
+                "tolerance percent {percent}, absolute {absolute} is wider than percent {old_percent}, absolute {old_absolute}"
+            ));
+        }
+        if old_kpi.better != kpi.better {
+            push(format!(
+                "{} is better, {} is better",
+                crate::direction_name(&kpi.better),
+                crate::direction_name(&old_kpi.better)
+            ));
+        }
+        if matches!(*old_kpi.kind, MeasurementKind::Exact)
+            && matches!(*kpi.kind, MeasurementKind::Sampled)
+        {
+            push("sampled, compared within a band and only on CI; exact".to_owned());
         }
     }
     Ok(())
