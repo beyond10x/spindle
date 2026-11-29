@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T19:41:34Z",
+  "actor": "human:operator",
+  "artifact": "story:kpi-catalogue-specified",
+  "kind": "story",
+  "revision": 11,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46300783423 (PR 137 Gate, PostgreSQL, macOS green on a6657c3fa1777a4d67f3110e2ab9bc87cfd12c4e; merged 9615c518a93e5ebbb89134341a5a3c6ab1bb4fc5)"
+  }
+}

@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-11-29
+
 ### Added
 
 - Spindle's specification declares its own key figures: the types-only domain `spindle.kpi`
