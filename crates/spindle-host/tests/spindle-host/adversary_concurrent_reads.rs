@@ -448,6 +448,97 @@ fn too_few_commands_fail_naming_the_counts() {
     }
 }
 
+/// Adversary, wave 40 U6: one mode a command short of [`MIN_COMMANDS`] fails the comparison
+/// however many the other mode timed, and two full blocks each are enough. The case above gives
+/// both modes too few, so it stays green where the count check reads `||` for `&&` or `>` for
+/// `>=`: then 9 idle times beside 40 reading ones reach the trimmed mean, which drops none of 9.
+#[test]
+fn adversary_w40_u6_one_mode_short_of_the_minimum_fails_whatever_the_other_timed() {
+    let times = |count: usize| vec![Duration::from_millis(1); count];
+    let within = Duration::from_secs(8);
+    let short = MIN_COMMANDS - 1;
+    for (idle, reading) in [(short, BLOCK * BLOCKS), (BLOCK * BLOCKS, short)] {
+        let panic = std::panic::catch_unwind(|| {
+            assert_not_paid_for("one mode short", (times(idle), times(reading)), within);
+        })
+        .expect_err("one mode a command short of the minimum, and the comparison passed");
+        let message = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+            .unwrap_or_default();
+        assert!(
+            message.contains(&format!("{idle} idle"))
+                && message.contains(&format!("{reading} reading")),
+            "{idle} idle and {reading} reading times failed for another reason: {message:?}"
+        );
+    }
+    assert_not_paid_for(
+        "two blocks each",
+        (times(MIN_COMMANDS), times(MIN_COMMANDS)),
+        within,
+    );
+}
+
+/// Whether the thread beside read since [`paying`] last ran a command.
+static READ_SINCE_WRITE: AtomicBool = AtomicBool::new(false);
+
+/// [`read_members`], noting that a read ran.
+fn read_noted(reader: &Reader) {
+    READ_SINCE_WRITE.store(true, Ordering::SeqCst);
+    read_members(reader);
+}
+
+/// What a command of [`paying`] costs, and what it costs on top where a read ran since the last.
+const OWN: Duration = Duration::from_millis(10);
+const PAID: Duration = Duration::from_millis(40);
+
+/// A writer that pays for the read beside it, as the reviewed mutant of the reading handle
+/// does (a read makes the next write copy every entity): a command takes [`OWN`], and
+/// [`OWN`] + [`PAID`] where a read ran since the last command.
+fn paying(host: &mut Host, command: &str, input: Value) {
+    let paid = READ_SINCE_WRITE.swap(false, Ordering::SeqCst);
+    std::thread::sleep(if paid { OWN + PAID } else { OWN });
+    submit(host, command, input);
+}
+
+/// Adversary, wave 40 U6: a writer whose every command beside a read takes 5 times its own
+/// time (50 ms against 10 ms, over the bound of 4 times plus 2 ms, 42 ms) fails the comparison
+/// over all `BLOCKS * 2` blocks. It passes: the first command of each idle block pays for the
+/// read the block before it ended with, so 7 of the 40 idle times are paid, the trim drops 4
+/// and the idle mean rises to about 13.3 ms, a bound of about 55 ms. The reviewed mutant on
+/// PostgreSQL does the same: each idle block's first command took 17 to 27 ms against about
+/// 2.5 ms, the idle mean rose from about 2.5 to 4.0 to 4.8 ms, and 200 loans passed.
+#[test]
+fn adversary_w40_u6_a_writer_paying_five_times_its_time_for_each_read_fails() {
+    let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state");
+    let mut host = host("memory", state.path());
+    let reader = host.reader();
+    READ_SINCE_WRITE.store(false, Ordering::SeqCst);
+    let deadline = Instant::now() + IN_MEMORY;
+    let (idle, reading) = joins(&mut host, &reader, read_noted, paying, deadline);
+    assert_eq!(
+        (idle.len(), reading.len()),
+        (BLOCK * BLOCKS, BLOCK * BLOCKS),
+        "every block ran"
+    );
+    let verdict = std::panic::catch_unwind(|| {
+        assert_not_paid_for(
+            "a writer paying 5 times its time for each read",
+            (idle.clone(), reading.clone()),
+            IN_MEMORY,
+        );
+    });
+    let paid_idle = idle.iter().filter(|taken| **taken >= OWN + PAID).count();
+    assert!(
+        verdict.is_err(),
+        "a writer whose commands beside a read take {:?} against {OWN:?} passed the comparison: \
+         {paid_idle} of the {} idle commands paid for the read before their block",
+        reading.iter().sum::<Duration>() / u32::try_from(reading.len()).expect("a few"),
+        idle.len()
+    );
+}
+
 /// The same for `GET /api/events`: every event published since the last reset is one value its
 /// readers share, so a command that publishes while a read holds it copies the whole history.
 #[test]
