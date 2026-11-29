@@ -349,6 +349,60 @@ fn a_record_cut_by_another_record_is_removed_whole() {
     assert_eq!(reported_exit(console), code(0));
 }
 
+/// A guest command line with two kernel-timestamp-shaped texts, then init's report whole on its
+/// own line. Init's relay prefixes and ends every command line, so the kernel cut nothing here.
+#[test]
+fn two_stamps_in_a_guest_line_do_not_swallow_the_init_report() {
+    let console = "\
+guest| seen [    1.000000] a and [    2.000000] b
+spindle-init: exit code=0
+[    6.062984] reboot: Power down
+";
+    assert_eq!(
+        reported_exit(console),
+        code(0),
+        "init's whole report line follows the guest's line"
+    );
+}
+
+/// The rule `reported_exit` documents: text the command printed is never the last report of a
+/// guest that init ended, with the guest line holding two kernel-timestamp-shaped texts.
+#[test]
+fn a_guest_report_before_two_stamps_is_not_taken_for_the_init_report() {
+    let console = "\
+guest| spindle-init: exit code=7 [    1.000000] a [    2.000000] b
+spindle-init: exit code=0
+";
+    assert_eq!(
+        reported_exit(console),
+        code(0),
+        "init reported 0; 7 is the command's own text"
+    );
+}
+
+/// A guest command that prints one long line of kernel-timestamp-shaped texts: about 1 MiB,
+/// read once by `QemuInstance::finish`. A pass linear in the console's length takes milliseconds.
+#[test]
+fn a_long_guest_line_of_stamps_is_read_in_linear_time() {
+    let mut console = String::from("guest| ");
+    for _ in 0..75_000 {
+        console.push_str("[    1.000000]");
+    }
+    console.push_str("\nspindle-init: exit code=0\n");
+    let (done, finished) = std::sync::mpsc::channel();
+    let started = Instant::now();
+    std::thread::spawn(move || {
+        let _ = reported_exit(&console);
+        let _ = done.send(());
+    });
+    assert!(
+        finished.recv_timeout(Duration::from_secs(3)).is_ok(),
+        "reading the exit of a {} byte console took over 3 s (still running at {:?})",
+        75_000 * 14 + 34,
+        started.elapsed()
+    );
+}
+
 #[test]
 fn a_network_prefix_longer_than_32_is_refused() {
     let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
