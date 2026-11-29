@@ -237,3 +237,31 @@ fn task_check_removes_measurements_first_and_checks_last() {
         "{commands:?}"
     );
 }
+
+/// The adversary's cases (wave 48, U3): writers of the story's class that the line scan does not
+/// find. rustfmt splits a call that does not fit one line, so `fs::write` and its path land on two
+/// lines.
+#[test]
+fn a_writer_split_over_lines_by_rustfmt_is_found() {
+    let tree = Tree::new("writers-adv-rustfmt");
+    tree.write(
+        "crates/other/src/lib.rs",
+        "fn f() {\n    std::fs::write(\n        \"target/kpi/measured/d.json\",\n        serde_json::to_string(&measurement).unwrap(),\n    )\n    .unwrap();\n}\n",
+    );
+    assert_ne!(
+        writers(&tree.dir),
+        Vec::<String>::new(),
+        "an fs::write rustfmt split over lines is not found"
+    );
+}
+
+/// `cp -t` and `mv --target-directory=` name their target before the source.
+#[test]
+fn a_cp_or_mv_naming_its_target_directory_by_flag_is_found() {
+    let tree = Tree::new("writers-adv-target-flag");
+    tree.write(
+        "scripts/flag.sh",
+        "cp -t target/kpi/measured/ x.json\nmv --target-directory=target/kpi/measured x.json\n",
+    );
+    assert_eq!(writers(&tree.dir), ["scripts/flag.sh:1", "scripts/flag.sh:2"]);
+}
