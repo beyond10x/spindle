@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:store-and-kernel-durations
 kind: story
-status: active
+status: implemented
 title: An observed run times the decision and the store separately
 relations:
 - serves: vision:spindle
@@ -62,10 +62,11 @@ scope:
   path: website/docs/concepts/observe.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 15
+revision: 16
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T02:20:35Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-29T02:20:35Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "active", to: "implemented", at: "2026-11-29T04:21:10Z", actor: "human:operator", revision: 16, decided_on: {"recorded":{"test_result":2,"review_outcome":8}}}
 ---
 # An observed run times the decision and the store separately
 
