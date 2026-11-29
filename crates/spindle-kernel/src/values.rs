@@ -4,7 +4,9 @@
 //! Only the sources Spindle's own specification and the `rally` example use,
 //! `{append: input.<path>}`, and a field or the state of the row an input field names
 //! (`{related: {via: input.<field>, field: …}}`), or of the row a reference of that row names
-//! (`{related: {via: [input.<field>, <field>], field: …}}`), and what a set outcome changed
+//! (`{related: {via: [input.<field>, <field>], field: …}}`), or of the row a reference stored on
+//! the subject names, one hop (`{related: {via: <field>, field: …}}`, outside an error's fields),
+//! and what a set outcome changed
 //! (`{count: changed}`, `{changed: …}`), a value an expression computes (`{expr: …}`, outside
 //! an error), a field of the response the run answers (`{response: …}`, in an event payload),
 //! the first element of a list of references that names no row (`{missing: input.<list>}`),

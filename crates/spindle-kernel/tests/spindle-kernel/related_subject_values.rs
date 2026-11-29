@@ -590,4 +590,13 @@ fn the_status_row_names_the_subject_read() {
         row.contains("reads through a reference stored on the subject the same way, one hop"),
         "the row names the subject read: {row}"
     );
+    for evidence in [
+        "crates/spindle-kernel/tests/spindle-kernel/related_chain_values.rs::a_value_source_through_two_rows_reads_the_far_row",
+        "crates/spindle-kernel/tests/spindle-kernel/related_subject_values.rs::related_subject_values_agree_with_the_interpreter",
+    ] {
+        assert!(
+            row.contains(evidence),
+            "the row names {evidence} among the tests that hold it: {row}"
+        );
+    }
 }

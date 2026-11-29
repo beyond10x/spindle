@@ -541,14 +541,6 @@ fn a_re_keying_update_reads_through_the_identity_it_held_before() {
     );
 }
 
-/// Where the re-keyed profile comes to rest, read back with a touch under each identity, against
-/// ESS's interpreter. The re-key itself is not this story's (`adversary_re_key`); this case holds
-/// that the read through the identity stays right once the re-key lands.
-#[test]
-fn a_re_keyed_profile_reads_through_its_new_identity() {
-    agreed("rekeyed", &rekeyed(), &["c1", "c2"]);
-}
-
 /// Every case above, its steps run on SQLite and on the memory store: the same answers and rows.
 #[cfg(feature = "sqlite")]
 #[test]

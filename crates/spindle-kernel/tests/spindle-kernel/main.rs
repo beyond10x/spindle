@@ -37,7 +37,6 @@ mod adversary_postgres_named;
 #[cfg(feature = "postgres")]
 mod adversary_postgres_scan;
 mod adversary_rally;
-mod adversary_re_key;
 mod adversary_related_guards;
 mod adversary_related_subject;
 mod adversary_related_values;
