@@ -319,6 +319,40 @@ fn a_feed_read_outlasts_its_bound_while_an_older_transaction_runs() {
     );
 }
 
+/// `story:feed-turn-wait-under-long-hold`: with a pool of 1 the reading handle runs one read at
+/// a time. Two reads of it whose write an older transaction holds back past their bound both
+/// answer it once that transaction ended: the one waiting for the feed leaves its turn to the
+/// other while it waits.
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn a_held_back_read_leaves_the_reading_handle_to_other_reads_on_postgres() {
+    let mut database = database();
+    database.pool = 1;
+    let mut store = open(&database, &fresh("onepool"));
+    store.feed_wait(Duration::from_millis(300), Duration::from_secs(10));
+    let reading = store
+        .reading()
+        .expect("a PostgreSQL store reads beside its writer");
+    let holder = older_transaction(Duration::from_millis(1500));
+    store.commit(&opened()).expect("the match is created");
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| reading.events_after(0, usize::MAX));
+        let second = scope.spawn(|| reading.events_after(0, usize::MAX));
+        (
+            first.join().expect("the first read ends"),
+            second.join().expect("the second read ends"),
+        )
+    });
+    holder.join().expect("the older transaction ends");
+    for (read, which) in [(first, "first"), (second, "second")] {
+        assert_eq!(
+            names(read.unwrap_or_else(|error| panic!("the {which} read answers: {error}"))),
+            ["apart.match.Opened"],
+            "the {which} read answers the event once the older transaction ended"
+        );
+    }
+}
+
 /// `story:feed-wait-under-load`, which transactions hold the feed back: a transaction that only
 /// read, open since before the store's write, took no transaction id and holds nothing back, so
 /// the read answers the write while it is still open.
