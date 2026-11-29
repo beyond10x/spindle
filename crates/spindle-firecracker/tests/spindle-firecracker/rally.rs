@@ -69,8 +69,8 @@ fn firecracker() -> Host {
 
 /// `spindle-guest-init` and `b10x-spindle`, built for [`GUEST_TARGET`] in release, stripped, by
 /// `task check:vm` before the tests, in `SPINDLE_GUEST_BIN_DIR` (default: this workspace's
-/// `target/x86_64-unknown-linux-musl/release`). Builds nothing: a missing binary is named with
-/// the task that builds it.
+/// `target/x86_64-unknown-linux-musl/release`). Builds nothing and does not check that they are
+/// current: a missing binary is named with the task that builds it.
 fn guest_binaries() -> Result<(PathBuf, PathBuf), String> {
     let bin = std::env::var_os("SPINDLE_GUEST_BIN_DIR")
         .map(PathBuf::from)
@@ -92,7 +92,8 @@ fn guest_binaries() -> Result<(PathBuf, PathBuf), String> {
     } else {
         Err(format!(
             "{} missing: `task check:vm` builds the guest binaries and sets SPINDLE_GUEST_BIN_DIR \
-             to where they are",
+             to where they are; a VM run outside it runs `task vm:guest-binaries` first, as the \
+             lookup does not check that they are current",
             missing.join(", ")
         ))
     }

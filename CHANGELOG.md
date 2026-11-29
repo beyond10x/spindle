@@ -9,10 +9,12 @@ are Spindle's releases.
 ### Fixed
 
 - `task check:vm` builds the static musl guest binaries of both launchers once, release and
-  stripped, before the VM tests, and sets `SPINDLE_GUEST_BIN_DIR` to where they are. The VM tests
-  of `spindle-qemu` and `spindle-firecracker` no longer start a nested `cargo build`: they read the
-  binaries from `SPINDLE_GUEST_BIN_DIR` (default `target/x86_64-unknown-linux-musl/release`) and
-  fail naming the missing path and `task check:vm`. `StaticBinaries::build` and `BuildError` of
+  stripped, before the VM tests (`task vm:guest-binaries`, which runs alone too), and sets
+  `SPINDLE_GUEST_BIN_DIR` on the test command to where they are, over any value of the caller. The
+  VM tests of `spindle-qemu` and `spindle-firecracker` no longer start a nested `cargo build`:
+  they read the binaries from `SPINDLE_GUEST_BIN_DIR` (default
+  `target/x86_64-unknown-linux-musl/release`), do not check that they are current, and fail naming
+  the missing path and `task check:vm`. `StaticBinaries::build` and `BuildError` of
   `spindle-qemu` give way to `StaticBinaries::locate` and `MissingBinaries`; the QEMU guests are
   release builds now, like the Firecracker ones (`story:vm-guest-binaries-built-by-check-vm`).
 

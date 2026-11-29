@@ -4,7 +4,8 @@
 //! (`SPINDLE_FIRECRACKER` or `PATH`), an uncompressed guest kernel (`SPINDLE_FIRECRACKER_KERNEL`)
 //! and the static guest binaries, which `task check:vm` builds before the tests (release,
 //! stripped, `x86_64-unknown-linux-musl`; debug builds do not fit a 256 MiB guest) and names in
-//! `SPINDLE_GUEST_BIN_DIR`. Run with `--ignored`, each fails naming what is missing.
+//! `SPINDLE_GUEST_BIN_DIR`; they are not checked for being current, so a run outside it runs
+//! `task vm:guest-binaries` first. Run with `--ignored`, each fails naming what is missing.
 
 use std::io::BufReader;
 use std::net::SocketAddr;
@@ -71,7 +72,9 @@ fn requirements(
         if !path.is_file() {
             missing.push(format!(
                 "{} is missing: `task check:vm` builds the guest binaries (release, stripped, \
-                 x86_64-unknown-linux-musl) and sets SPINDLE_GUEST_BIN_DIR to where they are",
+                 x86_64-unknown-linux-musl) and sets SPINDLE_GUEST_BIN_DIR to where they are; a \
+                 VM run outside it runs `task vm:guest-binaries` first, as the lookup does not \
+                 check that they are current",
                 path.display()
             ));
         }

@@ -114,3 +114,92 @@ fn a_vm_test_without_the_guest_binaries_names_them() {
         "the guest binaries are looked up after the host's VM prerequisites:\n{shown}"
     );
 }
+
+/// The directory holding `program` on `PATH`, if any.
+fn on_path(program: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).find(|dir| dir.join(program).is_file())
+}
+
+fn workspace_root() -> PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("the workspace root")
+}
+
+/// What `SPINDLE_GUEST_BIN_DIR` the `cargo test` step of `task check:vm` sees, with `cargo` a
+/// stub that builds nothing, and `caller` the caller's own `SPINDLE_GUEST_BIN_DIR`, if any.
+fn check_vm_tests_read(task_dir: &std::path::Path, caller: Option<&std::path::Path>) -> String {
+    let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let bin = scratch.path().join("bin");
+    std::fs::create_dir(&bin).expect("the stub directory");
+    let seen = scratch.path().join("seen");
+    let stub = bin.join("cargo");
+    std::fs::write(
+        &stub,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = test ]; then printf '%s' \"${{SPINDLE_GUEST_BIN_DIR-unset}}\" > '{}'; fi\nexit 0\n",
+            seen.display()
+        ),
+    )
+    .expect("the cargo stub");
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
+        .expect("the cargo stub is executable");
+    let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .expect("a PATH");
+    let root = workspace_root();
+    let mut command = Command::new(task_dir.join("task"));
+    command
+        .current_dir(&root)
+        .arg("--taskfile")
+        .arg(root.join("Taskfile.yml"))
+        .arg("check:vm")
+        .env("PATH", path)
+        .env_remove("SPINDLE_GUEST_BIN_DIR");
+    if let Some(caller) = caller {
+        command.env("SPINDLE_GUEST_BIN_DIR", caller);
+    }
+    let output = command.output().expect("task runs");
+    assert!(
+        output.status.success(),
+        "task check:vm with a cargo stub failed ({}):\n{}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::read_to_string(&seen).expect("the cargo test step ran")
+}
+
+/// Adversary, wave 40 U2: `task check:vm` builds the guest binaries into this workspace's
+/// `target/x86_64-unknown-linux-musl/release` and, per AGENTS.md, "sets `SPINDLE_GUEST_BIN_DIR` to
+/// where they are". Task's `env:` does not override a variable the caller already has, so a
+/// caller with `SPINDLE_GUEST_BIN_DIR` set (what the Firecracker test docs told users to do
+/// before this change) gets a fresh build in one place and VM tests that boot whatever is in
+/// another, or skip (the four QEMU adversary cases) when nothing is there.
+#[test]
+fn check_vm_points_the_tests_at_the_binaries_it_built_whatever_the_caller_set() {
+    let Some(task_dir) = on_path("task") else {
+        eprintln!("skipped: no `task` on PATH");
+        return;
+    };
+    let built = workspace_root()
+        .join("target")
+        .join(spindle_qemu::GUEST_TARGET)
+        .join("release");
+    assert_eq!(
+        PathBuf::from(check_vm_tests_read(&task_dir, None)),
+        built,
+        "without a caller's SPINDLE_GUEST_BIN_DIR"
+    );
+    let elsewhere = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    assert_eq!(
+        PathBuf::from(check_vm_tests_read(&task_dir, Some(elsewhere.path()))),
+        built,
+        "with the caller's SPINDLE_GUEST_BIN_DIR={}: the VM tests read a directory the build did \
+         not write",
+        elsewhere.path().display()
+    );
+}
