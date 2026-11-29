@@ -78,6 +78,14 @@ const _: () = assert!(
      and link_within_is_checked_only_with_component each wait under one deadline and drop at \
      most two instances, below the runner's kill"
 );
+/// How long after `OpenMatch` the table's first tick that ran must show (rally ticks every second).
+const TICKED_WITHIN: Duration = Duration::from_secs(5);
+const _: () = assert!(
+    START_WITHIN.as_millis() + TICKED_WITHIN.as_millis() + 3 * DROP_GRACE.as_millis()
+        < KILL.as_millis(),
+    "run_component_ticks_rally starts three processes and has OpenMatch answered under one \
+     deadline, waits TICKED_WITHIN for a tick and drops three instances, below the runner's kill"
+);
 
 const RALLY: &str = "examples/rally/ess";
 const NOTES: &str = "crates/spindle-control/tests/fixtures/notes";
@@ -106,12 +114,13 @@ fn relative_to_the_crate(dir: &Path) -> PathBuf {
 
 /// Every case of this file that lets a child bind a link listener at an address the case names,
 /// in order: on Linux the `n`-th listens on `127.53.45.<n>`.
-const CASES: [&str; 5] = [
+const CASES: [&str; 6] = [
     "rally_split_matches_one_process",
     "run_component_serves_on_the_inherited_listeners",
     "run_component_reads_not_ready_until_linked",
     "a_request_held_when_the_link_bound_runs_out_is_answered",
     "a_request_held_on_sigterm_while_linking_is_answered",
+    "run_component_ticks_rally",
 ];
 
 /// The loopback host the processes of `case` listen on: its own on Linux, `127.0.0.1` elsewhere.
@@ -488,6 +497,121 @@ fn rally_split_matches_one_process() {
         assert!(
             text.contains("the link to rally-table"),
             "{} names the table whose link closed:\n{text}",
+            player.instance_id()
+        );
+    }
+}
+
+/// The `MatchState` row of `body`, a view's answer: the row itself, or the first of its `rows`.
+fn match_state(body: &str) -> Option<String> {
+    let answer: Value = serde_json::from_str(body).ok()?;
+    let row = answer
+        .get("rows")
+        .and_then(|rows| rows.get(0))
+        .unwrap_or(&answer);
+    row.get("state")?.as_str().map(str::to_owned)
+}
+
+/// story:periodic-bindings-in-run, `run_component_ticks_rally` (D1, D3, D4, D6): rally as three
+/// `run --component` processes, the setting `host_context_match_id` given to the table only. Sent
+/// one `OpenMatch` and no `Tick` at the table's ingress, the table prints a line with
+/// `"cause":"tick"` (a tick that ran: one before the match opened is refused `no-such-match` and
+/// goes to stderr as text) and `MatchState` moves off `Serving`, both within [`TICKED_WITHIN`].
+#[test]
+fn run_component_ticks_rally() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let ports = ports("run_component_ticks_rally", 2);
+    let [west, east] = ports.addresses[..] else {
+        panic!("two addresses");
+    };
+    let deadline = Instant::now() + START_WITHIN;
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let (link, link_address) = bound();
+    let (ingress, ingress_address) = bound();
+    let mut launcher = ProcessLauncher::new(dir.path().join("consoles")).with_grace(STOP_GRACE);
+    let mut table_plan = plan(
+        RALLY,
+        "rally-table",
+        link_address,
+        &[("rally-player-west", west), ("rally-player-east", east)],
+    );
+    table_plan.settings = ingress_settings(ingress_address);
+    table_plan
+        .settings
+        .push(("host_context_match_id".to_owned(), "m1".to_owned()));
+    launcher.hand(&table_plan.instance_id, link, Some(ingress));
+    let table = launcher.launch(&table_plan).expect("the table starts");
+    let players = [("rally-player-west", west), ("rally-player-east", east)]
+        .into_iter()
+        .map(|(player, address)| {
+            launcher
+                .launch(&plan(
+                    RALLY,
+                    player,
+                    address,
+                    &[("rally-table", link_address)],
+                ))
+                .expect("the player starts")
+        })
+        .collect::<Vec<_>>();
+
+    let open = json!({"match_id": "m1", "target_score": 2});
+    let sent = route(RALLY, "rally-table", "rally.table.OpenMatch", &open);
+    let opened = call(ingress_address, &sent, Some(&open), left());
+    assert!(
+        (200..300).contains(&opened.0),
+        "OpenMatch answered {opened:?}; table:\n{}",
+        console(table.as_ref())
+    );
+    let state = route(
+        RALLY,
+        "rally-table",
+        "rally.table.MatchState",
+        &json!({"match_id": "m1"}),
+    );
+    let ticked_by = Instant::now() + TICKED_WITHIN;
+    let ran_a_tick = |text: &str| {
+        text.lines().any(|line| {
+            serde_json::from_str::<Value>(line)
+                .is_ok_and(|line| line["cause"] == "tick" && line["ran"] == "rally.table.Tick")
+        })
+    };
+    let (mut ticked, mut moved) = (false, false);
+    loop {
+        let left = ticked_by.saturating_duration_since(Instant::now());
+        if (ticked && moved) || left.is_zero() {
+            break;
+        }
+        ticked = ran_a_tick(&console(table.as_ref()));
+        let answered = call(ingress_address, &state, None, left);
+        moved =
+            answered.0 == 200 && match_state(&answered.1).is_some_and(|state| state != "Serving");
+        std::thread::sleep(Duration::from_millis(100).min(left));
+    }
+    let texts = std::iter::once(&table)
+        .chain(&players)
+        .map(|instance| {
+            format!(
+                "{}:\n{}",
+                instance.instance_id(),
+                console(instance.as_ref())
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        ticked,
+        "the table printed no tick that ran within {TICKED_WITHIN:?} of OpenMatch:\n{texts}"
+    );
+    assert!(
+        moved,
+        "MatchState is still Serving {TICKED_WITHIN:?} after OpenMatch:\n{texts}"
+    );
+    for player in &players {
+        let text = console(player.as_ref());
+        assert!(
+            !text.contains("periodic binding"),
+            "{} hosts no periodic binding and names none:\n{text}",
             player.instance_id()
         );
     }

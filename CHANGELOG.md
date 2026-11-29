@@ -6,6 +6,22 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- A served `run` and `run --component` fire the periodic bindings they host on the wall clock: the
+  served run starts each once its stores are open (a run standing by, once it leads), `run
+  --component` once every link is up. Each host context field a binding declares is read from the
+  setting `host_context_<field>` (`SPINDLE_SETTING_HOST_CONTEXT_<FIELD>`, a placement's instance
+  settings included): the text as given for a field whose type is `String` through its newtypes,
+  JSON for any other, either checked against the field's type as a command's input is. A binding
+  with a field unset, empty, not parsing or of another type is not started, and one stderr line
+  names the binding, each such field and its variable; the run goes on. `run --component`
+  prints a tick that ran as a `{"ran", "cause": "tick", "outcome"}` line; a served run prints
+  nothing for it, and one stderr line for a refused tick. `--stdin`, `--scenario` and `--clock`
+  fire none, and a pending tick is not kept across a restart. The served loop, `run
+  --component` and `play --component` share one tick driver, `crates/spindle-cli/src/ticks.rs`
+  (`story:periodic-bindings-in-run`).
+
 ## [0.39.0] - 2026-11-29
 
 ### Added

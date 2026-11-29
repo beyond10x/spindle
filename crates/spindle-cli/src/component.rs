@@ -21,7 +21,7 @@ use spindle_target::{
 };
 
 use crate::scaled::Scaled;
-use crate::{MATCH_STATE, OPEN_MATCH, REFUSED, SIGNALLED, signals};
+use crate::{MATCH_STATE, OPEN_MATCH, REFUSED, SIGNALLED, signals, ticks};
 
 /// How long between two attempts to reach a peer that does not listen yet.
 const RETRY: Duration = Duration::from_millis(10);
@@ -188,8 +188,10 @@ pub(crate) fn play(playing: &Playing<'_>) -> Result<ExitCode> {
 }
 
 /// Runs `linking.component` alone until a link fails or a signal arrives; see the `run`
-/// command's help. No periodic binding fires (`story:periodic-bindings-in-run`).
-pub(crate) fn run(linking: &Linking<'_>) -> Result<ExitCode> {
+/// command's help. Where `ticking` holds, each periodic binding the component hosts starts once
+/// every link is up, its host context read from the settings `host_context_<field>`, and fires on
+/// the wall clock (`story:periodic-bindings-in-run`).
+pub(crate) fn run(linking: &Linking<'_>, ticking: bool) -> Result<ExitCode> {
     let signalled = signals()?;
     let admitted = match admit(
         linking,
@@ -220,14 +222,23 @@ pub(crate) fn run(linking: &Linking<'_>) -> Result<ExitCode> {
             ControlFlow::Continue(linked) => linked,
             ControlFlow::Break(status) => return Ok(status),
         };
+        let host = &mut admitted.host;
+        if ticking {
+            for not_started in ticks::start_hosted(host, ticks::environment) {
+                eprintln!("b10x-spindle: {}", not_started.line);
+            }
+        }
         let stdout = std::io::stdout();
         let mut out = stdout.lock();
         loop {
             if let Some(status) = signalled_status(&signalled) {
                 return Ok(ExitCode::from(status));
             }
-            step(&mut admitted.host, &linked, &mut out)?;
-            std::thread::sleep(POLL);
+            step(host, &linked, &mut out)?;
+            if let Some(report) = ticks::due(host, Instant::now())? {
+                print(&mut out, &report)?;
+            }
+            std::thread::sleep(ticks::wait(host.next_deadline(), Instant::now(), POLL));
         }
     })
 }
@@ -396,7 +407,7 @@ fn played(
         print(&mut out, &report)?;
         let context = Map::from_iter([("match_id".to_owned(), json!(playing.match_id))]);
         for binding in host.periodic() {
-            host.start(&binding, context.clone())?;
+            ticks::start(host, &binding, context.clone())?;
         }
     }
 
@@ -410,11 +421,7 @@ fn played(
             out.flush()?;
             return Ok(ExitCode::SUCCESS);
         }
-        if host
-            .next_deadline()
-            .is_some_and(|deadline| deadline <= clock.now())
-        {
-            let report = host.advance()?;
+        if let Some(report) = ticks::due(host, clock.now())? {
             print(&mut out, &report)?;
             if opens {
                 let view = host
