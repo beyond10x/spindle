@@ -375,6 +375,58 @@ expect_macos_fault digest "the macOS archive is pinned with two digests" "$mac/c
 cases=$((cases + 1))
 m_got=$(nextest_digest_faults "$mac/ci-same-digest.yml") || fail "one digest pinned twice for the macOS archive is a fault: $m_got"
 
+# Adversary, wave 47 U1: copies that lift a bound or change the test set while every line the
+# rules above read stays in place. Each must fail the check:macos rules.
+
+# A1: the run under within.sh 120 swallows its own status, so neither a failed test nor the
+# bound fails the step.
+sed '/^  check:macos:$/,/^  [^ #]/s/^\( *- sh scripts\/within.sh 120 {{\.NEXTEST}}\)$/\1 || true/' \
+    "$mac/Taskfile.yml" >"$mac/Taskfile-or-true.yml"
+expect_macos_fault within "check:macos runs 'sh scripts/within.sh 120 {{.NEXTEST}} || true'" \
+    "$mac/ci.yml" "$mac/Taskfile-or-true.yml" "$mac/nextest.toml"
+
+# A2: the task ignores the error of every command it runs.
+sed 's/^  check:macos:$/&\n    ignore_error: true/' "$mac/Taskfile.yml" >"$mac/Taskfile-ignore-error.yml"
+expect_macos_fault within "check:macos sets ignore_error: true" \
+    "$mac/ci.yml" "$mac/Taskfile-ignore-error.yml" "$mac/nextest.toml"
+
+# A3: the macOS job's test step goes on when task check:macos fails.
+sed 's/^\( *\)run: task check:macos$/&\n\1continue-on-error: true/' "$mac/ci.yml" >"$mac/ci-continue.yml"
+expect_macos_fault task "the macOS job's test step has continue-on-error: true" \
+    "$mac/ci-continue.yml" "$mac/Taskfile.yml" "$mac/nextest.toml"
+
+# A4: the macOS job's test step never runs.
+awk '/^  [^ #]/{job = ($0 == "  macos:")}
+    job && /^      - name: The in-process test lanes$/{step = 1}
+    job && step && /^        if: /{print "        if: false"; step = 0; next} {print}' \
+    "$mac/ci.yml" >"$mac/ci-if-false.yml"
+expect_macos_fault task "the macOS job's test step has if: false" \
+    "$mac/ci-if-false.yml" "$mac/Taskfile.yml" "$mac/nextest.toml"
+
+# A5: the macOS job downloads cargo-nextest and runs it without checking the pinned digest.
+awk '/^  [^ #]/{job = ($0 == "  macos:")}
+    job && /^      - /{step = ($0 ~ /Install cargo-nextest/)}
+    job && step && /shasum/{next} {print}' "$mac/ci.yml" >"$mac/ci-unchecked.yml"
+expect_macos_fault install-nextest "the macOS job never checks cargo-nextest against NEXTEST_SHA256" \
+    "$mac/ci-unchecked.yml" "$mac/Taskfile.yml" "$mac/nextest.toml"
+
+# A6: the macos profile's default-filter drops one of the eight packages the old lines ran.
+sed 's/ | package(=spindle-host)//' "$mac/nextest.toml" >"$mac/nextest-no-host.toml"
+expect_macos_fault filter "the default-filter drops package(=spindle-host)" \
+    "$mac/ci.yml" "$mac/Taskfile.yml" "$mac/nextest-no-host.toml"
+
+# A7: check:macos runs past the default-filter, so the macOS job runs every test of the workspace.
+sed '/^  check:macos:$/,/^  [^ #]/s/^\( *NEXTEST: cargo nextest run --locked --profile macos\)$/\1 --ignore-default-filter/' \
+    "$mac/Taskfile.yml" >"$mac/Taskfile-no-filter.yml"
+expect_macos_fault nextest "check:macos runs nextest with --ignore-default-filter" \
+    "$mac/ci.yml" "$mac/Taskfile-no-filter.yml" "$mac/nextest.toml"
+
+# A8: the macOS job runs cargo's built-in alias of cargo test beside task check:macos.
+awk '{print} /^ +run: task check:macos$/{print ""; print "      - name: The doctests"; print "        run: cargo t --locked --doc -p spindle-capability"}' \
+    "$mac/ci.yml" >"$mac/ci-cargo-t.yml"
+expect_macos_fault cargo-test "the macOS job runs cargo t, the alias of cargo test" \
+    "$mac/ci-cargo-t.yml" "$mac/Taskfile.yml" "$mac/nextest.toml"
+
 # --- check:vm, vm:firecracker and CI's Firecracker VM job (story:firecracker-vm-cases-measured) ---
 
 pins=${FIRECRACKER_PINS:-$root/scripts/firecracker-pins}
