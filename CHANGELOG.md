@@ -20,6 +20,13 @@ are Spindle's releases.
 
 ### Fixed
 
+- `spindle-qemu-probe serve` exits once the caller has acknowledged its reply and its close
+  (`SIOCOUTQ` reads 0, at most 5 s; after that it fails and names the caller) and no longer
+  waits for the caller to close the connection: nothing sends a lost close again once the
+  caller's guest has powered off, and the server failed after 30 s.
+  The QEMU tcp pair case waits for both microVMs under one 50 s deadline, and each of its
+  assertions prints both consoles, both `qemu.log` files and each microVM's boot and exit times
+  (`story:qemu-tcp-test-intermittent`).
 - `spindle-kernel` and its tests build without a warning with the `postgres` feature alone and
   with the `sqlite` feature alone; with `postgres` alone the library failed on a constant gated on
   `sqlite`. `task check` runs `check:the_kernel_builds_on_one_backend`, a clippy run of each
