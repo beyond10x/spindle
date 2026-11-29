@@ -1,0 +1,1213 @@
+{
+  "pages": [
+    {
+      "id": "system:rally",
+      "kind": "system",
+      "measures": [
+        {
+          "latency": {
+            "labels": [],
+            "level": "ingress",
+            "unit": "seconds"
+          },
+          "select": []
+        },
+        {
+          "latency": {
+            "labels": [],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": []
+        },
+        {
+          "latency": {
+            "labels": [],
+            "level": "store",
+            "unit": "seconds"
+          },
+          "select": []
+        },
+        {
+          "latency": {
+            "labels": [],
+            "level": "view",
+            "unit": "seconds"
+          },
+          "select": []
+        },
+        {
+          "latency": {
+            "labels": [],
+            "level": "binding",
+            "unit": "seconds"
+          },
+          "select": []
+        },
+        {
+          "latency": {
+            "labels": [],
+            "level": "external",
+            "unit": "seconds"
+          },
+          "select": []
+        },
+        {
+          "latency": {
+            "labels": [],
+            "level": "timer",
+            "unit": "seconds"
+          },
+          "select": []
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "domain:rally.east",
+      "kind": "domain",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "ingress",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.east"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.east"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "store",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.east"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "view",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.east"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "binding",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.east"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "external",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.east"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "timer",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.east"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "domain:rally.table",
+      "kind": "domain",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "ingress",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.table"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.table"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "store",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.table"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "view",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.table"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "binding",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.table"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "external",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.table"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "timer",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.table"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "domain:rally.west",
+      "kind": "domain",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "ingress",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.west"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.west"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "store",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.west"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "view",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.west"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "binding",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.west"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "external",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.west"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "timer",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.west"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "component:rally-player-east",
+      "kind": "component",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-player-east"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "store",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-player-east"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "view",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-player-east"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "binding",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-player-east"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "external",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-player-east"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "timer",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-player-east"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "component:rally-player-west",
+      "kind": "component",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-player-west"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "store",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-player-west"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "view",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-player-west"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "binding",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-player-west"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "external",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-player-west"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "timer",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-player-west"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "component:rally-table",
+      "kind": "component",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-table"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "store",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-table"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "view",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-table"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "binding",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-table"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "external",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-table"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "timer",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-table"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "command:rally.east.ObserveBall",
+      "kind": "command",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.east"
+            },
+            {
+              "label": "kind",
+              "value": "command"
+            },
+            {
+              "label": "name",
+              "value": "rally.east.ObserveBall"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "command:rally.table.MovePaddle",
+      "kind": "command",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.table"
+            },
+            {
+              "label": "kind",
+              "value": "command"
+            },
+            {
+              "label": "name",
+              "value": "rally.table.MovePaddle"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "command:rally.table.OpenMatch",
+      "kind": "command",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.table"
+            },
+            {
+              "label": "kind",
+              "value": "command"
+            },
+            {
+              "label": "name",
+              "value": "rally.table.OpenMatch"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "command:rally.table.Tick",
+      "kind": "command",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.table"
+            },
+            {
+              "label": "kind",
+              "value": "command"
+            },
+            {
+              "label": "name",
+              "value": "rally.table.Tick"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "command:rally.west.ObserveBall",
+      "kind": "command",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.west"
+            },
+            {
+              "label": "kind",
+              "value": "command"
+            },
+            {
+              "label": "name",
+              "value": "rally.west.ObserveBall"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "view:rally.east.PlayerState",
+      "kind": "view",
+      "measures": [
+        {
+          "errors": {
+            "label": "result",
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "view",
+            "results": [
+              "refused"
+            ]
+          },
+          "latency": {
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "view",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.east"
+            },
+            {
+              "label": "kind",
+              "value": "view"
+            },
+            {
+              "label": "name",
+              "value": "rally.east.PlayerState"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "view:rally.table.MatchState",
+      "kind": "view",
+      "measures": [
+        {
+          "errors": {
+            "label": "result",
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "view",
+            "results": [
+              "refused"
+            ]
+          },
+          "latency": {
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "view",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.table"
+            },
+            {
+              "label": "kind",
+              "value": "view"
+            },
+            {
+              "label": "name",
+              "value": "rally.table.MatchState"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "view:rally.west.PlayerState",
+      "kind": "view",
+      "measures": [
+        {
+          "errors": {
+            "label": "result",
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "view",
+            "results": [
+              "refused"
+            ]
+          },
+          "latency": {
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "view",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "rally.west"
+            },
+            {
+              "label": "kind",
+              "value": "view"
+            },
+            {
+              "label": "name",
+              "value": "rally.west.PlayerState"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "event:rally.east.BallSeen",
+      "kind": "event",
+      "measures": [],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "event:rally.east.PaddleMoveRequested",
+      "kind": "event",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "kind",
+              "name"
+            ],
+            "level": "binding",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "kind",
+              "value": "binding"
+            },
+            {
+              "label": "name",
+              "value": "east-moves"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "event:rally.table.BallMoved",
+      "kind": "event",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "kind",
+              "name"
+            ],
+            "level": "binding",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "kind",
+              "value": "binding"
+            },
+            {
+              "label": "name",
+              "value": "east-watches"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "kind",
+              "name"
+            ],
+            "level": "binding",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "kind",
+              "value": "binding"
+            },
+            {
+              "label": "name",
+              "value": "west-watches"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "event:rally.table.MatchWon",
+      "kind": "event",
+      "measures": [],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "event:rally.table.PaddleMoved",
+      "kind": "event",
+      "measures": [],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "event:rally.table.PointScored",
+      "kind": "event",
+      "measures": [],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "event:rally.west.BallSeen",
+      "kind": "event",
+      "measures": [],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "event:rally.west.PaddleMoveRequested",
+      "kind": "event",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "kind",
+              "name"
+            ],
+            "level": "binding",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "kind",
+              "value": "binding"
+            },
+            {
+              "label": "name",
+              "value": "west-moves"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "store:rally-player-east",
+      "kind": "store",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "store",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-player-east"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "store:rally-player-west",
+      "kind": "store",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "store",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-player-west"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "store:rally-table",
+      "kind": "store",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "store",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "rally-table"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "request:rally",
+      "kind": "request",
+      "measures": [
+        {
+          "errors": {
+            "label": "status_class",
+            "labels": [],
+            "level": "ingress",
+            "status_classes": [
+              "4xx",
+              "5xx"
+            ]
+          },
+          "latency": {
+            "labels": [],
+            "level": "ingress",
+            "unit": "seconds"
+          },
+          "select": []
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    }
+  ],
+  "sources": {
+    "models": [
+      "http://127.0.0.1:4000/"
+    ],
+    "prometheus": "http://127.0.0.1:9090"
+  }
+}

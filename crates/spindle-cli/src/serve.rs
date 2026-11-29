@@ -25,7 +25,7 @@ use spindle_spec::EssIr;
 use crate::decisions::{self, Run};
 use crate::log;
 use crate::seed::Seeding;
-use crate::{REFUSED, SIGNAL_POLL, SIGNALLED, signals, stopping_on};
+use crate::{REFUSED, SIGNAL_POLL, SIGNALLED, signals, stopping_on, ticks};
 
 /// The components of `ir` that require `ingress.network` when each runs on its own.
 pub(crate) fn networked(ir: &EssIr) -> Vec<String> {
@@ -161,6 +161,10 @@ pub(crate) struct Serving<'a> {
     /// The environment's `[egress]`, checked and its calls resolved: each bound event is posted
     /// to its call beside the run's thread once the host is open ([`crate::egress`]).
     pub egress: Option<crate::egress::Plan>,
+    /// Whether the run starts the periodic bindings it hosts ([`ticks::starts_bindings`]): each
+    /// whose host context the settings `host_context_<field>` give in full starts once the host
+    /// opens, and fires on the wall clock (`story:periodic-bindings-in-run`).
+    pub ticking: bool,
 }
 
 /// The secret in the file `path` (`--trusted-caller-secret`), one trailing newline (`\n` or
@@ -292,6 +296,11 @@ fn carried(caller: &Caller) -> String {
 /// in that header beside the proxy's secret, `serving.proxy_secret` ([`Surface::proving_callers`]);
 /// the header's name and the secret's file, never a value, are printed on stderr before
 /// listening, and a name that is no HTTP field name stops the run.
+///
+/// Where `serving.ticking` holds, each periodic binding starts once the host opens, its host
+/// context read from the settings `host_context_<field>` ([`ticks::contexts`]), and one whose
+/// context is not given in full is named on stderr and not started; the ticks due run on this
+/// thread between two exchanges, and a refused one is named on stderr ([`ticked`]).
 ///
 /// With `serving.seed`, its entries are submitted once listening, on this thread, one before each
 /// wait for the next exchange, so a request never waits for the whole seed; while one is left the
@@ -578,6 +587,28 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
     for component in host.unrecorded() {
         log::info(crate::database::unrecorded(component)).write();
     }
+    // The periodic bindings start once the host opens: a run standing by opens it only once it
+    // leads, so only the leader ticks (`story:periodic-bindings-in-run`, D4).
+    if serving.ticking {
+        for not_started in ticks::start_hosted(&mut host, ticks::environment) {
+            let mut line =
+                log::warn(not_started.line).field("binding", not_started.binding.as_str());
+            if let Some(missing) = &not_started.missing {
+                let named = |each: fn(&ticks::Unset) -> &str| {
+                    missing
+                        .fields
+                        .iter()
+                        .map(each)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                line = line
+                    .field("field", named(|unset| unset.field.as_str()))
+                    .field("variable", named(|unset| unset.variable.as_str()));
+            }
+            line.write();
+        }
+    }
     // Each bound event is posted beside this thread; the cursors are saved on it, between two
     // exchanges and once more as the run ends (`story:event-egress-webhook`).
     let mut egress = serving
@@ -709,10 +740,21 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
                 continue;
             }
         }
+        // A tick due runs between two exchanges, never once the run drains (D5); the wait for
+        // the next exchange ends at the next tick's deadline.
+        if draining.is_none() {
+            match ticks::due(&mut host, Instant::now()) {
+                Ok(Some(report)) => ticked(&mut host, report),
+                Ok(None) => {}
+                Err(error) => {
+                    log::error(format!("a periodic tick did not complete: {error}")).write()
+                }
+            }
+        }
         let wait = if draining.is_some() || seeding.as_ref().is_some_and(Seeding::pending) {
             Duration::ZERO
         } else {
-            SIGNAL_POLL
+            ticks::wait(host.next_deadline(), Instant::now(), SIGNAL_POLL)
         };
         let Some(exchange) = listener.next(wait) else {
             match draining {
@@ -829,77 +871,7 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
         } else {
             exchange.serve_with(&mut host, &worlds)
         };
-        let mut escalations = host.take_escalated();
-        for failed in failures {
-            let bound = match &failed.cause {
-                Cause::Delivered { binding } | Cause::Tick { binding } => Some(binding.as_str()),
-                Cause::Submitted => None,
-            };
-            let binding = bound.unwrap_or("the request");
-            // The escalation of this attempt, where its binding escalated it rather than drop it.
-            let escalated = escalations
-                .iter()
-                .position(|escalated| {
-                    escalated.outcome.is_none()
-                        && Some(escalated.binding.as_str()) == bound
-                        && escalated.component == failed.component
-                        && escalated.command == failed.command
-                })
-                .map(|at| escalations.remove(at));
-            let mut line = log::warn(did_not_run(&failed, binding, escalated.as_ref()))
-                .field("component", failed.component.as_str())
-                .field("command", failed.command.as_str());
-            if let Some(binding) = bound {
-                line = line.field("binding", binding);
-            }
-            if let Some(id) = failed.dead_letter {
-                line = line.field("dead_letter", id);
-            }
-            if let Some(why) = &failed.not_kept {
-                line = line.field("not_kept", why.as_str());
-            }
-            if failed.unknown {
-                line = line.field("committed", "unknown");
-            }
-            line.field("attempts", failed.attempts)
-                .field("error", failed.error.as_str())
-                .write();
-        }
-        // A refused command its store kept as a dead letter prints nothing, as before; one its
-        // store could not keep prints why (story:dead-letters-kept-and-replayed).
-        for refused in host.take_unkept() {
-            let bound = match &refused.cause {
-                Cause::Delivered { binding } | Cause::Tick { binding } => Some(binding.as_str()),
-                Cause::Submitted => None,
-            };
-            let mut line = log::warn(refused_not_kept(&refused, bound.unwrap_or("the request")))
-                .field("component", refused.component.as_str())
-                .field("command", refused.command.as_str());
-            if let Some(binding) = bound {
-                line = line.field("binding", binding);
-            }
-            if let Some(why) = &refused.not_kept {
-                line = line.field("not_kept", why.as_str());
-            }
-            line.field("outcome", refused.outcome.as_str())
-                .field("attempts", refused.attempts)
-                .field("error", refused.error.name.as_str())
-                .write();
-        }
-        for escalated in escalations {
-            let refusal = escalated.outcome.as_deref().unwrap_or("a failure");
-            log::warn(format!(
-                "{} refused {} ({}) with {refusal}, {}",
-                escalated.component,
-                escalated.command,
-                escalated.binding,
-                escalation(&escalated)
-            ))
-            .field("component", escalated.component.as_str())
-            .field("command", escalated.command.as_str())
-            .field("binding", escalated.binding.as_str())
-            .write();
-        }
+        not_taken(&mut host, failures, "the request");
     };
     // The run ends in this order, within the bound `run --help` names after a signal
     // (`story:leader-exits-promptly-on-sigterm`):
@@ -1060,6 +1032,116 @@ fn did_not_run(failed: &Failed, binding: &str, escalated: Option<&Escalated>) ->
         "{} did not run {} ({binding}), {fate}{attempts}{unkept}: {}",
         failed.component, failed.command, failed.error
     )
+}
+
+/// Writes what `report`, the ticks one turn of a served run ran, says went wrong: one line per
+/// command a tick invoked that its model refused, naming the binding and the refusal, and then
+/// what did not take effect as a request's turn writes it ([`not_taken`]), so a tick's
+/// escalations and unkept refusals are written on its own turn, not left for the next request's. A
+/// tick that ran writes nothing; its effect shows in the views and metrics
+/// (`story:periodic-bindings-in-run`, D6).
+fn ticked(host: &mut Host, report: spindle_host::Report) {
+    for refused in &report.refused {
+        let Cause::Tick { binding } = &refused.cause else {
+            continue;
+        };
+        // One its store could not keep is written by `not_taken`, naming the binding and the
+        // refusal too.
+        if refused.not_kept.is_some() {
+            continue;
+        }
+        log::warn(format!(
+            "{} refused {} ({binding}) with {}: {}",
+            refused.component, refused.command, refused.outcome, refused.error.name
+        ))
+        .field("component", refused.component.as_str())
+        .field("command", refused.command.as_str())
+        .field("binding", binding.as_str())
+        .field("outcome", refused.outcome.as_str())
+        .field("error", refused.error.name.as_str())
+        .write();
+    }
+    not_taken(host, report.failed, "the tick");
+}
+
+/// Writes what one turn of a served run ran that did not take effect: each of `failures`, the
+/// commands of a request or of the ticks due that did not run, with the escalation of its binding
+/// where one escalated it; each refused command since the last turn whose dead letter its store
+/// could not keep ([`Host::take_unkept`]); and each escalation left ([`Host::take_escalated`]).
+/// `unbound` names what ran a command no binding invoked. A request's turn and a tick's write
+/// alike, each emptying what the host holds for it.
+fn not_taken(host: &mut Host, failures: Vec<Failed>, unbound: &str) {
+    let mut escalations = host.take_escalated();
+    for failed in failures {
+        let bound = match &failed.cause {
+            Cause::Delivered { binding } | Cause::Tick { binding } => Some(binding.as_str()),
+            Cause::Submitted => None,
+        };
+        let binding = bound.unwrap_or(unbound);
+        // The escalation of this attempt, where its binding escalated it rather than drop it.
+        let escalated = escalations
+            .iter()
+            .position(|escalated| {
+                escalated.outcome.is_none()
+                    && Some(escalated.binding.as_str()) == bound
+                    && escalated.component == failed.component
+                    && escalated.command == failed.command
+            })
+            .map(|at| escalations.remove(at));
+        let mut line = log::warn(did_not_run(&failed, binding, escalated.as_ref()))
+            .field("component", failed.component.as_str())
+            .field("command", failed.command.as_str());
+        if let Some(binding) = bound {
+            line = line.field("binding", binding);
+        }
+        if let Some(id) = failed.dead_letter {
+            line = line.field("dead_letter", id);
+        }
+        if let Some(why) = &failed.not_kept {
+            line = line.field("not_kept", why.as_str());
+        }
+        if failed.unknown {
+            line = line.field("committed", "unknown");
+        }
+        line.field("attempts", failed.attempts)
+            .field("error", failed.error.as_str())
+            .write();
+    }
+    // A refused command its store kept as a dead letter prints nothing, as before; one its
+    // store could not keep prints why (story:dead-letters-kept-and-replayed).
+    for refused in host.take_unkept() {
+        let bound = match &refused.cause {
+            Cause::Delivered { binding } | Cause::Tick { binding } => Some(binding.as_str()),
+            Cause::Submitted => None,
+        };
+        let mut line = log::warn(refused_not_kept(&refused, bound.unwrap_or(unbound)))
+            .field("component", refused.component.as_str())
+            .field("command", refused.command.as_str());
+        if let Some(binding) = bound {
+            line = line.field("binding", binding);
+        }
+        if let Some(why) = &refused.not_kept {
+            line = line.field("not_kept", why.as_str());
+        }
+        line.field("outcome", refused.outcome.as_str())
+            .field("attempts", refused.attempts)
+            .field("error", refused.error.name.as_str())
+            .write();
+    }
+    for escalated in escalations {
+        let refusal = escalated.outcome.as_deref().unwrap_or("a failure");
+        log::warn(format!(
+            "{} refused {} ({}) with {refusal}, {}",
+            escalated.component,
+            escalated.command,
+            escalated.binding,
+            escalation(&escalated)
+        ))
+        .field("component", escalated.component.as_str())
+        .field("command", escalated.command.as_str())
+        .field("binding", escalated.binding.as_str())
+        .write();
+    }
 }
 
 /// The line a served run prints for `refused`, a command `binding` invoked that its model refused

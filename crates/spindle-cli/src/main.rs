@@ -16,6 +16,7 @@ mod seed;
 mod serve;
 mod state;
 mod state_lock;
+mod ticks;
 mod token;
 mod toolchain;
 mod world;
@@ -228,14 +229,25 @@ fn run(cli: Cli) -> Result<ExitCode> {
             spec,
             environment,
             split,
+            stdin,
+            scenario,
+            clock,
             ..
-        } if split.flags.component.is_some() => component::run(&component::Linking {
-            spec: &spec,
-            environment: &environment,
-            component: split.flags.component.as_deref().unwrap_or_default(),
-            listen: split.flags.listen,
-            link_within: split.link_within,
-        }),
+        } if split.flags.component.is_some() => component::run(
+            &component::Linking {
+                spec: &spec,
+                environment: &environment,
+                component: split.flags.component.as_deref().unwrap_or_default(),
+                listen: split.flags.listen,
+                link_within: split.link_within,
+            },
+            ticks::starts_bindings(ticks::Mode::of(
+                true,
+                stdin,
+                scenario.is_some(),
+                clock.is_some(),
+            )),
+        ),
         Command::Run {
             spec,
             environment,
@@ -945,6 +957,12 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
                 clock,
                 mint_seed,
                 egress,
+                ticking: ticks::starts_bindings(ticks::Mode::of(
+                    false,
+                    stdin,
+                    false,
+                    clock.is_some(),
+                )),
             },
         );
     }

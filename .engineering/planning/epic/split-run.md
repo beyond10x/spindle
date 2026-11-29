@@ -8,7 +8,7 @@ summary: run --component for any specification over tcp, one front ingress, Post
 relations:
 - serves: vision:spindle
 - informed_by: epic:deployment-targets
-revision: 4
+revision: 5
 ---
 # A split run: each component, and the store, in its own process
 
@@ -69,7 +69,7 @@ Recorded in `approval-record:e4-postgres-store-acceptance`.
 | 4 | `story:committed-events-survive-restart` | 3, 2 (events: the `Store` read it owns) |
 | 4 | `story:front-ingress` | 3, `story:http-caller-proves-actor`; needs Timo's acceptance |
 | 5 | `story:cross-component-view-refused` | 3, 4 (front ingress) |
-| 4 | `story:periodic-bindings-in-run` | 3; the source of host context fields is open |
+| 4 | `story:periodic-bindings-in-run` | 3; host context fields from the setting `host_context_<field>` (wave 46 D1) |
 | 5 | `story:deploy-launches-any-model` | 3, 4 (periodic bindings) |
 
 Across the four epics: stories 1-2 come after the metrics of `epic:runtime-observability-depth`

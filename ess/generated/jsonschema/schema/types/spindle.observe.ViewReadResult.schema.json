@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.ViewReadResult.schema.json",
+  "$ref": "#/$defs/spindle.observe.ViewReadResult",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:004f869b1662c9b298c6f0f571d86e433938741bf5a67524c774e65be1c87331",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.ViewReadResult": {
+      "title": "ViewReadResult",
+      "description": "The values of the `result` label of `spindle_view_reads_total`: `answered`, a read the host answered; `refused`, a read refused once the view was found.",
+      "x-ess-name": "spindle.observe.ViewReadResult",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "answered",
+        "refused"
+      ]
+    }
+  }
+}

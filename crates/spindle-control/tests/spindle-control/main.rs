@@ -11,4 +11,5 @@ mod adversary_w44_u1;
 mod control;
 mod deadline;
 mod descriptors;
+mod host_context;
 mod unknown_component;

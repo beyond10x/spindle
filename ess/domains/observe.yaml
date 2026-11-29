@@ -616,6 +616,176 @@ types:
         beside `command` and `view`.
     variants: [entity, command, view, event, external, binding, console]
 
+  - name: spindle.observe.ViewReadResult
+    kind: enum
+    naming:
+      summary: >-
+        The values of the `result` label of `spindle_view_reads_total`: `answered`, a read the
+        host answered; `refused`, a read refused once the view was found.
+    variants: [answered, refused]
+
+  - name: spindle.observe.ConsolePages
+    kind: struct
+    naming:
+      summary: >-
+        What the observability console reads and shows: its sources, and for each model one page
+        per thing the model declares, each with the measures it shows. A measure is chosen from
+        `spindle.observe.MetricFamilies` by `level`, `kind`, `unit`, labels and label values,
+        never by a family name written into the console, so a family added at a page's level
+        shows on it without a change to the console. The pages are derived from the model and
+        the families, never authored (`story:console-pages-specified`).
+    fields:
+      - name: sources
+        type: spindle.observe.ConsoleSource
+      - name: pages
+        type: List<spindle.observe.ConsolePage>
+        summary: >-
+          Every page of every model, page kind by page kind in `spindle.observe.ConsolePageKind`'s
+          order.
+
+  - name: spindle.observe.ConsoleSource
+    kind: struct
+    naming:
+      summary: Where the console reads from.
+    fields:
+      - name: prometheus
+        type: String
+        summary: The URL of the Prometheus that scrapes the runs the console shows.
+      - name: models
+        type: List<String>
+        summary: >-
+          The URLs of the served runs whose models it shows, one or more; each answers the
+          model at `/api/model` and its topology at `/__spindle/topology`.
+    invariants:
+      - models.count >= 1
+
+  - name: spindle.observe.ConsolePageKind
+    kind: enum
+    naming:
+      summary: >-
+        What one console page stands for. `system`: a model as a whole. `domain`, `command`,
+        `view`, `event`, `external`: one node of that kind of the model's topology
+        (`spindle.observe.NodeKind`). `component`: one component of the model, which the
+        topology has no node for. `store`: one component's store, where the families report at
+        level `store` by `component`. `request`: the requests the model's ingress answered.
+    variants: [system, domain, component, command, view, event, external, store, request]
+
+  - name: spindle.observe.ConsolePage
+    kind: struct
+    naming:
+      summary: >-
+        One page of the console. A `command`, `view`, `external`, `store` or `request` page
+        reads one level: `command`, `view`, `external`, `store` and `ingress`; an `event` page
+        reads `binding`, through each binding its event travels (the topology's `carries`
+        edges), and holds no measure for an event no binding carries. A `system`, `domain` or
+        `component` page holds one measure, a section, per level that has a `histogram` family
+        in seconds carrying the page's filter label: none, `domain` or `component`.
+    fields:
+      - name: id
+        type: String
+        summary: >-
+          Unique within one model: a node page by its topology node's `id`, such as
+          `command:rally.table.OpenMatch`; otherwise `component:<component>`,
+          `store:<component>`, `system:<system>` and `request:<system>`.
+      - name: kind
+        type: spindle.observe.ConsolePageKind
+      - name: model
+        type: String
+        summary: The URL of the model it belongs to, one of the sources' `models`.
+      - name: measures
+        type: List<spindle.observe.ConsoleMeasure>
+
+  - name: spindle.observe.ConsoleMeasure
+    kind: struct
+    naming:
+      summary: >-
+        What one section of a page shows: the series of the families its rules pick that carry
+        the label values `select` names, per family a panel titled by the family's `summary`
+        with the rate (the histogram's `_count`) and the p50, p95 and p99, and the errors where
+        it has an error rule.
+    fields:
+      - name: select
+        type: List<spindle.observe.ConsoleSelection>
+        summary: >-
+          The label values its series are selected by, taken from the page's id: of a node page
+          `domain`, `kind` and `name`; of an event page's binding `kind` `binding` and `name` the
+          binding id; of a store page `component`; of a domain or component section its
+          `domain` or `component`. Empty on a system page and a request page, which read every
+          series of their level.
+      - name: latency
+        type: spindle.observe.ConsoleLatencyRule
+      - name: errors
+        type: Optional<spindle.observe.ConsoleErrorRule>
+        summary: >-
+          The errors it counts; given on a request page and a view page only, absent on every
+          other.
+
+  - name: spindle.observe.ConsoleSelection
+    kind: struct
+    naming:
+      summary: One label a section's series carry, and the value they take in it.
+    fields:
+      - name: label
+        type: spindle.observe.MetricLabel
+      - name: value
+        type: String
+
+  - name: spindle.observe.ConsoleLatencyRule
+    kind: struct
+    naming:
+      summary: >-
+        Which families a section shows latency of: every `histogram` family at `level` in
+        `unit`, `seconds`, whose labels include `labels`. It picks one or more; the store
+        level picks the read and the append durations of a component's store.
+    fields:
+      - name: level
+        type: spindle.observe.MetricLevel
+      - name: unit
+        type: spindle.observe.MetricUnit
+      - name: labels
+        type: List<spindle.observe.MetricLabel>
+
+  - name: spindle.observe.ConsoleErrorLabel
+    kind: enum
+    naming:
+      summary: >-
+        The labels an error rule counts by: those whose values `spindle.observe` enumerates.
+        `status_class`: `spindle.observe.StatusClass`. `result`: `spindle.observe.ViewReadResult`.
+    variants: [status_class, result]
+
+  - name: spindle.observe.ConsoleErrorRule
+    kind: struct
+    naming:
+      summary: >-
+        Which family a section counts errors from: the one `counter` family at `level` whose
+        labels include `labels` and `label`, counted where `label` takes one of the values its
+        one list holds, typed by the enum of that label: `status_classes` where `label` is
+        `status_class`, `results` where it is `result`, and the other list absent. A request
+        page counts `status_class` `4xx` and `5xx`; a view page counts `result` `refused`.
+    fields:
+      - name: level
+        type: spindle.observe.MetricLevel
+      - name: labels
+        type: List<spindle.observe.MetricLabel>
+      - name: label
+        type: spindle.observe.ConsoleErrorLabel
+      - name: status_classes
+        type: Optional<List<spindle.observe.StatusClass>>
+        summary: The `status_class` values counted; present exactly where `label` is `status_class`.
+      - name: results
+        type: Optional<List<spindle.observe.ViewReadResult>>
+        summary: The `result` values counted; present exactly where `label` is `result`.
+    invariants:
+      - any:
+          - all:
+              - label == status_class
+              - defined(status_classes)
+              - missing(results)
+          - all:
+              - label == result
+              - defined(results)
+              - missing(status_classes)
+
   - name: spindle.observe.NodeKind
     kind: enum
     naming:

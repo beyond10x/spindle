@@ -1,0 +1,45 @@
+domain: beat.clock
+summary: Pulses, each keyed by its tag.
+types:
+  - name: beat.clock.Label
+    kind: newtype
+    of: String
+  - name: beat.clock.Tag
+    kind: newtype
+    of: beat.clock.Label
+  - name: beat.clock.Count
+    kind: newtype
+    of: Integer
+entities:
+  - name: beat.clock.Beat
+    identity:
+      name: tag
+      type: beat.clock.Tag
+    fields: []
+    lifecycle:
+      initial: Pulsed
+      states: [Pulsed]
+      terminal: [Pulsed]
+errors: []
+commands:
+  - name: beat.clock.Pulse
+    input:
+      - name: tag
+        type: beat.clock.Tag
+      - name: count
+        type: beat.clock.Count
+    outcomes:
+      - name: pulsed
+        creates: beat.clock.Beat
+        instance: tag
+        emits: [beat.clock.Pulsed]
+        payload:
+          beat.clock.Pulsed: {tag: input.tag, count: input.count}
+        summary: The pulse is counted.
+events:
+  - name: beat.clock.Pulsed
+    fields:
+      - name: tag
+        type: beat.clock.Tag
+      - name: count
+        type: beat.clock.Count

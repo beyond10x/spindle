@@ -60,8 +60,11 @@ line, and a rejected line leaves the clock where it stood. `run --mint-seed <n>`
 identity and generated value from that seed, so two runs of the same commands mint the same
 identities, never one an instance of the kept state already holds; a served run's reset without a
 world mints from it again, and an environment that binds `identity.mint` to `seeded` runs on stdin
-with seed 0 unless the flag names another, and serves HTTP given the flag. No `run` fires a
-periodic binding. Reading stdin, `run` fires the event bindings as a served run does: each command
+with seed 0 unless the flag names another, and serves HTTP given the flag. A served `run` and
+`run --component` fire the periodic bindings they host on the wall clock, each host context field
+read from the setting `host_context_<field>` (`SPINDLE_SETTING_HOST_CONTEXT_<FIELD>`); a binding
+whose field is not given is named on stderr and not started. `--stdin`, `--scenario` and `--clock`
+fire none. Reading stdin, `run` fires the event bindings as a served run does: each command
 a binding invokes prints its result on its own line after the line that caused it, with
 `"caused_by": {"line": <n>, "binding": "<id>"}`, and one that is refused or does not run makes the
 run exit 1 after the last line. A stdin line `{"arrange": [<row>]}` writes rows in the shape

@@ -6,6 +6,36 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- A served `run` and `run --component` fire the periodic bindings they host on the wall clock: the
+  served run starts each once its stores are open (a run standing by, once it leads), `run
+  --component` once every link is up. Each host context field a binding declares is read from the
+  setting `host_context_<field>` (`SPINDLE_SETTING_HOST_CONTEXT_<FIELD>`, a placement's instance
+  settings included): the text as given for a field whose type is `String` through its newtypes,
+  JSON for any other, either checked against the field's type as a command's input is. A binding
+  with a field unset, empty, not parsing or of another type is not started, and one stderr line
+  names the binding, each such field and its variable; the run goes on. `run --component`
+  prints a tick that ran as a `{"ran", "cause": "tick", "outcome"}` line; a served run prints
+  nothing for it, and one stderr line for a refused tick. `--stdin`, `--scenario` and `--clock`
+  fire none, and a pending tick is not kept across a restart. The served loop, `run
+  --component` and `play --component` share one tick driver, `crates/spindle-cli/src/ticks.rs`
+  (`story:periodic-bindings-in-run`).
+
+- `spindle.observe.ConsolePages`, the observability console's sources and pages, declared before
+  the console is built: `ConsoleSource` (one Prometheus URL, one or more model URLs), `ConsolePage`
+  of a `ConsolePageKind` (`system`, `domain`, `component`, `command`, `view`, `event`, `external`,
+  `store`, `request`), each with its measures, chosen from `MetricFamilies` by level, kind, unit
+  and labels through `ConsoleLatencyRule` and `ConsoleErrorRule`, never by a family name. An error
+  rule's values are typed by its label's enum: `status_classes` (`StatusClass`) or `results`
+  (`ViewReadResult`, the values of the `result` label of `spindle_view_reads_total`), so the
+  schema refuses a value the label does not enumerate. Generated into the JSON Schema,
+  `spindle-observe-api` and `ui/src/api/generated`. The fixtures
+  `ess/fixtures/observe/console/rally-pages.json` and `served-review-pages.json` are derived from
+  the IR and `families.json` by a test that fails on a stale one (`SPINDLE_RECORD=1` writes them
+  again) and whose node pages are checked against the nodes the topology's own builder answers
+  (`story:console-pages-specified`).
+
 ## [0.39.0] - 2026-11-29
 
 ### Added

@@ -1,0 +1,500 @@
+{
+  "pages": [
+    {
+      "id": "system:probe",
+      "kind": "system",
+      "measures": [
+        {
+          "latency": {
+            "labels": [],
+            "level": "ingress",
+            "unit": "seconds"
+          },
+          "select": []
+        },
+        {
+          "latency": {
+            "labels": [],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": []
+        },
+        {
+          "latency": {
+            "labels": [],
+            "level": "store",
+            "unit": "seconds"
+          },
+          "select": []
+        },
+        {
+          "latency": {
+            "labels": [],
+            "level": "view",
+            "unit": "seconds"
+          },
+          "select": []
+        },
+        {
+          "latency": {
+            "labels": [],
+            "level": "binding",
+            "unit": "seconds"
+          },
+          "select": []
+        },
+        {
+          "latency": {
+            "labels": [],
+            "level": "external",
+            "unit": "seconds"
+          },
+          "select": []
+        },
+        {
+          "latency": {
+            "labels": [],
+            "level": "timer",
+            "unit": "seconds"
+          },
+          "select": []
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "domain:probe.review",
+      "kind": "domain",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "ingress",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "probe.review"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "probe.review"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "store",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "probe.review"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "view",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "probe.review"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "binding",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "probe.review"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "external",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "probe.review"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "domain"
+            ],
+            "level": "timer",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "probe.review"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "component:probe",
+      "kind": "component",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "probe"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "store",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "probe"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "view",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "probe"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "binding",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "probe"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "external",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "probe"
+            }
+          ]
+        },
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "timer",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "probe"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "command:probe.review.Decide",
+      "kind": "command",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "probe.review"
+            },
+            {
+              "label": "kind",
+              "value": "command"
+            },
+            {
+              "label": "name",
+              "value": "probe.review.Decide"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "command:probe.review.Submit",
+      "kind": "command",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "command",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "probe.review"
+            },
+            {
+              "label": "kind",
+              "value": "command"
+            },
+            {
+              "label": "name",
+              "value": "probe.review.Submit"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "event:probe.review.Approved",
+      "kind": "event",
+      "measures": [],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "event:probe.review.Submitted",
+      "kind": "event",
+      "measures": [],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "external:probe.review.Decide/vetoed",
+      "kind": "external",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "external",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "probe.review"
+            },
+            {
+              "label": "kind",
+              "value": "external"
+            },
+            {
+              "label": "name",
+              "value": "probe.review.Decide/vetoed"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "external:probe.review.Submit/flagged",
+      "kind": "external",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "external",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "probe.review"
+            },
+            {
+              "label": "kind",
+              "value": "external"
+            },
+            {
+              "label": "name",
+              "value": "probe.review.Submit/flagged"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "external:probe.review.Submit/escalated",
+      "kind": "external",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "domain",
+              "kind",
+              "name"
+            ],
+            "level": "external",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "domain",
+              "value": "probe.review"
+            },
+            {
+              "label": "kind",
+              "value": "external"
+            },
+            {
+              "label": "name",
+              "value": "probe.review.Submit/escalated"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "store:probe",
+      "kind": "store",
+      "measures": [
+        {
+          "latency": {
+            "labels": [
+              "component"
+            ],
+            "level": "store",
+            "unit": "seconds"
+          },
+          "select": [
+            {
+              "label": "component",
+              "value": "probe"
+            }
+          ]
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    },
+    {
+      "id": "request:probe",
+      "kind": "request",
+      "measures": [
+        {
+          "errors": {
+            "label": "status_class",
+            "labels": [],
+            "level": "ingress",
+            "status_classes": [
+              "4xx",
+              "5xx"
+            ]
+          },
+          "latency": {
+            "labels": [],
+            "level": "ingress",
+            "unit": "seconds"
+          },
+          "select": []
+        }
+      ],
+      "model": "http://127.0.0.1:4000/"
+    }
+  ],
+  "sources": {
+    "models": [
+      "http://127.0.0.1:4000/"
+    ],
+    "prometheus": "http://127.0.0.1:9090"
+  }
+}

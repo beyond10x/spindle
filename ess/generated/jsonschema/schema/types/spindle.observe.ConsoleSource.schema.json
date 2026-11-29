@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.ConsoleSource.schema.json",
+  "$ref": "#/$defs/spindle.observe.ConsoleSource",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:4ee6cb7d92ee527ac2fad8adf057eb3b4370c29d2aacd38b7520e9f8a1db58c1",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.ConsoleSource": {
+      "title": "ConsoleSource",
+      "description": "Where the console reads from.",
+      "x-ess-name": "spindle.observe.ConsoleSource",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "prometheus": {
+          "description": "The URL of the Prometheus that scrapes the runs the console shows.",
+          "type": "string"
+        },
+        "models": {
+          "description": "The URLs of the served runs whose models it shows, one or more; each answers the model at `/api/model` and its topology at `/__spindle/topology`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "prometheus",
+        "models"
+      ],
+      "additionalProperties": false,
+      "x-ess-invariants": [
+        "models.count >= 1"
+      ]
+    }
+  }
+}
