@@ -60,6 +60,12 @@ reports is visible as "never reported" instead of zero.
 (an `on_failure: retry` binding, or an `on_refusal` one that retries some refusal, on the component that invokes it), `timer.<binding>.<fired|late|dropped>`,
 `store.bytes_written`, `resource.cpu_seconds`, `resource.memory_bytes`. The ESS handles are used
 as written (they implement `Display`), so a name in the UI is the name in the specification.
+The duration histograms end in `.duration_us`: `command.<CommandName>.duration_us`, the whole
+command; `command.<CommandName>.decision.duration_us`, its decision with the store's time left out
+(`Record::Decided`); `store.<EntityName>.read.duration_us` and
+`store.<EntityName>.append.duration_us`, each load or scan and each write landed of an entity the
+component owns, and `event.<EventName>.append.duration_us`, each event appended by a write
+without a row (`Record::Stored`, timed in `CountingStore`).
 
 ## 3. Telemetry: from instance to control
 
@@ -302,6 +308,21 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   (`story:observe-label-vocabulary`) keep their own labels, some of them with values Spindle
   defines, not the model: `carried`, `class`, `counted`, `failure`, `method`, `mode`, `refusal`,
   `retried`, `source`, `status_class` and `timed`.
+- **The decision and the store are timed apart from the command**
+  (`story:store-and-kernel-durations`). `spindle_command_decision_duration_seconds` exposes the
+  catalogue's `command.<CommandName>.decision.duration_us`; `spindle_store_read_duration_seconds`
+  its `store.<EntityName>.read.duration_us`; `spindle_store_append_duration_seconds` its
+  `store.<EntityName>.append.duration_us` and `event.<EventName>.append.duration_us`. All three
+  are labelled from the vocabulary alone, `component`, `domain`, `kind` and `name`, so an
+  aggregated scrape writes `domain` and `name` empty. `CountingStore` times each load, scan and
+  landed write (a group's time shared between its writes) and adds it to its component's store
+  time (`Counters::stored`); `Host::execute` records the decision as its time around the kernel
+  less the store time every component's counters gained during the call. A count, a refused write,
+  a write of nothing and a call about an entity the component does not own (a reset scans every
+  entity) add store time without a sample (`Record::StoreTime`, or a `Record::Stored` the catalogue
+  has no entry for), so the decision leaves them out too. The event and dead-letter reads are not
+  timed. `spindle_command_duration_seconds` keeps timing the
+  whole call.
 - **The topology is derived, never authored**: from the loaded specifications and the routes the
   ingress serves. A `contains` edge carries no traffic. Node ids are unique within one
   specification's topology: `ingress`; the specification by its system identifier prefixed by

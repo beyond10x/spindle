@@ -272,6 +272,124 @@ fn a_stopped_feed_read_returns_while_an_older_transaction_is_open() {
     holder.join().expect("the older transaction ends");
 }
 
+/// The match created with one event, `apart.match.Opened`.
+fn opened() -> Change {
+    let mut change = created("west");
+    change.events = vec![spindle_kernel::Event {
+        name: "apart.match.Opened".to_owned(),
+        payload: serde_json::Map::new(),
+    }];
+    change
+}
+
+/// The names of `committed`'s events.
+fn names(committed: Vec<spindle_kernel::Committed>) -> Vec<String> {
+    committed
+        .into_iter()
+        .map(|committed| committed.event.name)
+        .collect()
+}
+
+/// `story:feed-wait-under-load`: a read of the feed whose write a write transaction older than it
+/// holds back keeps waiting past its bound while that transaction runs, and answers the write
+/// once it committed.
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn a_feed_read_outlasts_its_bound_while_an_older_transaction_runs() {
+    let database = database();
+    let mut store = open(&database, &fresh("outlasting"));
+    let bound = Duration::from_millis(300);
+    store.feed_wait(bound, Duration::from_secs(10));
+    let held = Duration::from_millis(1500);
+    let holder = older_transaction(held);
+    store.commit(&opened()).expect("the match is created");
+    let started = Instant::now();
+    let read = store.events_after(0, usize::MAX);
+    let waited = started.elapsed();
+    holder.join().expect("the older transaction ends");
+    assert_eq!(
+        names(read.expect("the read outlasts its bound and answers")),
+        ["apart.match.Opened"],
+        "the writer reads the event it committed"
+    );
+    assert!(
+        waited > bound,
+        "the read waited {waited:?}, no longer than its bound {bound:?}, though the older \
+         transaction ran {held:?}"
+    );
+}
+
+/// `story:feed-wait-under-load`, which transactions hold the feed back: a transaction that only
+/// read, open since before the store's write, took no transaction id and holds nothing back, so
+/// the read answers the write while it is still open.
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn a_feed_read_does_not_wait_for_an_older_read_only_transaction() {
+    let database = database();
+    let mut store = open(&database, &fresh("readonly"));
+    let wait = Duration::from_secs(10);
+    store.feed_wait(wait, wait);
+    let (end, reader) = reading_transaction();
+    store.commit(&opened()).expect("the match is created");
+    let read = store.events_after(0, usize::MAX);
+    end.send(()).expect("the reading transaction is still open");
+    reader.join().expect("the reading transaction ends");
+    assert_eq!(
+        names(read.unwrap_or_else(|error| panic!(
+            "the read answers while the older reading transaction is open: {error}"
+        ))),
+        ["apart.match.Opened"],
+        "the writer reads the event it committed"
+    );
+}
+
+/// Opens a transaction on the test database from a connection of its own that reads at one
+/// snapshot (`REPEATABLE READ`) and takes no transaction id, checked by the server; answers once
+/// it has read, with the sender that ends it and the thread that ends it.
+fn reading_transaction() -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+    let url = database().url;
+    let (opened, older) = std::sync::mpsc::channel();
+    let (end, ended) = std::sync::mpsc::channel::<()>();
+    let reader = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(async {
+            let (mut client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+                .await
+                .expect("a second connection");
+            let driver = tokio::spawn(connection);
+            let transaction = client
+                .build_transaction()
+                .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+                .read_only(true)
+                .start()
+                .await
+                .expect("a transaction");
+            let row = transaction
+                .query_one(
+                    "SELECT count(*) > 0, pg_current_xact_id_if_assigned() IS NULL FROM pg_class",
+                    &[],
+                )
+                .await
+                .expect("the transaction reads");
+            assert!(row.get::<_, bool>(0), "the transaction read pg_class");
+            assert!(
+                row.get::<_, bool>(1),
+                "the reading transaction took no transaction id"
+            );
+            opened.send(()).expect("the test waits");
+            let _ = ended.recv_timeout(Duration::from_secs(14));
+            transaction.commit().await.expect("the transaction ends");
+            drop(client);
+            let _ = driver.await;
+        });
+    });
+    older.recv().expect("the reading transaction is open");
+    (end, reader)
+}
+
 #[test]
 fn a_component_keeps_its_tables_under_spindle_and_its_name() {
     assert_eq!(postgres_prefix("rally-table"), "spindle_rally_table");

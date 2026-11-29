@@ -7,7 +7,7 @@ use ess_compiler::EssIr;
 use ess_compiler::ir::{ResolvedFailure, ResolvedRefusalAction};
 use serde::Serialize;
 
-use crate::port::{Carried, Failure, Retried, Timed};
+use crate::port::{Carried, Failure, Retried, StoreOp, Timed};
 
 /// Every counter and histogram an instance of one component reports.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -112,6 +112,26 @@ pub enum Key {
     RowsWritten,
     /// `store.bytes_written`.
     BytesWritten,
+    /// `command.<Command>.decision.duration_us`: how long the kernel took to decide the command,
+    /// the store's time left out ([`Record::Decided`](crate::Record::Decided)), in microseconds.
+    Decision {
+        /// The command's domain.
+        domain: String,
+        /// The command.
+        command: String,
+    },
+    /// `store.<Entity>.<read|append>.duration_us`, or `event.<Event>.append.duration_us` for
+    /// [`StoreOp::AppendEvent`]: how long the store took over each load or scan of an entity, or
+    /// each write of one or of an event without a row that it landed
+    /// ([`Record::Stored`](crate::Record::Stored)), in microseconds.
+    Stored {
+        /// The domain of the entity or event.
+        domain: String,
+        /// The entity, or the event.
+        name: String,
+        /// What the store did.
+        op: StoreOp,
+    },
 }
 
 impl fmt::Display for Kind {
@@ -137,11 +157,12 @@ impl fmt::Display for Source {
 /// The catalogue of `component` in `ir`; `None` when `ir` has no such component.
 ///
 /// Derived as capabilities are: one counter per outcome of each command the component accepts
-/// and per way the kernel can fail to execute it, a duration histogram per command, one counter
-/// per event it publishes or its commands emit, the channel counters of each event binding that
-/// starts or ends at it, the retry counters of each `on_failure: retry` binding whose command it
-/// accepts, the timer counters of each periodic binding whose command it accepts,
-/// and the store counters where it owns an entity.
+/// and per way the kernel can fail to execute it, a duration and a decision histogram per
+/// command, one counter and one append histogram per event it publishes or its commands emit,
+/// the channel counters of each event binding that starts or ends at it, the retry counters of
+/// each `on_failure: retry` binding whose command it accepts, the timer counters of each periodic
+/// binding whose command it accepts, and the store counters where it owns an entity, with a read
+/// and an append histogram per entity it owns.
 pub fn catalogue(ir: &EssIr, component: &str) -> Option<Catalogue> {
     let declared = ir
         .components()
@@ -180,10 +201,29 @@ pub fn catalogue(ir: &EssIr, component: &str) -> Option<Catalogue> {
                 });
             }
         }
-        add(Key::Duration { command });
+        add(Key::Duration {
+            command: command.clone(),
+        });
+        add(Key::Decision {
+            domain: ir.command(accepted).domain.name().to_string(),
+            command,
+        });
     }
     for event in events {
-        add(Key::Appended { event });
+        let domain = ir
+            .events()
+            .values()
+            .find(|declared| declared.name.to_string() == event)
+            .map(|declared| declared.domain.name().to_string())
+            .unwrap_or_default();
+        add(Key::Appended {
+            event: event.clone(),
+        });
+        add(Key::Stored {
+            domain,
+            name: event,
+            op: StoreOp::AppendEvent,
+        });
     }
 
     let publishes = |event: &str| {
@@ -244,13 +284,23 @@ pub fn catalogue(ir: &EssIr, component: &str) -> Option<Catalogue> {
             }
         }
     }
-    if ir
+    let owned = ir
         .entities()
         .values()
-        .any(|entity| declared.owns.contains(&entity.domain))
-    {
+        .filter(|entity| declared.owns.contains(&entity.domain))
+        .collect::<Vec<_>>();
+    if !owned.is_empty() {
         add(Key::RowsWritten);
         add(Key::BytesWritten);
+    }
+    for entity in owned {
+        for op in [StoreOp::Read, StoreOp::Append] {
+            add(Key::Stored {
+                domain: entity.domain.name().to_string(),
+                name: entity.name.to_string(),
+                op,
+            });
+        }
     }
 
     Some(Catalogue {
@@ -304,6 +354,21 @@ fn describe(key: &Key) -> (String, Kind, Source) {
         Key::BytesWritten => (
             "store.bytes_written".to_owned(),
             Kind::Counter,
+            Source::Store,
+        ),
+        Key::Decision { command, .. } => (
+            format!("command.{command}.decision.duration_us"),
+            Kind::Histogram,
+            Source::Kernel,
+        ),
+        Key::Stored { name, op, .. } => (
+            match op {
+                StoreOp::Read | StoreOp::Append => {
+                    format!("store.{name}.{}.duration_us", op.as_str())
+                }
+                StoreOp::AppendEvent => format!("event.{name}.append.duration_us"),
+            },
+            Kind::Histogram,
             Source::Store,
         ),
     }

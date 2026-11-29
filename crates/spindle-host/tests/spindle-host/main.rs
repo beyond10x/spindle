@@ -53,6 +53,8 @@ mod adversary_w34_u3;
 mod adversary_w34_u3_r2;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod adversary_w35_u3;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod adversary_w39_u4;
 mod adversary_wasm;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod adversary_world_integers;

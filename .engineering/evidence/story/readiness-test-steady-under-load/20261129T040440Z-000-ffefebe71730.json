@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T04:04:40Z",
+  "actor": "human:operator",
+  "artifact": "story:readiness-test-steady-under-load",
+  "kind": "story",
+  "revision": 6,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "ceb90c3e4 is an ancestor of wave/39; the 7 seed::readiness tests passed in the wave 39 gate's nextest run through the pool at e581cd5d4, each under 0.04 s; seed/readiness.rs asserts 503 while an entry is held."
+  }
+}

@@ -68,6 +68,8 @@ mod adversary_w32_u3;
 mod adversary_w32_u4;
 #[cfg(feature = "sqlite")]
 mod adversary_w33_u4;
+#[cfg(feature = "postgres")]
+mod adversary_w39_u3_postgres;
 mod affects_each;
 mod before_row;
 mod caller;

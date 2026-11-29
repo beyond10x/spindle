@@ -1171,7 +1171,7 @@ fn the_families_route_refuses_other_methods_with_405() {
 /// every counter sample exposed is one catalogue counter, never 0.
 #[test]
 fn every_counted_catalogue_counter_is_exposed() {
-    use spindle_telemetry::Key;
+    use spindle_telemetry::{Key, StoreOp};
     let mut kinds = std::collections::HashSet::new();
     let mut counted_any = false;
     for spec in [INGRESS, RETRIED, RALLY] {
@@ -1233,6 +1233,32 @@ fn every_counted_catalogue_counter_is_exposed() {
                         "spindle_store_bytes_written_total",
                         &[("component", component)],
                     ),
+                    // story:store-and-kernel-durations.
+                    Key::Decision { domain, command } => series(
+                        "spindle_command_decision_duration_seconds_bucket",
+                        &[
+                            ("component", component),
+                            ("domain", domain),
+                            ("kind", "command"),
+                            ("name", command),
+                            ("le", "+Inf"),
+                        ],
+                    ),
+                    Key::Stored { domain, name, op } => series(
+                        match op {
+                            StoreOp::Read => "spindle_store_read_duration_seconds_bucket",
+                            StoreOp::Append | StoreOp::AppendEvent => {
+                                "spindle_store_append_duration_seconds_bucket"
+                            }
+                        },
+                        &[
+                            ("component", component),
+                            ("domain", domain),
+                            ("kind", op.kind()),
+                            ("name", name),
+                            ("le", "+Inf"),
+                        ],
+                    ),
                 };
                 kinds.insert(std::mem::discriminant(&counter.key));
                 assert!(
@@ -1253,14 +1279,14 @@ fn every_counted_catalogue_counter_is_exposed() {
             "spindle_timer_ticks_total{",
             "spindle_store_rows_written_total{",
             "spindle_store_bytes_written_total{",
+            "spindle_command_decision_duration_seconds_bucket{",
+            "spindle_store_read_duration_seconds_bucket{",
+            "spindle_store_append_duration_seconds_bucket{",
         ];
         let exposed = samples
             .keys()
             .filter(|key| counted.iter().any(|prefix| key.starts_with(prefix)))
-            .filter(|key| {
-                !key.starts_with("spindle_command_duration_seconds_bucket{")
-                    || key.ends_with(",le=\"+Inf\"}")
-            })
+            .filter(|key| !key.contains("_seconds_bucket{") || key.ends_with(",le=\"+Inf\"}"))
             .cloned()
             .collect::<std::collections::BTreeSet<_>>();
         let uncatalogued = exposed.difference(&expected).collect::<Vec<_>>();
@@ -1274,7 +1300,7 @@ fn every_counted_catalogue_counter_is_exposed() {
         counted_any |= !exposed.is_empty();
     }
     assert!(counted_any, "the scripted requests are counted");
-    assert_eq!(kinds.len(), 9, "the fixtures hold every kind of counter");
+    assert_eq!(kinds.len(), 11, "the fixtures hold every kind of counter");
 }
 
 #[test]

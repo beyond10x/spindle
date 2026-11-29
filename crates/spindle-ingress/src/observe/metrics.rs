@@ -12,9 +12,9 @@
 //! A reset empties the stores and leaves every count, so every counter stays monotonic; only
 //! `spindle_entity_rows` falls. A scrape counts nothing and is not recorded.
 //!
-//! A duration histogram has a bucket per bound of [`DURATION_BOUNDS_US`], in seconds, and `+Inf`.
-//! The request histogram also has `_sum` and `_count`; a command's has its buckets only, since its
-//! counters keep no sum, and its `+Inf` bucket is its count.
+//! A duration histogram has a bucket per bound of [`DURATION_BOUNDS_US`], in seconds, and `+Inf`,
+//! then `_sum` and `_count`. The command, decision and store histograms are kept by the host's
+//! counters, whose sum each sender of a frame keeps too (`HistogramValue::sum_us`).
 //!
 //! A series is written only once something was counted in it, and from then on, since no count
 //! falls (`story:metrics-observed-series`): a labelled counter or histogram from its first count,
@@ -36,7 +36,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use spindle_host::Reader;
-use spindle_telemetry::{Counters, DURATION_BOUNDS_US, Key, Kind};
+use spindle_telemetry::{Counters, DURATION_BOUNDS_US, Key, Kind, StoreOp};
 
 use super::{Recorder, Traffic};
 
@@ -59,7 +59,7 @@ pub(crate) struct Family {
 
 /// Every family the metrics expose, in the order `ess/fixtures/observe/metrics/families.json`
 /// lists them; a unit test holds the two equal.
-pub(crate) const FAMILIES: [Family; 18] = [
+pub(crate) const FAMILIES: [Family; 21] = [
     Family {
         name: "spindle_http_requests_total",
         kind: "counter",
@@ -112,6 +112,16 @@ pub(crate) const FAMILIES: [Family; 18] = [
         summary: "How long the kernel took to execute a command.",
     },
     Family {
+        name: "spindle_command_decision_duration_seconds",
+        kind: "histogram",
+        level: "command",
+        unit: "seconds",
+        labels: &["component", "domain", "kind", "name"],
+        summary: "How long the kernel took to decide a command, its guards, outcome selection and \
+                  effects, with the time the stores it read and wrote took during the call left \
+                  out, by component, domain, kind command and name.",
+    },
+    Family {
         name: "spindle_events_appended_total",
         kind: "counter",
         level: "store",
@@ -159,6 +169,26 @@ pub(crate) const FAMILIES: [Family; 18] = [
         unit: "bytes",
         labels: &["component"],
         summary: "Bytes a component's store wrote.",
+    },
+    Family {
+        name: "spindle_store_read_duration_seconds",
+        kind: "histogram",
+        level: "store",
+        unit: "seconds",
+        labels: &["component", "domain", "kind", "name"],
+        summary: "How long a component's store took to load or scan an entity, one sample per load \
+                  or scan, by component, domain, kind entity and name.",
+    },
+    Family {
+        name: "spindle_store_append_duration_seconds",
+        kind: "histogram",
+        level: "store",
+        unit: "seconds",
+        labels: &["component", "domain", "kind", "name"],
+        summary: "How long a component's store took to land a write, one sample per write it \
+                  landed, a group's time shared between its writes, by component, domain, kind \
+                  and name: entity for a row's write, event for each event of a write without a \
+                  row.",
     },
     Family {
         name: "spindle_entity_rows",
@@ -225,9 +255,9 @@ pub(crate) const FAMILIES: [Family; 18] = [
         labels: &["mode"],
         summary: "1, labelled with how the run writes the labels whose values come from the \
                   specification: per-command, each value its own series, or aggregated, every \
-                  route, operation, command, outcome, event, binding and entity, and each \
-                  refusal that names a declared outcome, written empty and the series that \
-                  then share their labels summed.",
+                  route, operation, command, outcome, event, binding, entity, domain and name, \
+                  and each refusal that names a declared outcome, written empty and the series \
+                  that then share their labels summed.",
     },
 ];
 
@@ -285,7 +315,7 @@ impl SeriesMode {
 
 /// The labels whose values come from the specification: an aggregated scrape
 /// ([`SeriesMode::Aggregated`]) writes each of them empty.
-pub(crate) const SPECIFIED_LABELS: [&str; 7] = [
+pub(crate) const SPECIFIED_LABELS: [&str; 9] = [
     "route",
     "operation",
     "command",
@@ -293,6 +323,8 @@ pub(crate) const SPECIFIED_LABELS: [&str; 7] = [
     "event",
     "binding",
     "entity",
+    "domain",
+    "name",
 ];
 
 /// One sample's value.
@@ -698,6 +730,19 @@ fn counted(samples: &mut Samples, component: &str, counters: &Counters) {
             ),
             Key::RowsWritten => ("spindle_store_rows_written_total", vec![component]),
             Key::BytesWritten => ("spindle_store_bytes_written_total", vec![component]),
+            Key::Decision { domain, command } => (
+                "spindle_command_decision_duration_seconds",
+                vec![component, domain.as_str(), "command", command.as_str()],
+            ),
+            Key::Stored { domain, name, op } => (
+                match op {
+                    StoreOp::Read => "spindle_store_read_duration_seconds",
+                    StoreOp::Append | StoreOp::AppendEvent => {
+                        "spindle_store_append_duration_seconds"
+                    }
+                },
+                vec![component, domain.as_str(), op.kind(), name.as_str()],
+            ),
         };
         samples.add(family, &labels, value);
     }
@@ -770,7 +815,8 @@ mod tests {
     const KEPT_LABELS: [&str; 13] = [
         // The nine methods RFC 9110 registers and `other`.
         "method",
-        // `command`, `view` or `console` (`spindle.observe.MetricLabelKind`), empty unrouted.
+        // `command`, `view` or `console` of a request, empty unrouted; `command`, `entity` or
+        // `event` of a decision or store histogram (`spindle.observe.MetricLabelKind`).
         "kind",
         // The six request classes.
         "class",
@@ -859,6 +905,10 @@ mod tests {
             r#"spindle_external_causes_total{command="",outcome="",source="source-value"} 4"#,
             r#"spindle_bound_refusals_total{binding="",command="",refusal="refusal-value"} 4"#,
             r#"spindle_seed_commands_total{counted="counted-value"} 4"#,
+            // story:store-and-kernel-durations: `domain` and `name` come from the specification.
+            r#"spindle_command_decision_duration_seconds_count{component="component-value",domain="",kind="kind-value",name=""} 26"#,
+            r#"spindle_store_read_duration_seconds_count{component="component-value",domain="",kind="kind-value",name=""} 26"#,
+            r#"spindle_store_append_duration_seconds_count{component="component-value",domain="",kind="kind-value",name=""} 26"#,
         ] {
             assert!(text.lines().any(|held| held == line), "{line}:\n{text}");
         }

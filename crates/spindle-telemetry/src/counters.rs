@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::catalogue::{Catalogue, Key, Kind};
-use crate::port::{Carried, Failure, Outcome, Record, Retried, Telemetry, Timed};
+use crate::port::{Carried, Failure, Outcome, Record, Retried, StoreOp, Telemetry, Timed};
 
 /// The upper bounds, in microseconds, of a duration histogram's buckets. A histogram has one
 /// count per bound, each counting the values above the previous bound and at most this one, and
@@ -20,13 +20,16 @@ pub const DURATION_BOUNDS_US: [u64; 12] = [
 ///
 /// Recording looks a name up in maps built once, here, and increments one atomic: it takes no
 /// lock and allocates nothing. A record whose name the catalogue lacks is counted in
-/// [`Self::uncatalogued`]: the IR does not name it, which is a bug in whatever reported it.
+/// [`Self::uncatalogued`]: the IR does not name it, which is a bug in whatever reported it. A
+/// store call of an entity the component does not own is the exception: it is store time only.
 #[derive(Debug)]
 pub struct Counters {
     catalogue: Catalogue,
     index: Index,
     slots: Box<[Slot]>,
     uncatalogued: AtomicU64,
+    /// The time every [`Record::Stored`] and [`Record::StoreTime`] took, in nanoseconds.
+    stored_ns: AtomicU64,
 }
 
 #[derive(Debug)]
@@ -44,6 +47,8 @@ struct Index {
     timed: HashMap<String, [Option<usize>; Timed::ALL.len()]>,
     rows_written: Option<usize>,
     bytes_written: Option<usize>,
+    /// By entity or event, the histogram of each [`StoreOp`].
+    stored: HashMap<String, [Option<usize>; StoreOp::ALL.len()]>,
 }
 
 #[derive(Debug, Default)]
@@ -51,6 +56,7 @@ struct CommandIndex {
     outcomes: HashMap<String, usize>,
     failed: [Option<usize>; Failure::ALL.len()],
     duration: Option<usize>,
+    decision: Option<usize>,
 }
 
 /// Every value of one instance's counters at one moment.
@@ -124,7 +130,15 @@ impl Counters {
             index,
             slots: slots.into_boxed_slice(),
             uncatalogued: AtomicU64::new(0),
+            stored_ns: AtomicU64::new(0),
         }
+    }
+
+    /// The time the store took over every [`Record::Stored`] and [`Record::StoreTime`] recorded
+    /// here so far, catalogued or not. Only grows; the host reads it before and after a command to leave the store's
+    /// time out of the command's decision ([`Sink::decided`](crate::Sink::decided)).
+    pub fn stored(&self) -> Duration {
+        Duration::from_nanos(self.stored_ns.load(Ordering::Relaxed))
     }
 
     /// The catalogue these counters follow.
@@ -217,6 +231,12 @@ impl Index {
             }
             Key::RowsWritten => self.rows_written = Some(position),
             Key::BytesWritten => self.bytes_written = Some(position),
+            Key::Decision { command, .. } => {
+                self.commands.entry(command.clone()).or_default().decision = Some(position);
+            }
+            Key::Stored { name, op, .. } => {
+                self.stored.entry(name.clone()).or_default()[op.index()] = Some(position);
+            }
         }
     }
 }
@@ -232,20 +252,33 @@ impl Counters {
         }
     }
 
-    fn observe(&self, position: Option<usize>, elapsed: Duration) {
-        if let Some(Slot::Histogram(slot)) = position.map(|position| &self.slots[position]) {
-            let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
-            let bucket = DURATION_BOUNDS_US
-                .iter()
-                .position(|bound| micros <= *bound)
-                .unwrap_or(DURATION_BOUNDS_US.len());
-            slot[bucket].fetch_add(1, Ordering::Relaxed);
-            let _ = slot[DURATION_BOUNDS_US.len() + 1].fetch_update(
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-                |sum| Some(sum.saturating_add(micros)),
-            );
-        }
+    /// Observes `elapsed` in the histogram at `position`; `false` where there is none.
+    fn observe(&self, position: Option<usize>, elapsed: Duration) -> bool {
+        let Some(Slot::Histogram(slot)) = position.map(|position| &self.slots[position]) else {
+            return false;
+        };
+        let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
+        let bucket = DURATION_BOUNDS_US
+            .iter()
+            .position(|bound| micros <= *bound)
+            .unwrap_or(DURATION_BOUNDS_US.len());
+        slot[bucket].fetch_add(1, Ordering::Relaxed);
+        let _ = slot[DURATION_BOUNDS_US.len() + 1].fetch_update(
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+            |sum| Some(sum.saturating_add(micros)),
+        );
+        true
+    }
+
+    /// Adds `elapsed` to the store's time, [`Counters::stored`].
+    fn store_time(&self, elapsed: Duration) {
+        let nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
+        let _ = self
+            .stored_ns
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |sum| {
+                Some(sum.saturating_add(nanos))
+            });
     }
 
     fn miss(&self) {
@@ -269,7 +302,7 @@ impl Telemetry for Counters {
                     };
                     let counted = self.add(position, 1);
                     if counted {
-                        self.observe(index.duration, elapsed);
+                        let _ = self.observe(index.duration, elapsed);
                     }
                     counted
                 }
@@ -302,6 +335,36 @@ impl Telemetry for Counters {
                     .get(binding)
                     .and_then(|positions| positions[timed.index()]),
                 count,
+            ),
+            // A store is asked of more than the entities its component owns: a reset scans
+            // every entity the IR declares, and an entity no component owns is kept in the store
+            // of the component that writes it. Such a call has no histogram; its time is store
+            // time all the same, and it is no bug, so it is not counted uncatalogued.
+            Record::Stored {
+                name, op, elapsed, ..
+            } => {
+                self.store_time(elapsed);
+                let _ = self.observe(
+                    self.index
+                        .stored
+                        .get(name)
+                        .and_then(|positions| positions[op.index()]),
+                    elapsed,
+                );
+                true
+            }
+            Record::StoreTime { elapsed, .. } => {
+                self.store_time(elapsed);
+                true
+            }
+            Record::Decided {
+                command, elapsed, ..
+            } => self.observe(
+                self.index
+                    .commands
+                    .get(command)
+                    .and_then(|index| index.decision),
+                elapsed,
             ),
         };
         if !counted {

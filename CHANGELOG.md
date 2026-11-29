@@ -6,6 +6,44 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- `GET /__spindle/metrics` times the decision and the store apart from the whole command:
+  `spindle_command_decision_duration_seconds` is the kernel's decision of each command with the
+  time its stores took during the call left out, `spindle_store_read_duration_seconds` each load
+  and scan of an entity, and `spindle_store_append_duration_seconds` each write a store landed
+  (a group's time shared between its writes; `kind="event"` for each event of a write without a
+  row), all three labelled `component`, `domain`, `kind` and `name` from the label vocabulary, with
+  `domain` and `name` written empty by `--observe-series aggregated`.
+  `spindle_command_duration_seconds` is unchanged. Each instance's catalogue gains the
+  histograms `command.<Command>.decision.duration_us`, `store.<Entity>.read.duration_us`,
+  `store.<Entity>.append.duration_us` and `event.<Event>.append.duration_us`, and the telemetry
+  port the records `Record::Stored` and `Record::Decided`, each with the instant its call started,
+  and `Record::StoreTime`, the time of a store call that lands no sample (a refused write, a write
+  of nothing, a count), which the decision leaves out too (`story:store-and-kernel-durations`).
+
+### Fixed
+
+- `run` reading stdin without `--state` removes its temporary state directory on SIGINT or
+  SIGTERM in every run, and exits 130 or 143. A signal that came while the store was still
+  opening, up to about 10 ms after the line "state is kept in", left the directory behind with
+  the database file or SQLite's journal, WAL or shared-memory file in it: the signal thread
+  removed the directory while the open went on creating those files beside the removal. The
+  signal now waits for the open to finish, and the open never starts after the removal; 28 of
+  50 runs of the reproduction left the directory before the fix
+  (`story:stdin-sigterm-cleanup-steady`).
+- `run` reading stdin without `--state` removes its temporary state directory on SIGHUP too (its
+  terminal closed or its SSH session dropped) and exits 129. Before, SIGHUP ended the run by its
+  default action and left the directory holding the database file and its WAL and shared-memory
+  files, although the run prints that the state is removed when the run ends
+  (`story:stdin-sigterm-cleanup-steady`).
+- A PostgreSQL feed read (`GET /api/events`, the events head, an egress lane's read) whose
+  store's own write an older write transaction on the server still holds back keeps waiting, up
+  to 120 s in all, instead of failing after 30 s; with no older transaction holding it back it
+  still fails after 30 s. The error names the position, the time waited and whether an older
+  transaction held it back. A transaction that only reads holds no feed back
+  (`story:feed-wait-under-load`).
+
 ## [0.32.0] - 2026-11-29
 
 ### Added

@@ -12,7 +12,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, json};
 use spindle_kernel::{Change, Event, Executed, Row, Store, StoreError, Stored};
@@ -191,6 +191,22 @@ fn recording_never_blocks_a_command() {
         );
         sink.executed("rally.table.OpenMatch", &failed, Duration::from_micros(7));
         store.commit(&change).expect("nowhere commits");
+        // story:store-and-kernel-durations: a timed load and scan, and a decision.
+        store
+            .load("rally.table.Match", &change.identity)
+            .expect("nowhere loads");
+        store.scan("rally.table.Match").expect("nowhere scans");
+        store.scan("rally.west.Player").expect("nowhere scans");
+        sink.record(Record::StoreTime {
+            started: Instant::now(),
+            elapsed: Duration::from_micros(3),
+        });
+        sink.decided(
+            "rally.table.OpenMatch",
+            Instant::now(),
+            Duration::from_micros(42),
+            Duration::from_micros(40),
+        );
         sink.carried("west-watches", Carried::Sent);
         sink.carried("west-moves", Carried::Delivered);
         sink.timed("tick", Timed::Fired, 1);
@@ -217,6 +233,26 @@ fn recording_never_blocks_a_command() {
     );
     assert_eq!(counters.value("binding.west-watches.sent"), Some(ROUNDS));
     assert_eq!(counters.value("timer.tick.fired"), Some(ROUNDS));
+    let observed = |name: &str| {
+        counters
+            .histogram(name)
+            .unwrap_or_else(|| panic!("{name} is catalogued"))
+            .counts
+            .iter()
+            .sum::<u64>()
+    };
+    assert_eq!(
+        observed("store.rally.table.Match.read.duration_us"),
+        2 * ROUNDS
+    );
+    assert_eq!(
+        observed("store.rally.table.Match.append.duration_us"),
+        ROUNDS
+    );
+    assert_eq!(
+        observed("command.rally.table.OpenMatch.decision.duration_us"),
+        ROUNDS
+    );
     assert_eq!(counters.uncatalogued(), ROUNDS);
 
     let reading = Arc::new(AtomicBool::new(true));

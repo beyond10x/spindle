@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T04:04:40Z",
+  "actor": "human:operator",
+  "artifact": "story:feed-wait-under-load",
+  "kind": "story",
+  "revision": 11,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w39-feed at 2b8aae61a: the long-log head test green in the PostgreSQL lane, lane 215 of 215 three runs in a row, slowest 12.1 s; adversary hosted-role case red (53300) then green; spindle-kernel 557 passed. wave/39 gate at e581cd5d4: task check exit 0, nextest 2345 passed (118.0 s on a loaded build node, summed test time 467 s), slowest 13.6 s; PostgreSQL lane 215 passed in 55.3 s, slowest 12.0 s; lane-script checks 38 and 21 cases passed."
+  }
+}

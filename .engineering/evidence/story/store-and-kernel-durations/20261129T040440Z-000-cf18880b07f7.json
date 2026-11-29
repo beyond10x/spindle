@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T04:04:40Z",
+  "actor": "human:operator",
+  "artifact": "story:store-and-kernel-durations",
+  "kind": "story",
+  "revision": 15,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w39-durations at a2fe5adac: 3 families (21 in families.json), decision and store histograms; adversary refused-write and reset cases red then green; wasm lane check:the_wasm_build_of_the_host_succeeds exit 0 after round 3; spindle-telemetry and spindle-host 324 passed; clippy, fmt, docs-check exit 0. wave/39 gate at e581cd5d4: task check exit 0, nextest 2345 passed (118.0 s on a loaded build node, summed test time 467 s), slowest 13.6 s; PostgreSQL lane 215 passed in 55.3 s, slowest 12.0 s; lane-script checks 38 and 21 cases passed."
+  }
+}
