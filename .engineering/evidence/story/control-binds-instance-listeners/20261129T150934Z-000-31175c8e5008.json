@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T15:09:34Z",
+  "actor": "human:operator",
+  "artifact": "story:control-binds-instance-listeners",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w44-listeners at 5cae2f6d7: the adversary's cases (adversary_w44_u1 in spindle-cli, spindle-control and spindle-target) red on the unit, green after round 2, including the macOS build of spindle-target. Gate of wave/44 at 474ae0fa5: task check 2463 passed (test step 31.8 s of 120 s); PostgreSQL lane 221 passed (slowest 12.4 s of 15 s); lane scripts 38 and 21 cases; check:vm 99 passed (22.5 s of 120 s) with Firecracker v1.18.0."
+  }
+}

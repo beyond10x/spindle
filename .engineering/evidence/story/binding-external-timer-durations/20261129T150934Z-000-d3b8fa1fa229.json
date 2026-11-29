@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T15:09:34Z",
+  "actor": "human:operator",
+  "artifact": "story:binding-external-timer-durations",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w44-durations at e1889e07b: the adversary's cases (adversary_w44_u2 in spindle-host, the observe case in spindle-cli) red on the unit, green after round 2. Gate of wave/44 at 474ae0fa5: task check 2463 passed (test step 31.8 s of 120 s); PostgreSQL lane 221 passed (slowest 12.4 s of 15 s); lane scripts 38 and 21 cases; check:vm 99 passed (22.5 s of 120 s) with Firecracker v1.18.0."
+  }
+}

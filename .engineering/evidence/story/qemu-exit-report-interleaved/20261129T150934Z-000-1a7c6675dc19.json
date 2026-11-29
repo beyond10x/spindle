@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T15:09:34Z",
+  "actor": "human:operator",
+  "artifact": "story:qemu-exit-report-interleaved",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w44-exit at 3b01252f4: 13 new pure cases red on the base and green; the adversary's 3 cases red on round 1 and green after round 2 (the 1 MiB case 3.0 s -> 0.010 s); spindle-target 36, spindle-qemu 42, spindle-firecracker 20 executed, exit 0. Gate of wave/44 at 474ae0fa5: task check 2463 passed (test step 31.8 s of 120 s); PostgreSQL lane 221 passed (slowest 12.4 s of 15 s); lane scripts 38 and 21 cases; check:vm 99 passed (22.5 s of 120 s) with Firecracker v1.18.0."
+  }
+}

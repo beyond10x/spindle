@@ -7,6 +7,8 @@ title: The VM launchers read the guest's exit when a kernel message interleaves 
 relations:
 - serves: vision:spindle
 scope:
+- confidence: cited
+  path: AGENTS.md
 - confidence: inferred
   path: CHANGELOG.md
 - confidence: cited
@@ -23,7 +25,7 @@ scope:
   path: crates/spindle-target/Cargo.toml
 - confidence: inferred
   path: crates/spindle-target/src
-revision: 10
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T14:27:05Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":6}}}
 - {from: "proposed", to: "active", at: "2026-11-29T14:27:06Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":6}}}
@@ -147,3 +149,14 @@ Derived 2026-11-29 by one scoping pass at aaa03cb45 (`wave/44`). Every line is *
 - Would collide with: no unit of wave 44 (merged) or wave 45 (in flight) touches `spindle-qemu`
   or `spindle-firecracker`; wave 44's U1 touched `crates/spindle-target/src/lib.rs` and is merged
   — cited
+
+## Delivered
+
+Wave 44, unit U3, merged into wave/44 at 474ae0fa5 (unit b0fe1a3fa and 5259be13f, adversary merge cd757beee of 7f1cb0594, round 2 3b01252f4). Added to the wave on the operator's order after the Firecracker VM job of PR 129 read no exit from a guest that exited 0. The adversary's blocker: with records removed last first, a record whose line end an inner record had removed ran on to the next line end, so a guest line with two stamps removed init's report line and a report the guest's command printed won.
+
+Changed from the plan, during the wave:
+
+- D1: a record ends at the first line end after its start in the raw text, or at the console's end; a record prefix inside a record is part of it. One pass, linear in the console's length: a 1 MiB line of stamps cleans in 10 ms (over 3 s before round 2). The nested acceptance case is `a_stamp_inside_a_kernel_record_is_part_of_it`.
+- The `console` API is `without_kernel_records`, `Cleaned::text`, `Cleaned::segments` (`Segment { cleaned, raw, len }`) and `Cleaned::raw_offset`.
+- The Firecracker case sits in `crates/spindle-firecracker/src/lib.rs`'s test module.
+- Outside the story's scope list, because the docs follow the code: the `spindle-target` row of `AGENTS.md`.
