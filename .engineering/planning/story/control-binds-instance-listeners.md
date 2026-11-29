@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:control-binds-instance-listeners
 kind: story
-status: draft
+status: active
 title: The control process binds each instance's listeners and hands them over
 relations:
 - serves: vision:spindle
@@ -25,7 +25,10 @@ scope:
   path: crates/spindle-target/src/process.rs
 - confidence: cited
   path: crates/spindle-target/tests/spindle-target/target.rs
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T10:52:44Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":8}}}
+- {from: "proposed", to: "active", at: "2026-11-29T10:52:44Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":8}}}
 ---
 ## Outcome
 
