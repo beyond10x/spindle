@@ -70,6 +70,8 @@ mod adversary_w32_u4;
 mod adversary_w33_u4;
 #[cfg(feature = "postgres")]
 mod adversary_w39_u3_postgres;
+#[cfg(feature = "postgres")]
+mod adversary_w40_u1_postgres;
 mod affects_each;
 mod before_row;
 mod caller;
