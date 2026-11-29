@@ -24,12 +24,12 @@ scope:
 - confidence: inferred
   path: crates/spindle-cli/tests/spindle-cli
 - confidence: inferred
-  path: website/docs/concepts/environment-and-admission.md
+  path: crates/spindle-target/tests
 - confidence: inferred
   path: website/docs/examples/rally.md
 - confidence: inferred
   path: website/docs/reference/cli.md
-revision: 4
+revision: 7
 ---
 # run and run --component fire the periodic bindings they host
 
@@ -54,59 +54,91 @@ switch would stop every periodic binding of a deployed run. Filed by the coordin
 ## Decisions
 
 - D1: each host context field a periodic binding needs is read from the setting
-  `host_context.<field>`, that is the variable `SPINDLE_SETTING_HOST_CONTEXT_<FIELD>`, the way both
-  run forms read settings (`crates/spindle-cli/src/database.rs:5`, `:103`); a placement's instance
-  settings become these variables (`crates/spindle-target/src/process.rs:438-445`). The prefix keeps
-  the fields apart from the reserved settings `ingress` and `ingress_token`
-  (`crates/spindle-control/src/control.rs:302-308`). The field names come from the IR
-  (`Host::ir`, `crates/spindle-host/src/host.rs:1390-1396`); each value is read as a JSON string,
-  as `--match-id` is (`component.rs:397`).
+  `host_context_<field>`, that is the variable `SPINDLE_SETTING_HOST_CONTEXT_<FIELD>`
+  (`crates/spindle-target/src/process.rs:47-57` names it), the way both run forms read settings
+  (`crates/spindle-cli/src/database.rs:100-110`). The name is snake_case like `database_url` and
+  `ingress_token`; a dotted name would load as a nested table from a placement's `settings`
+  (`crates/spindle-target/src/placement.rs:75`). An empty value counts as unset, as
+  `database.rs:107` does. The field names and types come from the IR (`Host::ir`,
+  `crates/spindle-host/src/host.rs:1390-1396`): a string field takes the value as given, any other
+  type parses it as JSON; a value that does not parse is treated as D2's missing field, its line
+  naming the parse error.
 - D2: a periodic binding with a field that has no setting is not started. One line on stderr
   names the binding, the field and the variable; the run goes on. So
   `rally_split_matches_one_process` (`crates/spindle-cli/tests/spindle-cli/run_component.rs:395-399`)
   stays true without the setting.
-- D3: one tick driver in a new `crates/spindle-cli/src/ticks.rs`: `start(host)` (D1, D2) and
-  `due(host, now)`, which advances the host when `Host::next_deadline` (`host.rs:2376`) is due
-  (`Host::advance`, `:2393`). `run --component` calls `due` in its loop (`component.rs:225-231`)
-  and prints its report as other commands (`:574`); `play --component` replaces its own due check
-  (`:413-418`) with `due` and keeps its start after `OpenMatch` with `--match-id` (`:388-401`). The
-  served loop calls `due` once per turn and waits at most until the next deadline, not the whole
-  50 ms `SIGNAL_POLL` (`crates/spindle-cli/src/serve.rs:711-717`, `main.rs:572`). Single-process
-  `play` (`main.rs:471-497`) does not change.
-- D4: `run --component` starts its bindings once every link is up (`component.rs:219-222`), as
-  `play --component` does (`:374-401`). The served run starts them once its host opens
-  (`serve.rs:557`); a standby run opens its host only when it leads (`:524-555`), so only the
-  leader ticks.
-- D5: `--stdin`, `--scenario` and `--clock` start no binding (`cli.rs:354`, `:698-699` say so for
-  those forms after this story). While a run drains after a signal no tick runs
-  (`serve.rs:665-667`). A reset keeps the bindings (`host.rs:1921`).
-- D6: `spindle_timer_pending_ticks` is not tested end to end here: it reads 1 only between a
-  deadline and the turn that runs it (`crates/spindle-ingress/src/observe/metrics.rs:961-962`); its
-  value stays covered by `story:queue-families`' `a_pending_tick_is_shown`.
-- D7: rally ticks before any `OpenMatch` are refused `no-such-match`
-  (`examples/rally/ess/domains/table.yaml:145-151`) and printed as any refused command
-  (`component.rs:594-602`); they are not suppressed.
+- D3: one tick driver in a new `crates/spindle-cli/src/ticks.rs`, used by the three loops that
+  fire periodic bindings on the wall clock, so they cannot drift apart:
+  - `context_from_settings(host, lookup) -> Result<Context, Missing>` (D1, D2, the lookup injected
+    so it is testable without the environment);
+  - `start(host, context)` starts every periodic binding of the host whose fields the context has
+    (`Host::start`, `host.rs:2346`);
+  - `due(host) -> Option<Advance>`: when `Host::next_deadline` (`:2376`) has passed on the host's
+    own clock, `Host::advance` (`:2393`) and its report; `None` otherwise;
+  - `wait(host, poll) -> Duration`: the smaller of `poll` and the time to the next deadline.
+  `run --component` builds its context with `context_from_settings`; `play --component` keeps its
+  context from `--match-id` (`crates/spindle-cli/src/component.rs:396-399`), calls `start` after
+  `OpenMatch` (`:388-401`) and replaces its own due check (`:413-418`) with `due`, still printing
+  `MatchState` after a tick ran (`:417-425`). The served loop calls `due` once per turn and waits
+  `wait(host, SIGNAL_POLL)` (`crates/spindle-cli/src/serve.rs:711-717`, `main.rs:572`).
+  Single-process `play` (`main.rs:471-497`) does not change.
+- D4: `run --component` starts its bindings once every link is up (`component.rs:219-222`). The
+  served run starts them once its host opens (`serve.rs:557`); a standby run opens its host only
+  when it leads (`:524-555`), so only the leader ticks.
+- D5: a run with `--stdin`, `--scenario` or `--clock` starts no binding: the start decision is one
+  pure function of the run's mode (`ticks::starts_bindings`). While a run drains after a signal,
+  the loop takes no new work and calls no `due` (`serve.rs:665-667`). A reset keeps the bindings
+  (`host.rs:1921`).
+- D6: what a tick's report prints. `run --component` prints each tick as it prints any command,
+  one JSON line with `"cause":"tick"` (`component.rs:574`, `:594-602`), refused or not. The served
+  run prints nothing for an accepted tick (its effect shows in the views and metrics) and one
+  stderr line for a refused one, naming the binding and the refusal. Rally ticks before any
+  `OpenMatch` are refused `no-such-match` (`examples/rally/ess/domains/table.yaml:145-151`) and
+  printed so; they are not suppressed.
+- D7: the help of `run` (`crates/spindle-cli/src/cli.rs:321`, `:354`, `:698-699`) and
+  `website/docs/examples/rally.md:124-131` say that `run` and `run --component` fire the periodic
+  bindings they host, with the setting `host_context_<field>`, and that `--stdin`, `--scenario`
+  and `--clock` fire none.
+- D8: not tested end to end, by choice: `spindle_timer_pending_ticks` (it reads 1 only between a
+  deadline and the turn that runs it, `crates/spindle-ingress/src/observe/metrics.rs:961-962`;
+  `story:queue-families`' `a_pending_tick_is_shown` covers its value); a standby run's ticks (D4,
+  needs two runs on one PostgreSQL database; the start sits after the host opens); the drain and
+  the reset (D5, the loop's existing structure).
 
 ## Acceptance
 
 - `ticks::a_context_is_read_from_settings` (pure): a lookup that gives
-  `SPINDLE_SETTING_HOST_CONTEXT_MATCH_ID="m1"` yields the context `{"match_id":"m1"}`; without it
-  the result names `tick`, `match_id` and the variable.
-- `ticks::the_wait_ends_at_the_next_deadline` (pure): the wait is the smaller of the poll and the
-  time to the next deadline, and 0 when the deadline has passed.
+  `SPINDLE_SETTING_HOST_CONTEXT_MATCH_ID=m1` yields `{"match_id":"m1"}`; an empty value or none
+  yields a `Missing` that names `tick`, `match_id` and the variable.
+- `ticks::a_non_string_field_is_parsed` (pure): an integer field set to `3` yields `3`; set to
+  `three` it yields a `Missing` naming the parse error.
+- `ticks::the_wait_ends_at_the_next_deadline` (pure): `wait` is the smaller of the poll and the
+  time to the next deadline, and 0 once the deadline has passed.
+- `ticks::only_a_wall_clock_run_starts_bindings` (pure): `starts_bindings` is true for a served
+  run and `run --component`, false for `--stdin`, `--scenario` and `--clock`.
+- `a_placement_setting_names_the_context_variable`: a placement document whose instance
+  settings hold `host_context_match_id = "m1"` loads, and the launched instance's environment
+  holds `SPINDLE_SETTING_HOST_CONTEXT_MATCH_ID=m1` (`process.rs:438-445`).
 - `a_served_run_ticks_rally`: a served `run` of rally with `laptop.toml` and the setting, sent one
   `OpenMatch` and no `Tick`: within 5 s `MatchState.state` is no longer `Serving`.
 - `run_component_ticks_rally`: three `run --component` processes with `laptop-processes.toml`, the
   setting given to the table only, sent one `OpenMatch` at the table's ingress: within 5 s the
   table prints a line with `"cause":"tick"` and `MatchState` moves.
-- `a_missing_context_field_is_named`: a served run of rally without the setting writes one line
-  naming `tick`, `match_id` and the variable, and `MatchState` stays `Serving` 2.5 s after
+- `a_missing_context_field_is_named`: a served run of rally without the setting writes one stderr
+  line naming `tick`, `match_id` and the variable, and `MatchState` stays `Serving` 2.5 s after
   `OpenMatch`.
-- `a_stepped_clock_fires_no_tick`: `run --clock` with the setting, the clock moved 10 s forward
-  through `POST /api/clock`: `MatchState` stays `Serving`.
+- `a_stepped_clock_fires_no_tick`: `run --clock` of rally with the setting, sent `OpenMatch`, the
+  clock moved 10 s forward through `POST /api/clock`, then 2.5 s of real time: `MatchState` stays
+  `Serving`.
+- `the_run_help_names_the_context_setting`: `run --help` names `host_context_<field>` and no
+  longer says that `run` fires no periodic binding.
+- `the_rally_page_names_the_context_setting`: `website/docs/examples/rally.md` names
+  `SPINDLE_SETTING_HOST_CONTEXT_MATCH_ID` and no longer says `run --component` fires no periodic
+  binding.
 - `rally_split_matches_one_process` and the `play --component` cases in `processes.rs` pass
-  unchanged; `task docs-check` passes.
-- Each case is loopback only and ends within 60 s.
+  unchanged.
+- `task docs-check` passes with the regenerated `website/docs/reference/cli.md`.
+- Each case is pure or loopback only and ends within 60 s.
 
 ## Scope
 
@@ -123,12 +155,15 @@ the story or the tree) or **inferred**.
   fires — cited
 - `crates/spindle-cli/src/ticks.rs` (new: the shared tick driver), `crates/spindle-cli/src/main.rs`
   (`mod` line) — inferred
+- `crates/spindle-target/src/placement.rs:75`, `process.rs:438-445`: read by the placement case,
+  not changed — cited
 - Read, not changed: `Host::periodic` `host.rs:2229`, `Host::start` `:2346`,
   `Host::next_deadline` `:2376`, `Host::advance` `:2393` — cited
 - Tests: `crates/spindle-cli/tests/spindle-cli/run_component.rs`, one new module under
   `tests/spindle-cli` — inferred
-- Documents: `website/docs/reference/cli.md` (generated), `website/docs/examples/rally.md:125`,
-  `website/docs/concepts/environment-and-admission.md:497`, `CHANGELOG.md` — inferred
+- Documents: `website/docs/reference/cli.md` (generated), `website/docs/examples/rally.md:124-131`,
+  `CHANGELOG.md` — inferred; `website/docs/concepts/environment-and-admission.md:497` describes the
+  Node export, whose host fires no periodic binding, and is not touched — cited
 - Not touched: `crates/spindle-host`, `crates/spindle-timer`, `crates/spindle-ingress` — inferred
 - In a `run --component` process `Host::component` keeps only the periodic bindings of the hosted
   component (`host.rs:1359-1361`), so each process starts only its own — cited
