@@ -7,43 +7,112 @@ title: task check:vm builds the guest binaries once
 relations:
 - serves: vision:spindle
 scope:
+- confidence: inferred
+  path: AGENTS.md
 - confidence: cited
   path: Taskfile.yml
-- confidence: inferred
-  path: crates/spindle-firecracker/tests/firecracker.rs
 - confidence: cited
-  path: crates/spindle-firecracker/tests/rally.rs
-- confidence: inferred
+  path: crates/spindle-firecracker/tests/spindle-firecracker/adversary.rs
+- confidence: cited
+  path: crates/spindle-firecracker/tests/spindle-firecracker/adversary_rally.rs
+- confidence: cited
+  path: crates/spindle-firecracker/tests/spindle-firecracker/firecracker.rs
+- confidence: cited
+  path: crates/spindle-firecracker/tests/spindle-firecracker/rally.rs
+- confidence: cited
   path: crates/spindle-qemu/src/static_build.rs
-- confidence: inferred
+- confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/adversary.rs
+- confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/microvm.rs
+- confidence: cited
   path: crates/spindle-qemu/tests/support/rally.rs
-revision: 3
+revision: 7
 ---
-# task check:vm builds the guest binaries once
-
 ## Outcome
 
-`task check:vm` builds the static musl guest binaries once, before the VM tests, and locates the
-Firecracker binary and kernel; the VM tests require those binaries and no longer run a nested
-`cargo build` inside the test run. Today the rally VM tests build them themselves
-(`crates/spindle-firecracker/tests/rally.rs`, `$CARGO build --release --target
-x86_64-unknown-linux-musl`), and `check:vm` in `Taskfile.yml` only runs `cargo test`.
-
-## Acceptance
-
-- `check:vm` builds the guest binaries in one step before `cargo test` and exports where they and
-  the Firecracker binary and kernel are.
-- `a_vm_test_without_the_guest_binaries_names_them` — a VM test run without the binaries fails
-  naming the missing path and the task that builds it, without starting `cargo`.
+`task check:vm` builds the static musl guest binaries of both launchers once, in one step before
+the VM tests, and exports where they are in `SPINDLE_GUEST_BIN_DIR`. The VM tests of
+`spindle-qemu` and `spindle-firecracker` read the binaries from there and run no nested
+`cargo build`. The Firecracker binary and its kernel stay host inputs, read as today
+(`SPINDLE_FIRECRACKER` or `PATH`, `SPINDLE_FIRECRACKER_KERNEL`).
 
 ## Origin
 
-Found in wave 6 while running `task check:vm` for `story:rally-runs-in-three-microvms`.
+Found in wave 6 while running `task check:vm` for `story:rally-runs-in-three-microvms`. Today one
+run of `check:vm` starts 6 nested `$CARGO build` calls, 2 of them cold:
+
+- Firecracker: `guest_binaries()` in the rally test (`--release`), a debug build in
+  `the_same_rally_placement_runs_on_qemu_and_on_firecracker`, and a release build in the
+  `adversary_rally` subprocess.
+- QEMU: `StaticBinaries::build` (debug) from `microvm.rs`, `adversary.rs` and `support/rally.rs`,
+  once per call.
+
+This is an expensive build inside the tests, which the test budget forbids. `check:vm` in
+`Taskfile.yml:234-237` only runs `cargo test`.
+
+## Acceptance
+
+- `check:vm` runs one `cargo build --locked --release --target x86_64-unknown-linux-musl` of
+  `b10x-spindle`, `spindle-guest-init`, `spindle-qemu-init` and `spindle-qemu-probe` before
+  `cargo test`, and exports `SPINDLE_GUEST_BIN_DIR` to the tests.
+- `a_vm_test_without_the_guest_binaries_names_them` (spindle-qemu tests): the test runs the VM test
+  binary as a subprocess with `SPINDLE_GUEST_BIN_DIR` set to an empty directory and `CARGO` set to
+  a stub script that writes a marker file. The subprocess fails, its message names the missing
+  path and `task check:vm`, and the marker file does not exist. It runs under 60 s.
+- The same holds for the Firecracker launcher: `missing_guest_binaries_do_not_pass_the_firecracker_rally_case`
+  (`adversary_rally.rs:56`) asserts the same message and no marker file.
+- The 4 QEMU adversary tests that are not ignored (`adversary.rs:254`, `:325`, `:369`, `:443`)
+  skip with a named reason when the binaries are missing. They do not build them.
+- `git grep -n 'Command::new(&cargo)'` and `git grep -n 'StaticBinaries::build'` under
+  `crates/spindle-qemu/tests` and `crates/spindle-firecracker/tests` find nothing.
+- The report names the time of the old nested builds and of the new step, each cold and warm.
+
+## Decided when scoped
+
+The coordinator took each option on 2026-11-29.
+
+- D1 A: one release build of all four binaries in `check:vm`. The QEMU guests switch from debug to
+  release, like the Firecracker guests.
+- D2 A: `StaticBinaries::build` becomes a lookup in `SPINDLE_GUEST_BIN_DIR` (default
+  `target/x86_64-unknown-linux-musl/release`). It names the missing path and `task check:vm`.
+- D3 A: the timing is taken outside the VM tests. Before: `time` of the two nested build commands
+  as written, cold into a fresh `--target-dir` under `target/`, then one warm rerun. After: `time`
+  of the new step, cold and warm.
+- D4 A: `adversary.rs:269` compiles a `rustc` helper per test. It stays out of this story, and the
+  report names it.
 
 ## Scope
 
-- `Taskfile.yml` — cited: `check:vm`.
-- `crates/spindle-firecracker/tests/rally.rs` — cited: the nested build.
-- `crates/spindle-firecracker/tests/firecracker.rs` — inferred.
-- `crates/spindle-qemu/tests/support/rally.rs` — inferred.
-- `crates/spindle-qemu/src/static_build.rs` — inferred.
+Derived 2026-11-29 by `story-scoper` at 96bde3947. Every line is **cited** (read from the story or
+the tree) or **inferred** (a reading that could be wrong).
+
+- **Primary surface:** the `spindle-qemu` and `spindle-firecracker` integration tests, and
+  `Taskfile.yml` `check:vm` (`:234-237`) — cited
+- **Files:** `crates/spindle-firecracker/tests/spindle-firecracker/rally.rs` `guest_binaries()`
+  (`:74`, a release musl build of `b10x-spindle` and `spindle-guest-init` into `target/`) — cited
+- **Files:** `crates/spindle-qemu/src/static_build.rs` `StaticBinaries::build` (a debug musl build
+  of `b10x-spindle`, `spindle-qemu-init` and `spindle-qemu-probe` into
+  `target/tmp/spindle-qemu/musl-target`) — cited
+- **Files:** its callers `crates/spindle-qemu/tests/support/rally.rs` `qemu()` (`:318`, included by
+  both crates through `#[path]`), `crates/spindle-qemu/tests/spindle-qemu/microvm.rs` `prepare()`
+  (`:42-66`, the build at `:46`), `crates/spindle-qemu/tests/spindle-qemu/adversary.rs` `prepare()`
+  (`:46`) — cited
+- **Files:** readers that already take `SPINDLE_GUEST_BIN_DIR`:
+  `crates/spindle-firecracker/tests/spindle-firecracker/firecracker.rs` `requirements()` `:69` and
+  `host()` `:93`, `crates/spindle-firecracker/tests/spindle-firecracker/adversary.rs` `host()`
+  `:202` — cited
+- **Files:** `crates/spindle-firecracker/tests/spindle-firecracker/adversary_rally.rs:56`, whose
+  premise "check:vm does not build them" changes — cited
+- **Symbols:** `StaticBinaries::build`, `BuildError`, `guest_binaries`, `qemu()`, `requirements`,
+  `a_vm_test_that_cannot_run_names_everything_it_misses` (`firecracker.rs:421`, asserts that the
+  message holds `x86_64-unknown-linux-musl`) — cited
+- **Documents:** `AGENTS.md:124-129`, the VM tests paragraph — inferred
+- **Would collide with:** U3 `story:qemu-tcp-test-intermittent` in `microvm.rs`: this story edits
+  `prepare()` (`:42-66`) only, U3 the tcp test body (`:245-306`). U4
+  `story:kernel-single-backend-features-build` in `Taskfile.yml`: this story edits `check:vm` only,
+  U4 adds a step to `check` (`:38-39`).
+- **Safety fact:** nothing outside `spindle-qemu`'s own tests uses `StaticBinaries`
+  (`git grep -n StaticBinaries`). Unproven.
+- Not established: whether a release QEMU guest boots as the debug one does, and whether the
+  nested `$CARGO` goes through the build pool.
