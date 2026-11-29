@@ -1058,8 +1058,12 @@ pub struct ProxySecret {
     /// The header the proxy of `--trusted-caller-header` presents its secret in,
     /// `Spindle-Proxy-Secret` where neither this flag nor `CLOUDSPEC_ESS_SECRET_HEADER` is
     /// given; a request with the secret in another header, `Spindle-Proxy-Secret` included,
-    /// presents none. A name that is no HTTP field name, or that is the caller's header case
-    /// aside, exits 1 before listening, naming both flags; a caller header spelled
+    /// presents none. A name that is no HTTP field name, a header no proxy forwards as it came or
+    /// the listener reads itself (`Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`,
+    /// `Trailer`, `Transfer-Encoding`, `Upgrade`, `Proxy-Authenticate`, `Proxy-Authorization`,
+    /// `Content-Length`, `Content-Type`, `Host`, `Expect`; refused as the caller's header too), or
+    /// the caller's header case aside, exits 1 before listening, naming both flags; a caller
+    /// header spelled
     /// `Spindle-Proxy-Secret` stays refused whatever this names. Given without
     /// `--trusted-caller-header`, `run` exits 1. Only where `run` serves HTTP.
     #[arg(

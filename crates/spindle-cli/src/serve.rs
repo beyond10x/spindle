@@ -463,13 +463,25 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
             Arc::clone(verifier) as Arc<dyn spindle_ingress::CallerToken>,
         )?,
         (Some(header), Some((_, secret)), _) => {
-            let proving = reaching.proving_callers(
-                &ir,
-                &serving.components,
-                serving.binding.as_ref(),
-                header,
-                secret,
-            )?;
+            // A caller header refused here is named beside the secret header the run is given,
+            // not the default one (D3).
+            let proving = reaching
+                .proving_callers(
+                    &ir,
+                    &serving.components,
+                    serving.binding.as_ref(),
+                    header,
+                    secret,
+                )
+                .map_err(|refused| match (refused, serving.secret_header) {
+                    (spindle_ingress::SurfaceError::Header { header, .. }, Some(name)) => {
+                        spindle_ingress::SurfaceError::Header {
+                            header,
+                            secret_header: name.to_owned(),
+                        }
+                    }
+                    (refused, _) => refused,
+                })?;
             match serving.secret_header {
                 Some(name) => proving.secret_header(name).map_err(|refused| {
                     anyhow::anyhow!(

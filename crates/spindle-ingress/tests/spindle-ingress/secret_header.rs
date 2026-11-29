@@ -120,10 +120,12 @@ fn a_configured_secret_header_is_admitted_and_the_default_refused() {
                 header,
                 secret_header,
             }) => {
+                let header =
+                    header.unwrap_or_else(|| panic!("{named:?}: the caller header is held"));
                 assert!(header.eq_ignore_ascii_case(HEADER), "{header}");
                 assert_eq!(secret_header, named);
                 let text = SurfaceError::Header {
-                    header: header.clone(),
+                    header: Some(header.clone()),
                     secret_header: secret_header.clone(),
                 }
                 .to_string();
@@ -131,6 +133,46 @@ fn a_configured_secret_header_is_admitted_and_the_default_refused() {
                 assert!(text.contains(named), "{text}");
             }
             Err(other) => panic!("{named:?}: {other}"),
+        }
+    }
+}
+
+/// A header no proxy forwards as it came (RFC 9110 §7.6.1) or that the listener reads itself to
+/// frame or route a request carries neither the proxy's secret nor a caller's proof: each is
+/// refused as either header, and the text names it.
+#[test]
+fn a_header_no_proxy_carries_is_refused_as_either_header() {
+    let model = ir();
+    for named in [
+        "Connection",
+        "keep-alive",
+        "Proxy-Connection",
+        "TE",
+        "Trailer",
+        "Transfer-Encoding",
+        "Upgrade",
+        "Proxy-Authenticate",
+        "Proxy-Authorization",
+        "Content-Length",
+        "Content-Type",
+        "HOST",
+        "Expect",
+    ] {
+        match proving(&model).secret_header(named) {
+            Ok(_) => panic!("{named} is refused as the secret header"),
+            Err(refused @ SurfaceError::Header { .. }) => {
+                assert!(refused.to_string().contains(named), "{refused}");
+            }
+            Err(other) => panic!("{named}: {other}"),
+        }
+        match Surface::proving_callers(&model, &[COMPONENT.to_owned()], None, named, SECRET) {
+            Ok(_) => panic!("{named} is refused as the caller's header"),
+            Err(refused @ SurfaceError::Header { .. }) => {
+                let text = refused.to_string();
+                assert!(text.contains(named), "{text}");
+                assert!(text.contains("caller"), "{text}");
+            }
+            Err(other) => panic!("{named}: {other}"),
         }
     }
 }

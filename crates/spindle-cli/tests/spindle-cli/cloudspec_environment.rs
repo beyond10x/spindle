@@ -584,6 +584,30 @@ fn a_variable_counts_as_its_flag_for_conflicts() {
     assert!(stderr.contains("--port"), "{stderr}");
 }
 
+/// The token stands for `--trusted-caller-secret`, which `--stdin`, `--scenario` and
+/// `--component` refuse with exit 2: each refuses the token the same way, naming the variable and
+/// the flag, before anything is loaded, and never prints the token.
+#[test]
+fn the_token_is_refused_where_the_secret_file_is() {
+    for mode in [
+        &["--stdin"][..],
+        &["--scenario", "scenario.yaml"][..],
+        &["--component", "rally-table"][..],
+    ] {
+        let mut arguments = vec![RALLY, "--environment", LAPTOP];
+        arguments.extend_from_slice(mode);
+        let (code, stdout, stderr) = stopping(&arguments, &[(TRUSTED_TOKEN, TOKEN)]);
+        assert_eq!(
+            code,
+            Some(2),
+            "{mode:?}\nstdout: {stdout}\nstderr: {stderr}"
+        );
+        assert!(stderr.contains(TRUSTED_TOKEN), "{mode:?}: {stderr}");
+        assert!(stderr.contains(mode[0]), "{mode:?}: {stderr}");
+        assert!(!stderr.contains(TOKEN), "{mode:?}: {stderr}");
+    }
+}
+
 #[test]
 fn the_run_help_names_each_variable() {
     let output = spindle(&["run", "--help"], &[])

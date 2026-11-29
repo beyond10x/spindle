@@ -97,6 +97,40 @@ fn main() -> ExitCode {
             )
             .exit();
     }
+    // The token variable stands for `--trusted-caller-secret`, which `--stdin`, `--scenario` and
+    // `--component` refuse in clap; clap does not read the variable, so it is refused here as clap
+    // refuses the flag (`story:run-reads-cloudspec-environment`, D1).
+    if let Command::Run {
+        stdin,
+        scenario,
+        split,
+        ..
+    } = &cli.command
+        && cloudspec::Variables::read().token_set()
+    {
+        let mode = if *stdin {
+            Some("--stdin")
+        } else if scenario.is_some() {
+            Some("--scenario")
+        } else if split.flags.component.is_some() {
+            Some("--component")
+        } else {
+            None
+        };
+        if let Some(mode) = mode {
+            <Cli as clap::CommandFactory>::command()
+                .error(
+                    clap::error::ErrorKind::ArgumentConflict,
+                    format!(
+                        "the variable '{}' cannot be used with '{mode}': it is the proxy's \
+                         secret of '--trusted-caller-secret', which only a run serving HTTP of \
+                         the whole specification reads",
+                        cloudspec::TOKEN
+                    ),
+                )
+                .exit();
+        }
+    }
     if let Command::Run { log_format, .. } = &cli.command {
         log::set(*log_format);
     }

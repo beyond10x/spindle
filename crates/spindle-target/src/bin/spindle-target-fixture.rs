@@ -1,7 +1,8 @@
 //! A stand-in instance for the process launcher's tests.
 //!
-//! It prints its process id (`pid <id>`), its arguments and every `SPINDLE_*` variable it was
-//! given, one per line, then writes `ready` to standard error. With the setting `mode` = `exit` it exits with the code in the
+//! It prints its process id (`pid <id>`), its arguments and every `SPINDLE_*` and
+//! `CLOUDSPEC_ESS_*` variable it was given, one per line, then writes `ready` to standard error.
+//! With the setting `mode` = `exit` it exits with the code in the
 //! setting `exit_code`. With `mode` = `telemetry` it counts one command and starts the telemetry
 //! sender its launcher asked for. With `mode` = `listeners` it first prints `open <n>` for every
 //! descriptor above 4 it was started with, then accepts on the descriptors in `SPINDLE_LISTEN_FD`
@@ -22,7 +23,7 @@ fn main() {
         writeln!(out, "arg {argument}").expect("stdout");
     }
     let mut variables: Vec<(String, String)> = std::env::vars()
-        .filter(|(name, _)| name.starts_with("SPINDLE_"))
+        .filter(|(name, _)| name.starts_with("SPINDLE_") || name.starts_with("CLOUDSPEC_ESS_"))
         .collect();
     variables.sort();
     for (name, value) in &variables {

@@ -55,8 +55,13 @@ are Spindle's releases.
   `--port`. `CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN` is the proxy's secret in place of
   `--trusted-caller-secret <FILE>`, checked as the file is; `CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER`
   is not read and, set without a caller header, exits 1; every other `CLOUDSPEC_ESS_*` variable
-  is named in one stderr line and ignored. `run --help` lists them; the gate's test command unsets
-  them (`story:run-reads-cloudspec-environment`).
+  is named in one stderr line and ignored. With `--stdin`, `--scenario` or `--component` the token
+  exits 2, as the secret file does. Neither header may be one no proxy forwards as it came or the
+  listener reads itself (`Connection`, `Transfer-Encoding`, `Content-Length`, `Host` and the
+  like): `Surface::proving_callers` and `Surface::secret_header` refuse it, and `run` exits 1.
+  `deploy`'s process launcher hands its instances no `CLOUDSPEC_ESS_*` variable of its own.
+  `run --help` lists the variables; the gate's, the PostgreSQL lane's and the macOS lane's test
+  commands unset them (`story:run-reads-cloudspec-environment`).
 
 ## [0.40.0] - 2026-11-29
 

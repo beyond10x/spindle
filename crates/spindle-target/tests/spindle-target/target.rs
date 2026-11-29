@@ -437,6 +437,49 @@ fn the_process_launcher_starts_and_stops_an_instance_and_reports_its_exit() {
     assert_eq!(exiting.stop().expect("stop after exit"), exit);
 }
 
+/// `story:run-reads-cloudspec-environment`: a launcher running inside a cloudspec-generated
+/// deployment hands its instances none of the `CLOUDSPEC_ESS_*` variables it was started with, as
+/// it hands none of its own `SPINDLE_*` ones: `run --component` reads `CLOUDSPEC_ESS_PORT` as
+/// `--port`, which it refuses, so each instance would exit 2.
+#[test]
+fn the_process_launcher_hands_no_cloudspec_variable_to_an_instance() {
+    for (name, value) in [
+        ("CLOUDSPEC_ESS_PORT", "8080"),
+        ("CLOUDSPEC_ESS_SYSTEM_DIR", "/etc/cloudspec/ess-system"),
+        ("CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN", "launcher-token"),
+    ] {
+        // SAFETY: nextest runs this case in a process of its own; no other thread reads the
+        // environment while it is set.
+        unsafe { std::env::set_var(name, value) };
+    }
+    let consoles = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("tempdir");
+    let mut launcher = ProcessLauncher::new(consoles.path()).with_grace(Duration::from_secs(5));
+    let host = target(TargetKind::Process, "laptop", Resources::default());
+    let admitted = admission("examples/rally/ess", "rally-table", "laptop");
+    let mut serving = start(
+        &mut launcher,
+        &host,
+        &admitted,
+        &plan("table-1", &[], Resources::default()),
+    )
+    .expect("the instance starts");
+    let text = console_text(serving.as_ref(), "ready");
+    assert!(
+        text.contains("ready"),
+        "the instance printed its variables:\n{text}"
+    );
+    assert!(
+        text.lines()
+            .any(|line| line == "env SPINDLE_COMPONENT=rally-table"),
+        "the instance's own variables are handed:\n{text}"
+    );
+    assert!(
+        !text.contains("CLOUDSPEC_ESS_"),
+        "no CLOUDSPEC_ESS_* variable reaches the instance:\n{text}"
+    );
+    serving.stop().expect("stops");
+}
+
 /// Every descriptor this process holds without close-on-exec: what any child it starts inherits,
 /// whatever its launcher does.
 fn inherited_by_any_child() -> BTreeSet<RawFd> {

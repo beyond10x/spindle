@@ -13,9 +13,10 @@ use spindle_ingress::{Surface, SurfaceError};
 
 #[test]
 fn an_empty_caller_header_is_refused_as_the_callers_header() {
-    let ir = spindle_spec::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/grants"))
-        .unwrap_or_else(|error| panic!("the grants fixture compiles: {error:?}"))
-        .ir;
+    let ir =
+        spindle_spec::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/grants"))
+            .unwrap_or_else(|error| panic!("the grants fixture compiles: {error:?}"))
+            .ir;
     let refused = match Surface::proving_callers(
         &ir,
         &["ledger".to_owned()],

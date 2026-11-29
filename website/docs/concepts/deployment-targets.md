@@ -67,9 +67,10 @@ Every variable named on stderr is named in one line before listening, never with
 
 The trusted proxy sends two headers on every request: the caller's JSON (`{"actor": …,
 "caller": {…}}`) in the caller header, and the shared secret in the secret header. A request
-without both is refused `403`. The secret header is refused when it is no HTTP field name or names
-the caller header, and a caller header spelled `Spindle-Proxy-Secret` stays refused whatever the
-secret header is.
+without both is refused `403`. Either header is refused when it is no HTTP field name or a header
+no proxy forwards as it came or the listener reads itself (`Connection`, `Transfer-Encoding`,
+`Content-Length`, `Host` and the like), and both are refused when they name one header; a caller
+header spelled `Spindle-Proxy-Secret` stays refused whatever the secret header is.
 
 No variable names an address, and no variable moves the listener off loopback. The image's
 entrypoint is `b10x-spindle`, so the container's arguments carry the subcommand, the environment

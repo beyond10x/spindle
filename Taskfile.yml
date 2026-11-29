@@ -206,7 +206,7 @@ tasks:
     requires:
       vars: [SPINDLE_TEST_DATABASE_URL, SPINDLE_TEST_DATABASE_CA]
     vars:
-      NEXTEST: env -u NEXTEST_TEST_THREADS cargo nextest run --locked --profile postgres -p spindle-kernel -p spindle-host -p spindle-cli --test spindle-kernel --test spindle-host --test spindle-cli
+      NEXTEST: env -u NEXTEST_TEST_THREADS -u CLOUDSPEC_ESS_SYSTEM_DIR -u CLOUDSPEC_ESS_PORT -u CLOUDSPEC_ESS_CALLER_HEADER -u CLOUDSPEC_ESS_SECRET_HEADER -u CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN -u CLOUDSPEC_ESS_SYSTEM -u CLOUDSPEC_ESS_DOMAIN -u CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER cargo nextest run --locked --profile postgres -p spindle-kernel -p spindle-host -p spindle-cli --test spindle-kernel --test spindle-host --test spindle-cli
       TESTS: >-
         (binary_id(=spindle-kernel::spindle-kernel) and (test(~postgres::) or test(~state_move::)
         or test(~on_postgres) or test(~adversary_w21_store::)
@@ -224,7 +224,7 @@ tasks:
   check:macos:
     desc: CI's macOS job's test lanes, built for the eleven packages the four cargo test lines built, the tests the default-filter of .config/nextest.toml's macos profile selects (the in-process packages, spindle-cli's admit, conform, run and replay cases and the off-Linux refusals of spindle-qemu and spindle-firecracker) on as many threads as the runner has cores, each killed at 60 s by the default profile; the run after the build ends within 120 s and prints its ten slowest tests
     vars:
-      NEXTEST: cargo nextest run --locked --profile macos -p spindle-spec -p spindle-capability -p spindle-kernel -p spindle-timer -p spindle-channel -p spindle-telemetry -p spindle-host -p spindle-conformance -p spindle-cli -p spindle-qemu -p spindle-firecracker
+      NEXTEST: env -u CLOUDSPEC_ESS_SYSTEM_DIR -u CLOUDSPEC_ESS_PORT -u CLOUDSPEC_ESS_CALLER_HEADER -u CLOUDSPEC_ESS_SECRET_HEADER -u CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN -u CLOUDSPEC_ESS_SYSTEM -u CLOUDSPEC_ESS_DOMAIN -u CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER cargo nextest run --locked --profile macos -p spindle-spec -p spindle-capability -p spindle-kernel -p spindle-timer -p spindle-channel -p spindle-telemetry -p spindle-host -p spindle-conformance -p spindle-cli -p spindle-qemu -p spindle-firecracker
     cmds:
       - '{{.NEXTEST}} --no-run'
       - defer: { task: test:slowest, vars: { NEXTEST_PROFILE: macos } }
