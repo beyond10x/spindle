@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:qemu-console-helper-built-once
 kind: story
-status: active
+status: implemented
 title: The QEMU console-byte test reads a helper built once
 relations:
 - serves: vision:spindle
@@ -15,10 +15,11 @@ scope:
   path: crates/spindle-qemu/tests/spindle-qemu/adversary.rs
 - confidence: cited
   path: crates/spindle-qemu/tests/spindle-qemu/probe.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T07:00:14Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":5}}}
 - {from: "proposed", to: "active", at: "2026-11-29T07:00:15Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":5}}}
+- {from: "active", to: "implemented", at: "2026-11-29T08:26:26Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"test_result":2,"review_outcome":6}}}
 ---
 ## Outcome
 
