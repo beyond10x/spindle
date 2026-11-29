@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:small-view-writer-test-within-lane-bound
 kind: story
-status: active
+status: implemented
 title: The small-view writer test stays inside the PostgreSQL lane's per-test bound
 relations:
 - serves: vision:spindle
@@ -12,10 +12,11 @@ scope:
   path: crates/spindle-host/tests/spindle-host/adversary_concurrent_reads.rs
 - confidence: cited
   path: crates/spindle-host/tests/spindle-host/postgres.rs
-revision: 9
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T04:50:16Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-29T04:50:16Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "active", to: "implemented", at: "2026-11-29T07:29:42Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"test_result":2,"review_outcome":10}}}
 ---
 ## Outcome
 
