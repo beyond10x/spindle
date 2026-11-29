@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T08:10:45Z",
+  "actor": "human:operator",
+  "artifact": "story:qemu-console-helper-built-once",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w41-vmbudget at 09ec1602b: the rawbyte host case red on the base (unrecognized subcommand), green after; the console-byte VM case 3.0 s before and after; no rustc in the QEMU tests. Wave gate at 104f6ce49: task check exit 0, workspace nextest 2378 passed in 103.5 s of 120 s (summed test time 411 s, wave 40 426 s); PostgreSQL lane 221 passed in 54.5 s, slowest 12.0 s; lane scripts 38 and 21 cases; task check:vm 61 of 75 passed in 12.9 s, the 14 failures the Firecracker cases without a binary on this host."
+  }
+}

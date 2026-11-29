@@ -12,15 +12,23 @@ scope:
 - confidence: inferred
   path: CHANGELOG.md
 - confidence: cited
+  path: README.md
+- confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/observe.rs
 - confidence: cited
   path: crates/spindle-host/src/admission.rs
 - confidence: cited
   path: crates/spindle-host/src/host.rs
 - confidence: cited
+  path: crates/spindle-host/src/host/component.rs
+- confidence: cited
   path: crates/spindle-host/src/host/reader.rs
 - confidence: inferred
   path: crates/spindle-host/src/lib.rs
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/admission_durations.rs
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/main.rs
 - confidence: cited
   path: crates/spindle-ingress/src/observe/metrics.rs
 - confidence: cited
@@ -41,7 +49,7 @@ scope:
   path: ui/src/api/generated
 - confidence: cited
   path: website/docs/concepts/observe.md
-revision: 11
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T07:00:16Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":5}}}
 - {from: "proposed", to: "active", at: "2026-11-29T07:00:16Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":5}}}
@@ -149,3 +157,13 @@ story or the tree) or **inferred** (a reading that could be wrong).
   any unit changing `Host` construction or `Reader` fields
 - **Safety fact:** `admit` keeps its signature, so its 8 call sites are unchanged; only
   `with_stores` changes behaviour — step 2 (`git grep -n 'admit('`), unproven
+
+## Delivered
+
+Wave 41, unit U2, merged into wave/41 at 0ba682071 (unit f9ce826c8, round 2 53e15ce72, adversary a2faeef3e). The adversary found no red case. Its three cases (aggregated mode, reset, stepping clock) are carried, and round 2 closed its two notes.
+
+Changed from the plan, during the wave:
+
+- The gauge rounds up to a whole microsecond, with a floor of 1 µs. Over 300 debug-build starts per fixture, the shortest admission was 15.9 µs. Release builds were not measured.
+- The admission loop takes its derive and match steps as arguments (`admitting_with`). A case with a slow derive and match fails when the timer starts after the derivation; it was shown red with that mutant.
+- `README.md` was outside the planned scope. Its metrics list now follows `families.json`, including the scrape-duration family it lacked before.

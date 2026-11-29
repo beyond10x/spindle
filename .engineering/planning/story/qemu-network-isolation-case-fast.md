@@ -10,7 +10,7 @@ relations:
 scope:
 - confidence: cited
   path: crates/spindle-qemu/tests/spindle-qemu/adversary.rs
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T07:00:15Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":5}}}
 - {from: "proposed", to: "active", at: "2026-11-29T07:00:15Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":5}}}
@@ -61,3 +61,12 @@ the tree) or **inferred** (a reading that could be wrong).
 - **Also likely:** `crates/spindle-qemu/src/bin/probe.rs` `call` `:145-156`, read only — inferred
 - **Would collide with:** `story:qemu-console-helper-built-once` and
   `story:vm-tests-under-the-runner-budget` (`adversary.rs`); all three are one unit
+
+## Delivered
+
+Wave 41, unit U1 (second of three stories on one branch), merged into wave/41 at cc081723c (unit c3db21a1f, adversary a778b8502).
+
+Changed from the plan, during the wave:
+
+- The guest calls with `--within 3`. The case took 33.9 s before and 6.2 s after, 5 runs of 5.
+- With QEMU started outside the launcher's namespace, the case went red in 2.8 s. The adversary showed that detection uses frames sent while the guest boots, so the `--within` length does not decide it.

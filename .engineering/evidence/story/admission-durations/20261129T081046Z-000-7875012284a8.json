@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T08:10:46Z",
+  "actor": "human:operator",
+  "artifact": "story:admission-durations",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w41-admission at 53e15ce72: admission_is_timed_once_per_component red, then green; family count 22; the timer-span case red with the timer started after derive; spindle-host and spindle-ingress 587 passed, spindle-cli observe 39 passed; wasm lint exit 0. Wave gate at 104f6ce49: task check exit 0, workspace nextest 2378 passed in 103.5 s of 120 s (summed test time 411 s, wave 40 426 s); PostgreSQL lane 221 passed in 54.5 s, slowest 12.0 s; lane scripts 38 and 21 cases; task check:vm 61 of 75 passed in 12.9 s, the 14 failures the Firecracker cases without a binary on this host."
+  }
+}

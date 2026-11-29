@@ -15,7 +15,7 @@ scope:
   path: crates/spindle-qemu/tests/spindle-qemu/adversary.rs
 - confidence: cited
   path: crates/spindle-qemu/tests/spindle-qemu/probe.rs
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T07:00:14Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":5}}}
 - {from: "proposed", to: "active", at: "2026-11-29T07:00:15Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":5}}}
@@ -70,3 +70,12 @@ the tree) or **inferred** (a reading that could be wrong).
 - **Documents:** `CHANGELOG.md` — inferred
 - **Would collide with:** `story:qemu-network-isolation-case-fast` and
   `story:vm-tests-under-the-runner-budget` (`adversary.rs`, `probe.rs`); all three are one unit
+
+## Delivered
+
+Wave 41, unit U1 (first of three stories on one branch), merged into wave/41 at cc081723c (unit 4941f96ab, round 2 09ec1602b, adversary a778b8502).
+
+Changed from the plan, during the wave:
+
+- The helper is a `rawbyte` subcommand of `spindle-qemu-probe`, built with the guest binaries. The case took 3.0 s before and after.
+- The case is not ignored, so it needs a current probe. When the guest's probe is older than the tree, it fails naming the probe's path and `task vm:guest-binaries` (adversary note, round 2).

@@ -25,12 +25,18 @@ scope:
 - confidence: cited
   path: crates/spindle-qemu/tests/spindle-qemu/adversary.rs
 - confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/adversary_w41_u1.rs
+- confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/guest_binaries.rs
+- confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/main.rs
+- confidence: cited
   path: crates/spindle-qemu/tests/spindle-qemu/microvm.rs
 - confidence: cited
   path: crates/spindle-qemu/tests/spindle-qemu/rally.rs
 - confidence: cited
   path: crates/spindle-qemu/tests/support/rally.rs
-revision: 10
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T07:00:15Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":5}}}
 - {from: "proposed", to: "active", at: "2026-11-29T07:00:15Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":5}}}
@@ -154,3 +160,15 @@ the tree) or **inferred** (a reading that could be wrong).
 - **Safety fact:** the default nextest profile already kills a test at 60 s, and the budget step
   already reads its JUnit report for the ten slowest (`.config/nextest.toml:3`,
   `Taskfile.yml:79-88`), so `check:vm` needs a runner swap and no new profile — step 2, unproven
+
+## Delivered
+
+Wave 41, unit U1 (third of three stories on one branch), merged into wave/41 at cc081723c (unit 077080dbd, round 2 09ec1602b, adversary a778b8502). The adversary found no red QEMU case. Its case, carried, fails when the step gains `--fail-fast` (59 of 75 tests then not run) or loses `within.sh 120`.
+
+Changed from the plan, during the wave:
+
+- `check:vm` builds with `--no-run`, then runs `cargo nextest run --run-ignored all` on the default profile under `scripts/within.sh 120`.
+- `BOOT`, `BOOT_TIMEOUT` and `MATCH_WITHIN` are 45 s; the other waits are 40 s or less, except the tcp pair's 50 s. The largest sum of a test's own waits is 52.05 s. The QEMU rally takes 3.7 to 5.1 s, so it was not split.
+- The `Duration::MAX` case waits for its answer on a thread for at most 10 s.
+- `AGENTS.md` says that only a test's own waits stay within 55 s, and names the launchers' waits on top of them. The bound is the runner's 60 s kill.
+- On this host the 14 Firecracker VM cases fail naming the missing binary. No CI job runs a Firecracker VM case, so the 45 s Firecracker waits are not measured. This is filed as `story:firecracker-vm-cases-measured`.
