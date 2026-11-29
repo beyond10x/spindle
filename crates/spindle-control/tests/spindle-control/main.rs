@@ -5,6 +5,10 @@
 mod adversary_control;
 mod adversary_w36_u1;
 mod adversary_w43_u1;
+// Its one case lowers a descriptor limit on Linux; elsewhere its helpers would go unused.
+#[cfg(target_os = "linux")]
+mod adversary_w44_u1;
 mod control;
 mod deadline;
+mod descriptors;
 mod unknown_component;

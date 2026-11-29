@@ -734,6 +734,13 @@ pub enum Command {
     /// component's routes there as `run` serves them, refusing a request that does not carry the
     /// token in the setting `ingress_token` (as `?t=` or `Authorization: Bearer`) or whose `Host` is
     /// not `127.0.0.1:<port>` or `localhost:<port>`; `ingress` without `ingress_token` exits 1.
+    /// Where its launcher handed it the listeners already bound, `SPINDLE_LISTEN_FD` and
+    /// `SPINDLE_INGRESS_FD` name their descriptors (`deploy` sets `SPINDLE_LISTEN_FD` for every
+    /// component and `SPINDLE_INGRESS_FD` for one reached over the network), and it serves its
+    /// links and its ingress on them instead of binding the addresses. A descriptor that is not a
+    /// listening socket exits 1 naming the descriptor and the planned address (`--listen` or
+    /// `ingress`); one that listens at another address exits 1 naming the descriptor and both
+    /// addresses.
     ///
     /// Play submits no seed and answers no external cause from a file: an environment document
     /// with a `[seed]` or a `[decisions]` table exits 1, with or without `--component`, before
@@ -785,7 +792,9 @@ pub enum Command {
     /// instance its peer. This build launches `Process` targets; an instance on another kind, or
     /// one placement or its launcher refuses, is named on stderr and not run. An instance of a
     /// component reached over the network serves its ingress on a loopback address the control
-    /// process chooses.
+    /// process chooses. The control process binds each instance's link and ingress address itself
+    /// and hands the listeners to the instance it launches, so no other process can take an
+    /// address in between; an instance not run has its listeners closed.
     ///
     /// Prints `{"listening": "<address>", "url": "http://<address>/?t=<token>"}` once serving.
     /// Every request needs the token, as `?t=` or `Authorization: Bearer`, and a `Host` header of

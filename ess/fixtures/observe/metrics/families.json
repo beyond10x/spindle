@@ -81,12 +81,28 @@
       "unit": "none"
     },
     {
+      "name": "spindle_binding_delivery_duration_seconds",
+      "kind": "histogram",
+      "labels": ["component", "domain", "kind", "name"],
+      "summary": "From an envelope of an event binding leaving its sender's outbox to its command having run at the component that accepts it, one sample per envelope that carries its sending instant, by component, domain of the invoked command, kind binding and name, the binding id; an envelope without the instant, or with one before the receiving run started, is not timed, and one after the receiver's clock counts as 0.",
+      "level": "binding",
+      "unit": "seconds"
+    },
+    {
       "name": "spindle_timer_ticks_total",
       "kind": "counter",
       "labels": ["binding", "timed"],
       "summary": "Ticks of a periodic binding, fired, late or dropped.",
       "level": "timer",
       "unit": "ticks"
+    },
+    {
+      "name": "spindle_timer_tick_lag_seconds",
+      "kind": "histogram",
+      "labels": ["component", "domain", "kind", "name"],
+      "summary": "From a periodic tick's deadline to its command starting, on the run's clock, one sample per tick, by component, domain of the invoked command, kind binding and name, the binding id.",
+      "level": "timer",
+      "unit": "seconds"
     },
     {
       "name": "spindle_store_rows_written_total",
@@ -167,6 +183,14 @@
       "summary": "External causes a served command asked about, by what answered each: world, file, default, call or unanswered.",
       "level": "external",
       "unit": "none"
+    },
+    {
+      "name": "spindle_external_answer_duration_seconds",
+      "kind": "histogram",
+      "labels": ["component", "domain", "kind", "name", "source"],
+      "summary": "How long the run took to answer an external cause a served command asked about, an HTTP call included, one sample per cause counted by spindle_external_causes_total, by component and domain of the command, kind external, name of the cause as the topology names it, <command>/<outcome>, and source: world, file, default, call or unanswered.",
+      "level": "external",
+      "unit": "seconds"
     },
     {
       "name": "spindle_bound_refusals_total",

@@ -15,8 +15,9 @@
 //!
 //! An instance's [`Exit`] is its guest program's: `/init` prints `spindle-init: exit status <n>`
 //! on the serial console before it reboots, and the launcher reads the status from the console
-//! (not from a separate channel). A guest that ends without that line ended without reporting:
-//! `Exit { code: None, signal: None }`.
+//! (not from a separate channel), and from the console without kernel records where a kernel
+//! message cut that line ([`guest_status_on`]). A guest that ends without that line ended
+//! without reporting: `Exit { code: None, signal: None }`.
 
 mod api;
 mod initramfs;
@@ -547,13 +548,10 @@ impl FirecrackerVm {
         Ok(exit)
     }
 
-    /// The raw console reading: the status in the last `spindle-init: exit status <n>` line.
+    /// The status the guest printed on the console, read by [`guest_status_on`].
     pub fn guest_status(&self) -> Option<i32> {
         let bytes = std::fs::read(&self.console).ok()?;
-        String::from_utf8_lossy(&bytes)
-            .lines()
-            .rev()
-            .find_map(|line| line.trim_end().strip_prefix(GUEST_STATUS)?.parse().ok())
+        guest_status_on(&String::from_utf8_lossy(&bytes))
     }
 
     fn report(&self, outcome: Outcome) -> Result<Exit, LaunchError> {
@@ -857,9 +855,56 @@ pub fn telemetry_command_line(
     Ok(line)
 }
 
+/// The status in the last line of `console` that starts with [`GUEST_STATUS`]. The console's
+/// lines as written are read first; only where they give no status are the lines of the console
+/// without kernel records read ([`spindle_target::console`]), where a kernel message the guest
+/// kernel wrote inside the status line no longer cuts it. A status counts only at a line start.
+pub fn guest_status_on(console: &str) -> Option<i32> {
+    last_status(console)
+        .or_else(|| last_status(spindle_target::console::without_kernel_records(console).text()))
+}
+
+fn last_status(console: &str) -> Option<i32> {
+    console
+        .lines()
+        .rev()
+        .find_map(|line| line.trim_end().strip_prefix(GUEST_STATUS)?.parse().ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_firecracker_status_cut_by_a_kernel_record_reads_whole() {
+        let cut = "\
+guest| ready
+spindle-init: exit status 0[    6.041287] net eth0: Unexpected TXQ (0) queue failure: -5
+
+[    6.053985] ACPI: PM: Preparing to enter system sleep state S5
+";
+        assert_eq!(guest_status_on(cut), Some(0), "console:\n{cut}");
+        let raw_last = "\
+spindle-init: exit status 3
+spindle-init: exit status 0[    6.041287] net eth0: Unexpected TXQ (0) queue failure: -5
+
+";
+        assert_eq!(
+            guest_status_on(raw_last),
+            Some(3),
+            "the raw lines are read first: console:\n{raw_last}"
+        );
+        for elsewhere in [
+            "guest| spindle-init: exit status 4\n",
+            "out[    6.041287] net eth0: x\nput spindle-init: exit status 4\n",
+        ] {
+            assert_eq!(
+                guest_status_on(elsewhere),
+                None,
+                "a status counts only at a line start: console:\n{elsewhere}"
+            );
+        }
+    }
 
     fn plan() -> LaunchPlan {
         LaunchPlan {

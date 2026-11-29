@@ -60,6 +60,8 @@ component:
 | `spindle_view_reads_total`, `spindle_view_read_duration_seconds`, `spindle_view_rows_returned_total` | the first read of that view, answered or refused; the rows from the first answered read that returned a row |
 | `spindle_events_appended_total` | the first event of that type appended |
 | `spindle_bindings_total`, `spindle_binding_retries_total`, `spindle_timer_ticks_total` | the first envelope, retry or tick of that binding |
+| `spindle_binding_delivery_duration_seconds`, `spindle_timer_tick_lag_seconds` | the first timed delivery or tick of that binding |
+| `spindle_external_answer_duration_seconds` | the first answer to that cause by that source |
 | `spindle_store_rows_written_total`, `spindle_store_bytes_written_total` | the component's first write |
 | `spindle_entity_rows` | the first scrape that finds the entity holding a row; it stays, at 0, after a reset |
 | `spindle_http_requests_total`, `spindle_http_request_duration_seconds`, `spindle_external_causes_total` | the first request or cause counted with those labels |
@@ -77,13 +79,23 @@ the `kind` `console` and an empty `domain` and `name`.
 
 `spindle_command_duration_seconds` times the whole command. Three histograms take it apart, each
 labelled with the label vocabulary: `component`, `domain`, `kind` and `name`, the qualified name
-of what `kind` names.
+of what `kind` names; an external cause is named as the topology names it, by its command and
+outcome, `<command>/<outcome>`.
 
 | Family | Level | Labels | One sample per |
 |---|---|---|---|
 | `spindle_command_decision_duration_seconds` | `command` | `component`, `domain`, `kind` (`command`), `name` | command decided: its guards, outcome selection and effects, with the time the stores it read and wrote took during the call left out |
 | `spindle_store_read_duration_seconds` | `store` | `component`, `domain`, `kind` (`entity`), `name` | load or scan of an entity by the component's store |
 | `spindle_store_append_duration_seconds` | `store` | `component`, `domain`, `kind` (`entity` or `event`), `name` | write the component's store landed, a group's time shared between its writes; `kind` is `event` for each event of a write without a row |
+
+Three more histograms time what happens between commands, labelled the same way. A binding's
+`domain` is the domain of the command it invokes, and its `name` is its binding id.
+
+| Family | Level | Labels | One sample per |
+|---|---|---|---|
+| `spindle_binding_delivery_duration_seconds` | `binding` | `component`, `domain`, `kind` (`binding`), `name` | envelope of an event binding, on the component that accepts its command: from the sender's instant in the envelope to the command having run. An envelope without one, from a peer of an older release, or with one earlier than the receiving run's start, is delivered and counted but not timed; one later than the receiver's clock counts as 0 |
+| `spindle_timer_tick_lag_seconds` | `timer` | `component`, `domain`, `kind` (`binding`), `name` | tick of a periodic binding: from its deadline to its command starting, on the run's clock |
+| `spindle_external_answer_duration_seconds` | `external` | `component`, `domain`, `kind` (`external`), `name` (the cause, `<command>/<outcome>`), `source` | external cause a served command asked about: how long the run took to answer it, an HTTP call included, by the cause, as the topology names it, and what answered it, as `spindle_external_causes_total` counts it |
 
 Each view read is counted and timed on the component that owns the view's source, labelled
 `component`, `domain`, `kind` (`view`) and `name`, the view's qualified name. A read is refused
@@ -221,7 +233,7 @@ the number dropped in the next frame it delivers. A command does not wait for it
 sent once it is written to the socket, which does not prove a collector read it.
 
 A frame is at most 1 MiB of JSON (`FRAME_LIMIT`), and a frame carries at most 16 answers. One
-frame holds a catalogue of 600 commands and 4,000 counters with names of up to 64 bytes. The sender
+frame holds a catalogue of 720 histograms and 3,500 counters with names of up to 64 bytes. The sender
 drops a longer frame and counts it. A collector ends a connection that sends a longer line.
 
 A Unix socket path must be UTF-8 and fit the platform's `sun_path` less its NUL: at most 107 bytes

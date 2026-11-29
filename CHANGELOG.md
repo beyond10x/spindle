@@ -6,6 +6,57 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- Three histograms labelled `component`, `domain`, `kind` and `name`:
+  `spindle_binding_delivery_duration_seconds` (level `binding`), from an event's envelope leaving
+  the sender's outbox to its command having run at the receiving component, per binding;
+  `spindle_timer_tick_lag_seconds` (level `timer`), from a periodic tick's deadline to its command
+  starting, on the run's clock; and `spindle_external_answer_duration_seconds` (level `external`,
+  with `source`), how long the run took to answer an external cause, an HTTP call included, per
+  cause and source, the cause in `name` as the topology names it, `<command>/<outcome>`. A
+  binding's `domain` is that of the command it invokes. An envelope carries
+  its sending instant as the optional `sent_at_us` (microseconds since the Unix epoch, kept on a
+  redelivery), and `spindle_channel::Sender::flush` takes that instant from the host's clock; an
+  envelope without it, as from an older peer, or with one before the receiving host's start is
+  delivered and not timed, and one after the receiver's clock records 0. The catalogue gains
+  `binding.<binding>.delivery.duration_us` and `binding.<binding>.tick_lag_us`, fed by
+  `Record::Delivered` and `Record::TickLag` (`Sink::delivery`, `Sink::tick_lag`), so the control
+  process of `deploy` writes the two as well (17 families); the external answer is the served
+  run's alone. `GET /__spindle/metrics/families` lists 28 families, and the
+  `spindle.observe.MetricLabel` description counts 28. `FRAME_LIMIT`'s derivation counts 720
+  histograms and 3,500 counters (`story:binding-external-timer-durations`).
+
+### Fixed
+
+- `deploy` no longer loses an instance to a port another process takes between the control
+  process's choice of the address and the instance's bind. The control process binds each
+  instance's link listener and, for a component reached over the network, its ingress itself and
+  holds them until it launches the instance, which gets them on descriptors 3 and 4
+  (`SPINDLE_LISTEN_FD`, `SPINDLE_INGRESS_FD`; `ProcessLauncher::hand`,
+  `spindle_target::inherited_listener`); an instance not run has its listeners closed. Before
+  planning, the control process raises its soft limit on open descriptors to its hard limit, and
+  refuses a placement whose held listeners still do not fit, before binding any, naming the
+  instances, the descriptors needed and the limit (`ControlError::Descriptors`). `play
+  --component` and the control tests' fixture serve on the handed
+  listeners (`Listener::serve_guarded`) and refuse one listening elsewhere than the planned
+  address, naming the descriptor and both addresses; started by hand, without the variables, they
+  bind as before. `control::a_taken_ingress_address_fails_naming_the_exit_and_the_bind` becomes
+  `control::a_taken_ingress_address_still_answers` (`story:control-binds-instance-listeners`).
+
+- The VM launchers read the exit the guest init reported when the guest kernel writes a message
+  onto the serial console inside init's report line (`spindle-init: exit code=0[    6.041287]
+  net eth0: …`), which read as a guest that reported nothing. The new module
+  `spindle_target::console` removes the kernel's records (`[`, spaces, digits, `.`, six digits,
+  `]`, through the first line end after it in the console as written; a record prefix inside a
+  record is part of it) in one pass linear in the console's length, and maps each kept byte back
+  to the console as written. `spindle_qemu::reported_exit` takes the last report of the console
+  without them and looks for `Kernel panic` in the console as written from the report on; the
+  Firecracker launcher reads its status lines as before and, where they give none, the lines
+  without kernel records (`spindle_firecracker::guest_status_on`). The QEMU cases read the
+  guest's lines without kernel records too. The guest init writers are unchanged
+  (`story:qemu-exit-report-interleaved`).
+
 ## [0.37.0] - 2026-11-29
 
 ### Added

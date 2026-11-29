@@ -7,7 +7,8 @@
 //! carries a decision table, beneath the HTTP calls the environment binds causes to
 //! ([`Calls::over`]). With `--observe`, and only then, it is wrapped ([`Observed`]): each cause is
 //! answered the same way, and noted on the surface's recorder with what answered it
-//! ([`AnswerSource`]): `call` for a call's answer, `unanswered` for a call that failed.
+//! ([`AnswerSource`]): `call` for a call's answer, `unanswered` for a call that failed, and how
+//! long the answer took, the call included ([`Recorder::answered_in`]).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -157,14 +158,21 @@ pub(crate) struct Observed {
 }
 
 impl Decider for Observed {
+    /// Answers `question`, timed around the whole answer, an HTTP call included
+    /// (`spindle_external_answer_duration_seconds`).
     fn decide(&mut self, question: &External<'_>) -> Result<bool, String> {
+        let started = std::time::Instant::now();
         let (answer, source) = self.run.answer(self.world.as_ref(), question);
-        self.recorder.answered(ExternalAnswer {
-            command: question.command.to_owned(),
-            outcome: question.outcome.to_owned(),
-            holds: answer.as_ref().ok().copied(),
-            source,
-        });
+        let took = started.elapsed();
+        self.recorder.answered_in(
+            ExternalAnswer {
+                command: question.command.to_owned(),
+                outcome: question.outcome.to_owned(),
+                holds: answer.as_ref().ok().copied(),
+                source,
+            },
+            took,
+        );
         answer
     }
 }

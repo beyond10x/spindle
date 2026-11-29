@@ -1,6 +1,6 @@
 [package]
 name = "spindle-target"
-description = "The deployment target contract: the Launcher port, placement within a target's ceiling, and the process launcher."
+description = "The deployment target contract: the Launcher port, placement within a target's ceiling, the process launcher, and console, a guest console without the kernel's records."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,7 +18,7 @@ bench = false
 [dependencies]
 spindle-capability = { path = "../spindle-capability" }
 spindle-telemetry = { path = "../spindle-telemetry", default-features = false }
-rustix = { version = "1", features = ["param", "process"] }
+rustix = { version = "1", features = ["net", "param", "process"] }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 

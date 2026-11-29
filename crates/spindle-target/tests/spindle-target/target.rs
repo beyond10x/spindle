@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
-use std::net::SocketAddr;
+use std::io::Read;
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::fd::{BorrowedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -433,6 +435,81 @@ fn the_process_launcher_starts_and_stops_an_instance_and_reports_its_exit() {
         }
     );
     assert_eq!(exiting.stop().expect("stop after exit"), exit);
+}
+
+/// Every descriptor this process holds without close-on-exec: what any child it starts inherits,
+/// whatever its launcher does.
+fn inherited_by_any_child() -> BTreeSet<RawFd> {
+    let listed = std::fs::read_dir("/dev/fd")
+        .expect("/dev/fd")
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<RawFd>().ok())
+        .collect::<Vec<_>>();
+    listed
+        .into_iter()
+        .filter(|descriptor| {
+            // SAFETY: the descriptor is only borrowed for one `fcntl`, which fails on a closed one.
+            let borrowed = unsafe { BorrowedFd::borrow_raw(*descriptor) };
+            rustix::io::fcntl_getfd(borrowed)
+                .is_ok_and(|flags| !flags.contains(rustix::io::FdFlags::CLOEXEC))
+        })
+        .collect()
+}
+
+/// What the listener at `address` answers one connection, within ten seconds.
+fn answered_by(address: SocketAddr) -> String {
+    let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(10))
+        .unwrap_or_else(|error| panic!("connecting to {address}: {error}"));
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("a read timeout");
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer);
+    answer.trim().to_owned()
+}
+
+/// story:control-binds-instance-listeners D3: the link listener and the ingress handed to the
+/// process launcher for one instance reach the child on descriptors 3 and 4, named by
+/// `SPINDLE_LISTEN_FD` and `SPINDLE_INGRESS_FD`, and no other copy of them does. The ingress is
+/// bound first, so in a process with nothing else open the two sit on the very descriptors the
+/// child must swap.
+#[test]
+fn two_handed_listeners_keep_their_descriptors() {
+    let consoles = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("tempdir");
+    let ingress = TcpListener::bind("127.0.0.1:0").expect("the ingress binds");
+    let link = TcpListener::bind("127.0.0.1:0").expect("the link listener binds");
+    let ingress_address = ingress.local_addr().expect("bound");
+    let link_address = link.local_addr().expect("bound");
+    let inherited = inherited_by_any_child();
+    let mut launcher = ProcessLauncher::new(consoles.path());
+    let mut listening = plan(
+        "listeners-0",
+        &[("mode", "listeners")],
+        Resources::default(),
+    );
+    listening.listen = link_address;
+    launcher.hand("listeners-0", link, Some(ingress));
+    let mut running = launcher.launch(&listening).expect("the instance starts");
+    let console = console_text(running.as_ref(), "ready");
+    for variable in ["SPINDLE_LISTEN_FD=3", "SPINDLE_INGRESS_FD=4"] {
+        assert!(
+            console
+                .lines()
+                .any(|line| line == format!("env {variable}")),
+            "the child has no {variable}:\n{console}"
+        );
+    }
+    let open = console
+        .lines()
+        .filter_map(|line| line.strip_prefix("open ")?.parse::<RawFd>().ok())
+        .collect::<BTreeSet<_>>();
+    assert!(
+        open.is_subset(&inherited),
+        "the child holds descriptors {:?} of its parent beyond 0-4 (any child inherits {inherited:?}):\n{console}",
+        open.difference(&inherited).collect::<Vec<_>>()
+    );
+    assert_eq!(answered_by(link_address), "fd 3", "{console}");
+    assert_eq!(answered_by(ingress_address), "fd 4", "{console}");
+    running.stop().expect("the instance stops");
 }
 
 #[test]

@@ -17,7 +17,11 @@
 //! A launcher enforces some resources and not others. A request for a resource it cannot enforce
 //! is refused before anything starts ([`LaunchError::Unenforced`]); a zero request means no limit
 //! was asked.
+//!
+//! [`console`] reads a microVM guest's serial console without the guest kernel's records, which
+//! the kernel can write inside a line a guest program is writing.
 
+pub mod console;
 mod launcher;
 mod placement;
 mod process;
@@ -31,7 +35,7 @@ pub use placement::{
     EnvironmentAdmission, Placement, Refusal, StartError, Target, TargetState, place, start,
 };
 pub use process::{
-    ENV_COMPONENT, ENV_INSTANCE_ID, ENV_LISTEN, ENV_PEER_PREFIX, ENV_SETTING_PREFIX,
-    ProcessLauncher, env_name, launch_variables,
+    ENV_COMPONENT, ENV_INGRESS_FD, ENV_INSTANCE_ID, ENV_LISTEN, ENV_LISTEN_FD, ENV_PEER_PREFIX,
+    ENV_SETTING_PREFIX, ProcessLauncher, env_name, inherited_listener, launch_variables,
 };
 pub use sample::{HostUsage, ResourceSample, process_group_usage, process_usage};

@@ -91,6 +91,20 @@ pub enum ControlError {
         /// The setting.
         setting: &'static str,
     },
+    /// The placement needs more open descriptors than the control process may hold, even with its
+    /// soft limit raised to its hard limit: refused before any listener is bound.
+    #[error(
+        "a placement of {instances} instances needs {needed} open descriptors, more than the \
+         limit of {limit} (RLIMIT_NOFILE)"
+    )]
+    Descriptors {
+        /// The instances in the placement.
+        instances: usize,
+        /// The descriptors the control process needs to hold every planned listener at once.
+        needed: u64,
+        /// The limit on open descriptors.
+        limit: u64,
+    },
     /// The operating system refused.
     #[error("{what}: {source}")]
     Io {
@@ -125,6 +139,7 @@ pub struct Control {
     token: String,
     ingress_token: String,
     ingress: BTreeMap<String, SocketAddr>,
+    links: BTreeMap<String, SocketAddr>,
     not_run: Vec<NotRun>,
     stop: Arc<AtomicBool>,
     supervisor: Option<JoinHandle<()>>,
@@ -154,11 +169,66 @@ fn token() -> Result<String, ControlError> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// A loopback address no one listens on now.
-fn free_address() -> Result<SocketAddr, ControlError> {
+/// A listener on a loopback port the system chooses, and its address: the control process holds
+/// it until the instance it is planned for takes it, so no other process can take the address in
+/// between.
+fn held_address() -> Result<(TcpListener, SocketAddr), ControlError> {
     TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .map_err(io("finding a free loopback port"))
+        .and_then(|listener| {
+            let address = listener.local_addr()?;
+            Ok((listener, address))
+        })
+        .map_err(io("binding a loopback port"))
+}
+
+/// Descriptors kept beside the planned listeners for the rest of the start: the telemetry socket,
+/// the server, the runtime, and the pipes, consoles and `/dev/null` of a launch.
+const DESCRIPTOR_RESERVE: u64 = 64;
+
+/// Raises this process's soft limit on open descriptors to its hard limit, then refuses a
+/// placement of `instances` whose `listeners`, all held at once from the plan until each
+/// instance's launch, do not fit under the limit beside the descriptors already open and
+/// [`DESCRIPTOR_RESERVE`]. Nothing is bound yet when it refuses.
+fn make_room_for(listeners: u64, instances: usize) -> Result<(), ControlError> {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let limit = getrlimit(Resource::Nofile);
+    if limit.current != limit.maximum {
+        // Best effort: Apple systems refuse an unlimited soft limit, and the check below then
+        // reads the soft limit left in place.
+        let _ = setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: limit.maximum,
+                maximum: limit.maximum,
+            },
+        );
+    }
+    let Some(limit) = getrlimit(Resource::Nofile).current else {
+        return Ok(());
+    };
+    let needed = open_descriptors()
+        .saturating_add(listeners)
+        .saturating_add(DESCRIPTOR_RESERVE);
+    if needed > limit {
+        return Err(ControlError::Descriptors {
+            instances,
+            needed,
+            limit,
+        });
+    }
+    Ok(())
+}
+
+/// How many descriptors this process holds open.
+fn open_descriptors() -> u64 {
+    let listed = if cfg!(target_os = "linux") {
+        "/proc/self/fd"
+    } else {
+        "/dev/fd"
+    };
+    std::fs::read_dir(listed).map_or(0, |entries| {
+        u64::try_from(entries.count()).unwrap_or(u64::MAX)
+    })
 }
 
 /// Where each view of `component` is served by its ingress: a `GET` route with no path variable.
@@ -192,6 +262,109 @@ struct Planned {
     admission: EnvironmentAdmission,
     listen: SocketAddr,
     ingress: Option<SocketAddr>,
+    /// The listeners bound at `listen` and `ingress`, until the instance's launcher takes them or
+    /// the instance is not run.
+    held: Option<Held>,
+}
+
+/// The listeners the control process holds for one instance.
+struct Held {
+    listen: TcpListener,
+    ingress: Option<TcpListener>,
+}
+
+/// Every instance of a placement planned: what the supervisor launches, what the API lists and
+/// the views each component reached over the network serves.
+struct Plan {
+    planned: Vec<Planned>,
+    instances: Vec<DeployedInstance>,
+    views: ViewPaths,
+}
+
+/// Plans every instance of `placement`, in order: its target, its admission, the address it
+/// listens on for its peers' links and, for a component reached over the network, its ingress,
+/// each bound here and held ([`Held`]).
+fn plan(
+    ir: &EssIr,
+    environment: &Environment,
+    placement: &PlacementDocument,
+    components: &[crate::answer::Component],
+) -> Result<Plan, ControlError> {
+    let mut listeners = 0u64;
+    let mut reached = BTreeMap::new();
+    for entry in &placement.instances {
+        if !components.iter().any(|known| known.name == entry.component) {
+            return Err(ControlError::UnknownComponent {
+                instance: entry.id.clone(),
+                component: entry.component.clone(),
+            });
+        }
+        for setting in [INGRESS_SETTING, INGRESS_TOKEN_SETTING] {
+            if entry.settings.contains_key(setting) {
+                return Err(ControlError::ReservedSetting {
+                    instance: entry.id.clone(),
+                    setting,
+                });
+            }
+        }
+        let network = *reached
+            .entry(entry.component.as_str())
+            .or_insert_with(|| reached_over_the_network(ir, &entry.component));
+        listeners += 1 + u64::from(network);
+    }
+    make_room_for(listeners, placement.instances.len())?;
+
+    let mut planned = Vec::new();
+    let mut instances = Vec::new();
+    let mut views: ViewPaths = BTreeMap::new();
+    for entry in &placement.instances {
+        let declared = placement
+            .target(&entry.target)
+            .expect("the placement document checks every instance's target");
+        let target = Target {
+            id: declared.id.clone(),
+            kind: declared.kind,
+            environment: declared.environment.clone(),
+            ceiling: declared.ceiling,
+            state: TargetState::Available,
+        };
+        let requirements =
+            spindle_capability::derive(ir, Some(&entry.component)).unwrap_or_default();
+        let ingress = if reached[entry.component.as_str()] {
+            views
+                .entry(entry.component.clone())
+                .or_insert_with(|| view_paths(ir, &entry.component));
+            Some(held_address()?)
+        } else {
+            None
+        };
+        let (listen, listen_address) = held_address()?;
+        instances.push(DeployedInstance {
+            instance_id: entry.id.clone(),
+            component: entry.component.clone(),
+            target_kind: target.kind,
+            target: target.id.clone(),
+            state: InstanceState::Planned,
+            requested: entry.request,
+            started_at: None,
+        });
+        planned.push(Planned {
+            entry: entry.clone(),
+            admission: EnvironmentAdmission::decide(&requirements, environment),
+            target,
+            listen: listen_address,
+            ingress: ingress.as_ref().map(|(_, address)| *address),
+            held: Some(Held {
+                listen,
+                ingress: ingress.map(|(listener, _)| listener),
+            }),
+        });
+    }
+    Ok(Plan {
+        planned,
+        instances,
+        views,
+    })
 }
 
 impl Control {
@@ -203,6 +376,11 @@ impl Control {
     /// launcher refuses or fails, is not run: it is listed by [`Control::not_run`] and its state
     /// is `Refused` or `Exited`. This build launches on `Process` targets; an instance on another
     /// kind is not run.
+    ///
+    /// Every planned listener is held from the plan until its instance's launch, so before
+    /// planning this raises the process's soft limit on open descriptors to its hard limit, and
+    /// refuses ([`ControlError::Descriptors`]) a placement that still does not fit, before any
+    /// listener is bound.
     pub fn start(
         ir: EssIr,
         environment: Environment,
@@ -220,64 +398,18 @@ impl Control {
             }
         }
 
-        let mut planned = Vec::new();
-        let mut instances = Vec::new();
-        let mut views: ViewPaths = BTreeMap::new();
-        for entry in &placement.instances {
-            if !components.iter().any(|known| known.name == entry.component) {
-                return Err(ControlError::UnknownComponent {
-                    instance: entry.id.clone(),
-                    component: entry.component.clone(),
-                });
-            }
-            for setting in [INGRESS_SETTING, INGRESS_TOKEN_SETTING] {
-                if entry.settings.contains_key(setting) {
-                    return Err(ControlError::ReservedSetting {
-                        instance: entry.id.clone(),
-                        setting,
-                    });
-                }
-            }
-            let declared = placement
-                .target(&entry.target)
-                .expect("the placement document checks every instance's target");
-            let target = Target {
-                id: declared.id.clone(),
-                kind: declared.kind,
-                environment: declared.environment.clone(),
-                ceiling: declared.ceiling,
-                state: TargetState::Available,
-            };
-            let requirements =
-                spindle_capability::derive(&ir, Some(&entry.component)).unwrap_or_default();
-            let ingress = if reached_over_the_network(&ir, &entry.component) {
-                views
-                    .entry(entry.component.clone())
-                    .or_insert_with(|| view_paths(&ir, &entry.component));
-                Some(free_address()?)
-            } else {
-                None
-            };
-            instances.push(DeployedInstance {
-                instance_id: entry.id.clone(),
-                component: entry.component.clone(),
-                target_kind: target.kind,
-                target: target.id.clone(),
-                state: InstanceState::Planned,
-                requested: entry.request,
-                started_at: None,
-            });
-            planned.push(Planned {
-                entry: entry.clone(),
-                admission: EnvironmentAdmission::decide(&requirements, &environment),
-                target,
-                listen: free_address()?,
-                ingress,
-            });
-        }
+        let Plan {
+            mut planned,
+            instances,
+            views,
+        } = plan(&ir, &environment, &placement, &components)?;
         let ingress = planned
             .iter()
             .filter_map(|plan| Some((plan.entry.id.clone(), plan.ingress?)))
+            .collect::<BTreeMap<_, _>>();
+        let links = planned
+            .iter()
+            .map(|plan| (plan.entry.id.clone(), plan.listen))
             .collect::<BTreeMap<_, _>>();
 
         let hub = Arc::new(Hub::new(
@@ -345,7 +477,7 @@ impl Control {
                         ingress_token,
                         running: Vec::new(),
                     };
-                    let not_run = supervised.launch(&planned, &artifacts, &consoles, &socket);
+                    let not_run = supervised.launch(&mut planned, &artifacts, &consoles, &socket);
                     let _ = launched.send(not_run);
                     supervised.supervise(&received, &stop);
                 })
@@ -358,6 +490,7 @@ impl Control {
             token,
             ingress_token,
             ingress,
+            links,
             not_run,
             stop,
             supervisor: Some(supervisor),
@@ -395,6 +528,12 @@ impl Control {
     /// network.
     pub fn ingress(&self, instance: &str) -> Option<SocketAddr> {
         self.ingress.get(instance).copied()
+    }
+
+    /// Where `instance` listens for its peers' links (`SPINDLE_LISTEN` for a process), for every
+    /// planned instance, run or not.
+    pub fn link_address(&self, instance: &str) -> Option<SocketAddr> {
+        self.links.get(instance).copied()
     }
 
     /// Every instance that was not run, and why.
@@ -501,7 +640,7 @@ impl Supervisor {
     /// Places and launches every planned instance, in order; returns those not run.
     fn launch(
         &mut self,
-        planned: &[Planned],
+        planned: &mut [Planned],
         artifacts: &Artifacts,
         consoles: &Path,
         socket: &Path,
@@ -511,7 +650,9 @@ impl Supervisor {
             Ok(launcher) => Ok(launcher),
             Err(error) => Err(error.to_string()),
         };
-        for plan in planned {
+        for index in 0..planned.len() {
+            let held = planned[index].held.take();
+            let plan = &planned[index];
             let id = plan.entry.id.as_str();
             let request = match place(&plan.target, &plan.entry.request, &plan.admission) {
                 Placement::Placed { request } => {
@@ -530,13 +671,6 @@ impl Supervisor {
                     });
                     continue;
                 }
-            };
-            let launcher: Result<&mut dyn Launcher, String> = match plan.target.kind {
-                TargetKind::Process => process
-                    .as_mut()
-                    .map(|launcher| launcher as &mut dyn Launcher)
-                    .map_err(|why| why.clone()),
-                other => Err(format!("this build launches no {other} target")),
             };
             let mut settings = plan
                 .entry
@@ -565,11 +699,23 @@ impl Supervisor {
                     .collect(),
             };
             let started = self.now();
-            match launcher.and_then(|launcher| {
-                launcher
-                    .launch(&launch_plan)
-                    .map_err(|error| error.to_string())
-            }) {
+            // The held listeners go to a process launcher with the instance; on every other path
+            // they are closed with `held`, so a peer given their addresses is refused at once.
+            let launched = match plan.target.kind {
+                TargetKind::Process => match process.as_mut() {
+                    Ok(launcher) => {
+                        if let Some(held) = held {
+                            launcher.hand(id, held.listen, held.ingress);
+                        }
+                        launcher
+                            .launch(&launch_plan)
+                            .map_err(|error| error.to_string())
+                    }
+                    Err(why) => Err(why.clone()),
+                },
+                other => Err(format!("this build launches no {other} target")),
+            };
+            match launched {
                 Ok(running) => {
                     self.hub.state(id, InstanceState::Running, Some(started));
                     self.running.push((id.to_owned(), running));
@@ -642,6 +788,133 @@ impl Supervisor {
                 self.hub.state(&id, InstanceState::Exited, None);
             } else {
                 index += 1;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::ErrorKind;
+
+    use super::*;
+
+    fn fixtures() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+    }
+
+    /// The fixture system `notes` (`pad` reached over the network, `shelf` by a binding) and the
+    /// environment `loopback`, as the control tests deploy them.
+    fn notes() -> (EssIr, Environment) {
+        let loaded = spindle_spec::load(&fixtures().join("notes")).expect("the fixture compiles");
+        let text =
+            std::fs::read_to_string(fixtures().join("loopback.toml")).expect("the environment");
+        let environment = Environment::parse(&text).expect("the environment parses");
+        (loaded.ir, environment)
+    }
+
+    /// A placement of the `pad` instances `instances`, each `(id, target)`, onto the targets
+    /// `host` (`Process`, `loopback`), `elsewhere` (`Process`, an environment the document does
+    /// not provide) and `vm` (`QemuMicrovm`, `loopback`).
+    fn placement(instances: &[(&str, &str)]) -> PlacementDocument {
+        let mut text = r#"format = "spindle-placement/1"
+
+[[targets]]
+id = "host"
+kind = "Process"
+environment = "loopback"
+
+[[targets]]
+id = "elsewhere"
+kind = "Process"
+environment = "elsewhere"
+
+[[targets]]
+id = "vm"
+kind = "QemuMicrovm"
+environment = "loopback"
+"#
+        .to_owned();
+        for (id, target) in instances {
+            text.push_str(&format!(
+                "\n[[instances]]\nid = \"{id}\"\ncomponent = \"pad\"\ntarget = \"{target}\"\n"
+            ));
+        }
+        PlacementDocument::parse(&text).expect("the placement parses")
+    }
+
+    /// story:control-binds-instance-listeners D1: between planning and the launch, no other
+    /// process can take an address planned for an instance.
+    #[test]
+    fn a_planned_address_stays_bound_until_its_instance_takes_it() {
+        let (ir, environment) = notes();
+        let (_, components, _) = answer::system(&ir);
+        let plan = plan(
+            &ir,
+            &environment,
+            &placement(&[("pad-0", "host")]),
+            &components,
+        )
+        .expect("the placement is planned");
+        let pad = &plan.planned[0];
+        let ingress = pad.ingress.expect("pad is reached over the network");
+        for (what, address) in [("listen", pad.listen), ("ingress", ingress)] {
+            match TcpListener::bind(address) {
+                Ok(_) => panic!("pad-0's planned {what} address {address} was free to bind"),
+                Err(error) => assert_eq!(
+                    error.kind(),
+                    ErrorKind::AddrInUse,
+                    "binding pad-0's planned {what} address {address}: {error}"
+                ),
+            }
+        }
+    }
+
+    /// story:control-binds-instance-listeners D4: an instance that is not run holds none of its
+    /// planned addresses once `start` returns, so a peer given one is refused at once: one
+    /// placement refuses, one on a target that is not `process`, one whose launch fails.
+    #[test]
+    fn a_refused_instance_releases_its_addresses() {
+        let (ir, environment) = notes();
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+        std::fs::create_dir_all(&base).expect("target/tmp");
+        let work = tempfile::tempdir_in(&base).expect("a work directory");
+        let missing = work.path().join("no-such-binary");
+        let control = Control::start(
+            ir,
+            environment,
+            placement(&[
+                ("pad-refused", "elsewhere"),
+                ("pad-vm", "vm"),
+                ("pad-unlaunched", "host"),
+            ]),
+            Box::new(move |_component: &str| Artifact::HostBinary {
+                path: missing.clone(),
+                args: Vec::new(),
+            }),
+            Options::new(work.path()),
+        )
+        .expect("the control process starts");
+        let not_run = control
+            .not_run()
+            .iter()
+            .map(|not_run| not_run.instance.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            not_run,
+            ["pad-refused", "pad-vm", "pad-unlaunched"],
+            "{:?}",
+            control.not_run()
+        );
+        for instance in &not_run {
+            let listen = control.link_address(instance).expect("a link address");
+            let ingress = control.ingress(instance).expect("an ingress address");
+            for (what, address) in [("listen", listen), ("ingress", ingress)] {
+                if let Err(error) = TcpListener::bind(address) {
+                    panic!(
+                        "{instance}, not run, still holds its {what} address {address}: {error}"
+                    );
+                }
             }
         }
     }
