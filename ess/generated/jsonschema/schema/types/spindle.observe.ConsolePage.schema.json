@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:0410c58b1cdd4ae4aa8fb81a25ad92964b738a3369cb2fe4c7125fe1ea0dc4da",
+    "contract_digest": "slice-sha256/2:1893cfce1cdabb07d3df73d377af8f8e225e6294d144f276087c227ee34dbe61",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -22,7 +22,7 @@
     },
     "spindle.observe.ConsoleErrorRule": {
       "title": "ConsoleErrorRule",
-      "description": "Which family a section counts errors from: the one `counter` family at `level` whose labels include `labels` and `label`, counted where `label` takes one of `values`. A request page counts `status_class` `4xx` and `5xx`; a view page counts `result` `refused`.",
+      "description": "Which family a section counts errors from: the one `counter` family at `level` whose labels include `labels` and `label`, counted where `label` takes one of the values its one list holds, typed by the enum of that label: `status_classes` where `label` is `status_class`, `results` where it is `result`, and the other list absent. A request page counts `status_class` `4xx` and `5xx`; a view page counts `result` `refused`.",
       "x-ess-name": "spindle.observe.ConsoleErrorRule",
       "x-ess-kind": "struct",
       "type": "object",
@@ -39,21 +39,30 @@
         "label": {
           "$ref": "#/$defs/spindle.observe.ConsoleErrorLabel"
         },
-        "values": {
-          "description": "Variants of the enum `label` names.",
+        "status_classes": {
+          "description": "The `status_class` values counted; present exactly where `label` is `status_class`.",
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/spindle.observe.StatusClass"
+          }
+        },
+        "results": {
+          "description": "The `result` values counted; present exactly where `label` is `result`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/spindle.observe.ViewReadResult"
           }
         }
       },
       "required": [
         "level",
         "labels",
-        "label",
-        "values"
+        "label"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-ess-invariants": [
+        "((label == status_class and defined(status_classes) and not (defined(results))) or (label == result and defined(results) and not (defined(status_classes))))"
+      ]
     },
     "spindle.observe.ConsoleLatencyRule": {
       "title": "ConsoleLatencyRule",
@@ -227,6 +236,30 @@
         "ticks",
         "requests",
         "none"
+      ]
+    },
+    "spindle.observe.StatusClass": {
+      "title": "StatusClass",
+      "description": "The class of an HTTP status by its first digit, as the `status_class` label of `spindle_http_requests_total` writes it.",
+      "x-ess-name": "spindle.observe.StatusClass",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "2xx",
+        "3xx",
+        "4xx",
+        "5xx"
+      ]
+    },
+    "spindle.observe.ViewReadResult": {
+      "title": "ViewReadResult",
+      "description": "The values of the `result` label of `spindle_view_reads_total`: `answered`, a read the host answered; `refused`, a read refused once the view was found.",
+      "x-ess-name": "spindle.observe.ViewReadResult",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "answered",
+        "refused"
       ]
     }
   }

@@ -197,7 +197,7 @@
     },
     "spindle.observe.ConsoleErrorRule": {
       "additionalProperties": false,
-      "description": "Which family a section counts errors from: the one `counter` family at `level` whose labels include `labels` and `label`, counted where `label` takes one of `values`. A request page counts `status_class` `4xx` and `5xx`; a view page counts `result` `refused`.",
+      "description": "Which family a section counts errors from: the one `counter` family at `level` whose labels include `labels` and `label`, counted where `label` takes one of the values its one list holds, typed by the enum of that label: `status_classes` where `label` is `status_class`, `results` where it is `result`, and the other list absent. A request page counts `status_class` `4xx` and `5xx`; a view page counts `result` `refused`.",
       "properties": {
         "label": {
           "$ref": "#/$defs/spindle.observe.ConsoleErrorLabel"
@@ -211,10 +211,17 @@
         "level": {
           "$ref": "#/$defs/spindle.observe.MetricLevel"
         },
-        "values": {
-          "description": "Variants of the enum `label` names.",
+        "results": {
+          "description": "The `result` values counted; present exactly where `label` is `result`.",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/spindle.observe.ViewReadResult"
+          },
+          "type": "array"
+        },
+        "status_classes": {
+          "description": "The `status_class` values counted; present exactly where `label` is `status_class`.",
+          "items": {
+            "$ref": "#/$defs/spindle.observe.StatusClass"
           },
           "type": "array"
         }
@@ -222,11 +229,13 @@
       "required": [
         "level",
         "labels",
-        "label",
-        "values"
+        "label"
       ],
       "title": "ConsoleErrorRule",
       "type": "object",
+      "x-ess-invariants": [
+        "((label == status_class and defined(status_classes) and not (defined(results))) or (label == result and defined(results) and not (defined(status_classes))))"
+      ],
       "x-ess-kind": "struct",
       "x-ess-name": "spindle.observe.ConsoleErrorRule"
     },
@@ -1895,8 +1904,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:2d127c551feeb10ce4366038826a38385303af7d374c1bb6a02b9466ef13d199",
-    "source_digest": "eee5f87dad4bac39074c0f0d3d681e7dba928a73d49e47057c32a7910765778e",
+    "contract_digest": "slice-sha256/2:f049014cddf1c828a9b19389dc3b758264c7e0b3982e2aaebcce17b517280fa4",
+    "source_digest": "fb01a7d9fa403d489f8d01a42a8a573b3def344b57102d40c09eeeedea7bddb4",
     "specification_version": "v1",
     "system": "spindle"
   }

@@ -863,7 +863,7 @@
               "name"
             ],
             "level": "view",
-            "values": [
+            "results": [
               "refused"
             ]
           },
@@ -907,7 +907,7 @@
               "name"
             ],
             "level": "view",
-            "values": [
+            "results": [
               "refused"
             ]
           },
@@ -951,7 +951,7 @@
               "name"
             ],
             "level": "view",
-            "values": [
+            "results": [
               "refused"
             ]
           },
@@ -1188,7 +1188,7 @@
             "label": "status_class",
             "labels": [],
             "level": "ingress",
-            "values": [
+            "status_classes": [
               "4xx",
               "5xx"
             ]

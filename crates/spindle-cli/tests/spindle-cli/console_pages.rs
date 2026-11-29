@@ -24,6 +24,7 @@ const FAMILIES: &str = "ess/fixtures/observe/metrics/families.json";
 const RALLY_PAGES: &str = "ess/fixtures/observe/console/rally-pages.json";
 const REVIEW_PAGES: &str = "ess/fixtures/observe/console/served-review-pages.json";
 const TYPES: &str = "ess/generated/jsonschema/schema/types";
+const LAPTOP: &str = "examples/environments/laptop.toml";
 
 /// The one Prometheus both fixtures read from.
 const PROMETHEUS: &str = "http://127.0.0.1:9090";
@@ -258,7 +259,7 @@ fn derive(spec: &str) -> Value {
             "level": "view",
             "labels": named,
             "label": "result",
-            "values": ["refused"],
+            "results": ["refused"],
         });
         pages.push(page(
             format!("view:{name}"),
@@ -322,7 +323,7 @@ fn derive(spec: &str) -> Value {
         "level": "ingress",
         "labels": [],
         "label": "status_class",
-        "values": ["4xx", "5xx"],
+        "status_classes": ["4xx", "5xx"],
     });
     pages.push(page(
         format!("request:{system}"),
@@ -394,6 +395,84 @@ fn rally_pages_hold_one_page_per_topology_node() {
     assert_eq!(counts, [3, 5, 3, 8, 0], "{expected:#?}");
     for (kind, expected) in expected {
         assert_eq!(ids(&pages, kind), expected, "{kind}");
+    }
+}
+
+/// The topology `spec`'s run answers at `GET /__spindle/topology`, built by the ingress's own
+/// builder through the transport-free router, with no socket: an observing surface over every
+/// component and a host on the laptop environment, each external cause answered by its
+/// command's default branch, as `run --answer-default` answers it.
+fn topology(spec: &str) -> Value {
+    let ir = ir(spec);
+    let components = ir
+        .components()
+        .values()
+        .map(|component| component.name.as_str().to_owned())
+        .collect::<Vec<_>>();
+    let surface = spindle_ingress::Surface::new(&ir, &components, None)
+        .unwrap_or_else(|error| panic!("{spec}: the surface is routed: {error}"))
+        .observing(16);
+    let environment = spindle_capability::Environment::parse(
+        &std::fs::read_to_string(root().join(LAPTOP)).expect("the laptop environment is read"),
+    )
+    .expect("the laptop environment parses");
+    let decider = spindle_host::Answers::parse(&ir, "")
+        .expect("no answers parse")
+        .taking_defaults(&ir)
+        .served();
+    let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state directory");
+    let mut host = spindle_host::Host::deciding(
+        ir,
+        &environment,
+        std::sync::Arc::new(spindle_host::ManualClock::new()),
+        state.path(),
+        decider,
+    )
+    .unwrap_or_else(|error| panic!("{spec}: the host admits it: {error}"));
+    let routed = spindle_ingress::route(
+        &surface,
+        &mut host,
+        spindle_ingress::Request {
+            method: "GET".to_owned(),
+            path: "/__spindle/topology".to_owned(),
+            query: String::new(),
+            content_type: None,
+            body: Vec::new(),
+        },
+    );
+    assert_eq!(
+        routed.response.status, 200,
+        "{spec}: {}",
+        routed.response.body
+    );
+    serde_json::from_str(&routed.response.body).expect("the topology is JSON")
+}
+
+/// The `(kind, id)` of every item of `items` whose kind is a node kind of the topology, sorted,
+/// duplicates kept.
+fn node_ids(items: &[Value]) -> Vec<(String, String)> {
+    let mut ids = items
+        .iter()
+        .map(|item| (text(&item["kind"]), text(&item["id"])))
+        .filter(|(kind, _)| ["domain", "command", "view", "event", "external"].contains(&&**kind))
+        .collect::<Vec<_>>();
+    ids.sort();
+    ids
+}
+
+/// D1: a node page per node of the model's topology. The derivation reads the IR as the topology
+/// does, with a copy of its `external` test; this compares the pages with the nodes the topology's
+/// own builder answers, so the two cannot drift apart.
+#[test]
+fn the_node_pages_are_the_topology_nodes() {
+    for (path, spec, fixture) in fixtures() {
+        let topology = topology(spec);
+        let nodes = node_ids(topology["nodes"].as_array().expect("nodes"));
+        assert!(
+            nodes.iter().any(|(kind, _)| kind == "command"),
+            "{spec}: the topology holds command nodes: {topology}"
+        );
+        assert_eq!(node_ids(pages(&fixture)), nodes, "{path}");
     }
 }
 
@@ -506,12 +585,16 @@ fn every_error_rule_picks_one_counter() {
                 assert!(picked[0].labels.contains(&label), "{path}: {rule}");
                 assert_eq!(picked[0].kind, "counter", "{path}: {rule}");
                 assert_eq!(picked[0].level, rule["level"], "{path}: {rule}");
-                let enumerated = match label.as_str() {
-                    "status_class" => variants("StatusClass"),
-                    "result" => variants("ViewReadResult"),
+                let (field, other, enumerated) = match label.as_str() {
+                    "status_class" => ("status_classes", "results", variants("StatusClass")),
+                    "result" => ("results", "status_classes", variants("ViewReadResult")),
                     other => panic!("{path}: {other} has no enumerated values"),
                 };
-                let values = texts(&rule["values"]);
+                assert!(
+                    rule.get(other).is_none(),
+                    "{path}: a {label} rule holds no {other}: {rule}"
+                );
+                let values = texts(&rule[field]);
                 for value in &values {
                     assert!(enumerated.contains(value), "{path}: {value} of {label}");
                 }

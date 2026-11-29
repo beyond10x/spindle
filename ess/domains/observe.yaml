@@ -758,9 +758,10 @@ types:
     naming:
       summary: >-
         Which family a section counts errors from: the one `counter` family at `level` whose
-        labels include `labels` and `label`, counted where `label` takes one of `values`. A
-        request page counts `status_class` `4xx` and `5xx`; a view page counts `result`
-        `refused`.
+        labels include `labels` and `label`, counted where `label` takes one of the values its
+        one list holds, typed by the enum of that label: `status_classes` where `label` is
+        `status_class`, `results` where it is `result`, and the other list absent. A request
+        page counts `status_class` `4xx` and `5xx`; a view page counts `result` `refused`.
     fields:
       - name: level
         type: spindle.observe.MetricLevel
@@ -768,9 +769,22 @@ types:
         type: List<spindle.observe.MetricLabel>
       - name: label
         type: spindle.observe.ConsoleErrorLabel
-      - name: values
-        type: List<String>
-        summary: Variants of the enum `label` names.
+      - name: status_classes
+        type: Optional<List<spindle.observe.StatusClass>>
+        summary: The `status_class` values counted; present exactly where `label` is `status_class`.
+      - name: results
+        type: Optional<List<spindle.observe.ViewReadResult>>
+        summary: The `result` values counted; present exactly where `label` is `result`.
+    invariants:
+      - any:
+          - all:
+              - label == status_class
+              - defined(status_classes)
+              - missing(results)
+          - all:
+              - label == result
+              - defined(results)
+              - missing(status_classes)
 
   - name: spindle.observe.NodeKind
     kind: enum

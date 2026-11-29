@@ -475,7 +475,7 @@
             "label": "status_class",
             "labels": [],
             "level": "ingress",
-            "values": [
+            "status_classes": [
               "4xx",
               "5xx"
             ]

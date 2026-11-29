@@ -246,10 +246,12 @@ external node of its topology, one per component and one per component's store, 
 and one request page. A page shows what two rules pick from `spindle.observe.MetricFamilies`,
 never a family named in the console. `ConsoleLatencyRule` (`level`, `unit` `seconds`, `labels`)
 picks every `histogram` family at the level that carries the labels, one panel each with the rate
-and the p50, p95 and p99. `ConsoleErrorRule` (`level`, `labels`, `label`, `values`) picks the one
-`counter` family at the level that carries them, counted where `label` takes one of `values`, a
-label whose values `spindle.observe` enumerates: `status_class` (`4xx`, `5xx`) on the request
-page, `result` (`refused`, `spindle.observe.ViewReadResult`) on a view page. A node page reads one
+and the p50, p95 and p99. `ConsoleErrorRule` (`level`, `labels`, `label`, and `status_classes` or
+`results`) picks the one `counter` family at the level that carries them, counted where `label`
+takes one of the values of its one list, a label whose values `spindle.observe` enumerates and the
+list typed by that enum: `status_class` with `status_classes` (`4xx`, `5xx`,
+`spindle.observe.StatusClass`) on the request page, `result` with `results` (`refused`,
+`spindle.observe.ViewReadResult`) on a view page; the other list is absent. A node page reads one
 level and selects its node's series by `domain`, `kind` and `name`; a system, domain or component
 page holds one section per level. `ess/fixtures/observe/console/` holds the pages of the rally
 example and of a fixture that asks external causes, derived from the IR and the families by

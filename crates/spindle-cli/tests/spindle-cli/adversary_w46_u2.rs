@@ -288,9 +288,9 @@ fn the_pages_come_page_kind_by_page_kind_in_order() {
 }
 
 /// D4: "A label is usable only when `spindle.observe` enumerates its values". The schema of
-/// `ConsolePages` is what a console written in another language reads; it types
-/// `ConsoleErrorRule.values` as `List<String>`, so it accepts a value no enum has, and
-/// `ViewReadResult` is reachable from no field of `ConsolePages` (it is its own root instead).
+/// `ConsolePages` is what a console written in another language reads; typed as `List<String>`,
+/// the error values accepted a value no enum has (round 1). The values are now typed by their
+/// label's enum: `ConsoleErrorRule.status_classes` and `ConsoleErrorRule.results`.
 #[test]
 fn the_schema_refuses_an_error_value_its_label_does_not_enumerate() {
     let schema = read_json(&format!("{TYPES}/spindle.observe.ConsolePages.schema.json"));
@@ -301,15 +301,15 @@ fn the_schema_refuses_an_error_value_its_label_does_not_enumerate() {
         "the committed fixture is valid"
     );
     let mut accepted = Vec::new();
-    for (kind, values) in [
-        ("view", json!(["bogus"])),
-        ("view", json!(["5xx"])),
-        ("request", json!(["refused"])),
+    for (kind, field, values) in [
+        ("view", "results", json!(["bogus"])),
+        ("view", "results", json!(["5xx"])),
+        ("request", "status_classes", json!(["refused"])),
     ] {
         let mut fixture = committed.clone();
         for page in fixture["pages"].as_array_mut().expect("pages") {
             if page["kind"] == kind {
-                page["measures"][0]["errors"]["values"] = values.clone();
+                page["measures"][0]["errors"][field] = values.clone();
             }
         }
         if validator.is_valid(&fixture) {
