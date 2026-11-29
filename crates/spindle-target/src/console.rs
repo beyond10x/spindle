@@ -8,10 +8,13 @@
 //! the console as it was written.
 //!
 //! A kernel record is `[`, optional spaces, one or more digits, `.`, exactly six digits, `]` (the
-//! kernel's `[%5lu.%06lu]` prefix), and the rest of its line up to and including its line end. The
-//! records are removed from the last start to the first, each up to the first line end after its
-//! start in the text that is left, so a record cut by another loses the inner one first and then
-//! its own tail. A record with no line end after it runs to the end of the console.
+//! kernel's `[%5lu.%06lu]` prefix), and the rest of its line: it runs from its prefix to the first
+//! line end (`\n`, or `\r\n`) after its start in the console as written, that line end included,
+//! or to the end of the console when no line end follows. The kernel writes a record whole under
+//! the console lock, so records do not nest: a record prefix inside an earlier record's span is
+//! part of that record and starts none of its own.
+
+use std::ops::Range;
 
 /// A run of the cleaned text that was kept from the console as written: it starts at `cleaned` in
 /// the cleaned text and at `raw` in the console, and is `len` bytes long in both.
@@ -54,48 +57,48 @@ impl Cleaned {
 }
 
 /// `console` with every kernel record removed (see the module).
+///
+/// One pass from the first byte to the last: a `[` that starts a record prefix outside an earlier
+/// record starts a record, which ends after the first `\n` from its start on, or at the end of the
+/// console, and the search for the next `[` goes on after it. The pass looks at each byte a bounded
+/// number of times, so it is linear in the console's length.
 pub fn without_kernel_records(console: &str) -> Cleaned {
     let bytes = console.as_bytes();
-    let starts: Vec<usize> = console
-        .match_indices('[')
-        .map(|(start, _)| start)
-        .filter(|&start| record_prefix(&bytes[start..]))
-        .collect();
-    let mut removed = vec![false; bytes.len()];
-    for &start in starts.iter().rev() {
-        for (at, &byte) in bytes.iter().enumerate().skip(start) {
-            if removed[at] {
-                continue;
-            }
-            removed[at] = true;
-            if byte == b'\n' {
-                break;
-            }
-        }
-    }
     let mut text = String::with_capacity(console.len());
     let mut segments = Vec::new();
+    let mut kept = 0;
     let mut at = 0;
-    while at < bytes.len() {
-        if removed[at] {
-            at += 1;
+    while let Some(offset) = bytes[at..].iter().position(|&byte| byte == b'[') {
+        let start = at + offset;
+        if !record_prefix(&bytes[start..]) {
+            at = start + 1;
             continue;
         }
-        let end = removed[at..]
+        let end = bytes[start..]
             .iter()
-            .position(|&gone| gone)
-            .map_or(bytes.len(), |len| at + len);
-        segments.push(Segment {
-            cleaned: text.len(),
-            raw: at,
-            len: end - at,
-        });
-        // A removed run starts at a record's `[` and ends after a `\n` or at the end, so both
-        // ends of a kept run are character boundaries.
-        text.push_str(&console[at..end]);
+            .position(|&byte| byte == b'\n')
+            .map_or(bytes.len(), |line_end| start + line_end + 1);
+        keep(console, kept..start, &mut text, &mut segments);
+        kept = end;
         at = end;
     }
+    keep(console, kept..bytes.len(), &mut text, &mut segments);
     Cleaned { text, segments }
+}
+
+/// Appends the run `raw` of `console` to `text` and its segment to `segments`, unless the run is
+/// empty. A record starts at its `[` and ends after a `\n` or at the end of the console, so both
+/// ends of a kept run are character boundaries.
+fn keep(console: &str, raw: Range<usize>, text: &mut String, segments: &mut Vec<Segment>) {
+    if raw.is_empty() {
+        return;
+    }
+    segments.push(Segment {
+        cleaned: text.len(),
+        raw: raw.start,
+        len: raw.len(),
+    });
+    text.push_str(&console[raw]);
 }
 
 /// Whether `text` starts with a kernel record's prefix, `[`, spaces, digits, `.`, six digits, `]`.
@@ -121,7 +124,7 @@ mod tests {
 
     #[test]
     fn the_cleaned_offsets_point_into_the_raw_console() {
-        let raw = "boot\nspindle-init: exi[    6.041287] net eth[    6.053985] x\n5\nt code=0\nend";
+        let raw = "boot\nspindle-init: exi[    6.041287] net eth\n[    6.053985] x\nt code=0\nend";
         let cleaned = without_kernel_records(raw);
         assert_eq!(cleaned.text(), "boot\nspindle-init: exit code=0\nend");
         assert!(
@@ -151,6 +154,33 @@ mod tests {
         assert_eq!(&raw[cleaned.raw_offset(value)..][..1], "0");
         let tail = cleaned.text().find("end").expect("the last line is kept");
         assert_eq!(&raw[cleaned.raw_offset(tail)..], "end");
+    }
+
+    #[test]
+    fn a_record_prefix_inside_a_record_is_part_of_it() {
+        let raw = "a[    1.000000] x [    2.000000] y\nb\n[    3.000000] z\r\n[ 4.000000]";
+        let cleaned = without_kernel_records(raw);
+        assert_eq!(
+            cleaned.text(),
+            "ab\n",
+            "the first record runs to the first line end after its start, the second stamp \
+             inside it; the next line is kept"
+        );
+        assert_eq!(
+            cleaned.segments(),
+            [
+                Segment {
+                    cleaned: 0,
+                    raw: 0,
+                    len: 1
+                },
+                Segment {
+                    cleaned: 1,
+                    raw: raw.find("b\n").expect("the kept line"),
+                    len: 2
+                },
+            ]
+        );
     }
 
     #[test]

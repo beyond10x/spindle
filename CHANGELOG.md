@@ -97,8 +97,9 @@ are Spindle's releases.
   onto the serial console inside init's report line (`spindle-init: exit code=0[    6.041287]
   net eth0: …`), which read as a guest that reported nothing. The new module
   `spindle_target::console` removes the kernel's records (`[`, spaces, digits, `.`, six digits,
-  `]` and the rest of their line), from the last to the first, and maps each kept byte back to
-  the console as written. `spindle_qemu::reported_exit` takes the last report of the console
+  `]`, through the first line end after it in the console as written; a record prefix inside a
+  record is part of it) in one pass linear in the console's length, and maps each kept byte back
+  to the console as written. `spindle_qemu::reported_exit` takes the last report of the console
   without them and looks for `Kernel panic` in the console as written from the report on; the
   Firecracker launcher reads its status lines as before and, where they give none, the lines
   without kernel records (`spindle_firecracker::guest_status_on`). The QEMU cases read the

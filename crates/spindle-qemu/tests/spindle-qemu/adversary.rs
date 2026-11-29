@@ -344,8 +344,8 @@ spindle-init: exit code=4[1.5]
 }
 
 #[test]
-fn a_record_cut_by_another_record_is_removed_whole() {
-    let console = "spindle-init: exit code=0[    6.041287] net eth[    6.053985] x\n5\n\n";
+fn a_stamp_inside_a_kernel_record_is_part_of_it() {
+    let console = "spindle-init: exit code=0[    6.041287] net eth[    6.053985] x\n\n";
     assert_eq!(reported_exit(console), code(0));
 }
 
