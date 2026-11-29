@@ -498,6 +498,26 @@ fn the_last_scrape_duration_is_a_gauge() {
     assert!((0.0..10.0).contains(&seconds), "{seconds}");
 }
 
+/// `story:admission-durations`: a host opened through `Host::new`, which times no admission,
+/// has the admission gauge described and writes no sample of it.
+#[test]
+fn a_host_that_timed_no_admission_writes_no_admission_sample() {
+    let (listener, mut host, _surface, _state) = served_desk();
+    let address = listener.local_addr();
+    let metrics = scraped(&listener, &mut host, address);
+    assert!(
+        metrics
+            .lines()
+            .any(|line| line == "# TYPE spindle_admission_duration_seconds gauge"),
+        "{metrics}"
+    );
+    let written = metrics
+        .lines()
+        .filter(|line| line.starts_with("spindle_admission_duration_seconds"))
+        .collect::<Vec<_>>();
+    assert!(written.is_empty(), "{written:?}");
+}
+
 /// Every sample line of the request histogram in `metrics` whose labels start with
 /// `method="<method>",route="<route>",`: its `_bucket`, `_sum` and `_count` lines.
 fn duration_lines<'a>(metrics: &'a str, method: &str, route: &str) -> Vec<&'a str> {

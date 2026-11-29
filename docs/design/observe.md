@@ -304,7 +304,7 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   vocabulary has its cardinality bounded by the model. The series of a request to the console
   (their `kind` is `console` where the family has that label) hold values Spindle defines in two
   labels whose values otherwise come from the specification: `route` holds the console's own path
-  and `operation` holds `<METHOD> <path>`. The 21 families specified with the vocabulary
+  and `operation` holds `<METHOD> <path>`. The 22 families specified with the vocabulary
   (`story:observe-label-vocabulary`) keep their own labels, and
   `spindle_http_request_duration_seconds` carries `domain`, `kind` and `name` beside its own
   `method` and `route` (`story:request-histogram-operation-labels`). Some of their labels hold
@@ -325,6 +325,14 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   has no entry for), so the decision leaves them out too. The event and dead-letter reads are not
   timed. `spindle_command_duration_seconds` keeps timing the
   whole call.
+- **Admission is timed once per component, at start** (`story:admission-durations`).
+  `spindle_admission_duration_seconds` is a gauge at level `admission`, labelled `component`, one
+  sample per component admitted: how long deriving its requirements and matching them against the
+  environment took when the run started, in whole microseconds rounded up, so it is never 0. It
+  does not move after the start. Only `Host::with_stores`, the path of `run`, times admission
+  (`admit_timed`, kept by `Reader::admission_durations`); a host opened through `Host::new`,
+  `Host::supplied` or `Host::admitted` keeps no duration and writes no sample. A gauge rather than
+  a histogram: each series would hold one observation and never move.
 - **The topology is derived, never authored**: from the loaded specifications and the routes the
   ingress serves. A `contains` edge carries no traffic. Node ids are unique within one
   specification's topology: `ingress`; the specification by its system identifier prefixed by

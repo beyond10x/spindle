@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:8c0f883045d948a91c4575f80765bbc4c2060af04800898f0ed9d66132d5f628",
+    "contract_digest": "slice-sha256/2:9feee92a3740c10767a09f3c46a34592126b7f5153a6ad68cecf75d5736efff7",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -82,7 +82,7 @@
     },
     "spindle.observe.MetricLevel": {
       "title": "MetricLevel",
-      "description": "Where in a served run a metric family measures. `ingress`: the listener and its router, and the observe routes. `admission`: what the ingress decides before the model runs. `command`: the kernel executing a command. `store`: a component's store and the rows and events it holds. `view`: a view read. `binding`: an event binding and the commands it invokes. `external`: an external cause a command asks about. `timer`: a periodic binding. `queue`: a queue an envelope waits in. `deployment`: the placed components of a run.",
+      "description": "Where in a served run a metric family measures. `ingress`: the listener and its router, and the observe routes. `admission`: what the ingress decides before the model runs, and the admission of each component against the environment when the run starts. `command`: the kernel executing a command. `store`: a component's store and the rows and events it holds. `view`: a view read. `binding`: an event binding and the commands it invokes. `external`: an external cause a command asks about. `timer`: a periodic binding. `queue`: a queue an envelope waits in. `deployment`: the placed components of a run.",
       "x-ess-name": "spindle.observe.MetricLevel",
       "x-ess-kind": "enum",
       "type": "string",

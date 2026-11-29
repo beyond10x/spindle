@@ -667,7 +667,7 @@
       "x-ess-name": "spindle.observe.MetricKind"
     },
     "spindle.observe.MetricLevel": {
-      "description": "Where in a served run a metric family measures. `ingress`: the listener and its router, and the observe routes. `admission`: what the ingress decides before the model runs. `command`: the kernel executing a command. `store`: a component's store and the rows and events it holds. `view`: a view read. `binding`: an event binding and the commands it invokes. `external`: an external cause a command asks about. `timer`: a periodic binding. `queue`: a queue an envelope waits in. `deployment`: the placed components of a run.",
+      "description": "Where in a served run a metric family measures. `ingress`: the listener and its router, and the observe routes. `admission`: what the ingress decides before the model runs, and the admission of each component against the environment when the run starts. `command`: the kernel executing a command. `store`: a component's store and the rows and events it holds. `view`: a view read. `binding`: an event binding and the commands it invokes. `external`: an external cause a command asks about. `timer`: a periodic binding. `queue`: a queue an envelope waits in. `deployment`: the placed components of a run.",
       "enum": [
         "ingress",
         "admission",
@@ -1643,8 +1643,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:899727b06681699b6f52ce58e4b5e9269c10306811a0ce425ebcf421932f9ed2",
-    "source_digest": "7fc8f8844d4e77bb4fd61a8c92da4df7e641f9f3a50b2466045fa14695f3d709",
+    "contract_digest": "slice-sha256/2:3386ed355644e81962d09d87cc5da563031f6a9edaa785b9254f36d8329d3aec",
+    "source_digest": "d364d704c6b81b9187080847b1cbf335992e99210cfdefb96b7320a03bbcaa5f",
     "specification_version": "v1",
     "system": "spindle"
   }

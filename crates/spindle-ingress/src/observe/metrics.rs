@@ -6,9 +6,10 @@
 //! on it: the request, external cause and refused bound command families from the [`Recorder`]
 //! (the external causes as the run's decider noted them, [`Recorder::answered`], the refused
 //! bound commands as each request's record lists them), the command, event, binding, timer and
-//! store families from the [`Counters`] the host holds per component ([`Reader::counters`]), and
+//! store families from the [`Counters`] the host holds per component ([`Reader::counters`]),
 //! the rows each entity holds as the host keeps them from its store's writes ([`Reader::rows`]),
-//! so a scrape reads no store and never waits for a command.
+//! and how long each component's admission took, as the host kept it when it opened
+//! ([`Reader::admission_durations`]), so a scrape reads no store and never waits for a command.
 //! A reset empties the stores and leaves every count, so every counter stays monotonic; only
 //! `spindle_entity_rows` falls. A scrape counts nothing and is not recorded.
 //!
@@ -21,8 +22,10 @@
 //! an entity's rows from the first scrape that finds it holding one ([`Recorder::observed_rows`]),
 //! the last scrape's duration from the second scrape. Only `spindle_resets_total` and
 //! `spindle_metrics_series_mode` are written from the start, and, in a run given a seed, each
-//! series of `spindle_seed_commands_total`. So a scrape of a model of hundreds of commands that
-//! has run none writes two series, not about 33 per command.
+//! series of `spindle_seed_commands_total`, and, where the host timed its admission, one
+//! `spindle_admission_duration_seconds` series per component. So a scrape of a model of hundreds
+//! of commands that has run none writes two series and one per component, not about 33 per
+//! command.
 //!
 //! A run's [`SeriesMode`] decides how the labels whose values come from the specification
 //! ([`SPECIFIED_LABELS`]) are written (`story:metrics-series-bounded`): each value its own series,
@@ -59,7 +62,7 @@ pub(crate) struct Family {
 
 /// Every family the metrics expose, in the order `ess/fixtures/observe/metrics/families.json`
 /// lists them; a unit test holds the two equal.
-pub(crate) const FAMILIES: [Family; 21] = [
+pub(crate) const FAMILIES: [Family; 22] = [
     Family {
         name: "spindle_http_requests_total",
         kind: "counter",
@@ -88,6 +91,16 @@ pub(crate) const FAMILIES: [Family; 21] = [
                   template and the domain, kind and name of the command or view it routed to; \
                   an unrouted request has an empty route, domain, kind and name, and a request \
                   to the console an empty domain and name.",
+    },
+    Family {
+        name: "spindle_admission_duration_seconds",
+        kind: "gauge",
+        level: "admission",
+        unit: "seconds",
+        labels: &["component"],
+        summary: "How long each component's admission took when the run started, one sample per \
+                  component admitted, in whole microseconds rounded up; it does not move after \
+                  the start, and a host opened without timing its admission writes none.",
     },
     Family {
         name: "spindle_commands_total",
@@ -602,6 +615,13 @@ pub(crate) fn exposition(recorder: &Recorder, host: &Reader, rows: Vec<(String, 
             counted(&mut samples, component, counters);
         }
     }
+    for (component, took) in host.admission_durations() {
+        samples.add(
+            "spindle_admission_duration_seconds",
+            &[component],
+            Value::Seconds(admitted_us(*took)),
+        );
+    }
     for (entity, rows) in recorder.observed_rows(rows) {
         samples.add(
             "spindle_entity_rows",
@@ -663,6 +683,14 @@ pub(crate) fn exposition(recorder: &Recorder, host: &Reader, rows: Vec<(String, 
         Value::Number(1),
     );
     samples.text()
+}
+
+/// A component's admission time in whole microseconds, rounded up, and at least 1: a measured
+/// duration is never written as 0 (`story:admission-durations`).
+fn admitted_us(took: std::time::Duration) -> u64 {
+    u64::try_from(took.as_nanos().div_ceil(1_000))
+        .unwrap_or(u64::MAX)
+        .max(1)
 }
 
 /// Every outcome the specification declares, with its command, as the catalogue of each of
@@ -911,6 +939,8 @@ mod tests {
             r#"spindle_command_decision_duration_seconds_count{component="component-value",domain="",kind="kind-value",name=""} 26"#,
             r#"spindle_store_read_duration_seconds_count{component="component-value",domain="",kind="kind-value",name=""} 26"#,
             r#"spindle_store_append_duration_seconds_count{component="component-value",domain="",kind="kind-value",name=""} 26"#,
+            // story:admission-durations: `component` is kept.
+            r#"spindle_admission_duration_seconds{component="component-value"} 4"#,
         ] {
             assert!(text.lines().any(|held| held == line), "{line}:\n{text}");
         }
@@ -952,6 +982,22 @@ mod tests {
         assert_eq!(seconds(1_000_000), "1");
         assert_eq!(seconds(2_500_001), "2.500001");
         assert_eq!(seconds(0), "0");
+    }
+
+    /// story:admission-durations: an admission time is written in whole microseconds rounded up,
+    /// never as 0.
+    #[test]
+    fn an_admission_time_is_rounded_up_to_a_whole_microsecond() {
+        use std::time::Duration;
+
+        use super::admitted_us;
+
+        assert_eq!(admitted_us(Duration::ZERO), 1);
+        assert_eq!(admitted_us(Duration::from_nanos(1)), 1);
+        assert_eq!(admitted_us(Duration::from_nanos(1_000)), 1);
+        assert_eq!(admitted_us(Duration::from_nanos(1_001)), 2);
+        assert_eq!(admitted_us(Duration::from_nanos(15_911)), 16);
+        assert_eq!(admitted_us(Duration::from_secs(2)), 2_000_000);
     }
 
     /// The samples and their text as 0.11.0 wrote them, word for word: each series found by a
