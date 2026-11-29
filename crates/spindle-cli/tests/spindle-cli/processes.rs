@@ -524,6 +524,7 @@ fn a_component_process_reports_telemetry_when_given_an_endpoint() {
             name: "rally.west.ObserveBall".to_owned(),
             fields: object(json!({"match_id": "m1", "ball_x": 8, "ball_y": 4, "paddle_y": 4})),
         },
+        sent_at_us: None,
     });
     say(&mut ball, &json!({ "frame": envelope }));
 

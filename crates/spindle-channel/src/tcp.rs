@@ -307,6 +307,7 @@ mod tests {
                 name: "c".to_owned(),
                 fields: body.as_object().expect("an object").clone(),
             },
+            sent_at_us: None,
         });
         let failed = (0..256)
             .find_map(|_| channel.send(frame.clone()).err())

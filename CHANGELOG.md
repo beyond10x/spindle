@@ -48,6 +48,24 @@ are Spindle's releases.
   `deployment_families` write them from each instance's catalogue and frame; the
   `MetricFamilies` and `MetricLabel` descriptions name the control process and `placement`
   (`story:control-process-metrics`).
+- Three histograms labelled `component`, `domain`, `kind` and `name`:
+  `spindle_binding_delivery_duration_seconds` (level `binding`), from an event's envelope leaving
+  the sender's outbox to its command having run at the receiving component, per binding;
+  `spindle_timer_tick_lag_seconds` (level `timer`), from a periodic tick's deadline to its command
+  starting, on the run's clock; and `spindle_external_answer_duration_seconds` (level `external`,
+  with `source`), how long the run took to answer an external cause, an HTTP call included, per
+  cause and source, the cause in `name` as the topology names it, `<command>/<outcome>`. A
+  binding's `domain` is that of the command it invokes. An envelope carries
+  its sending instant as the optional `sent_at_us` (microseconds since the Unix epoch, kept on a
+  redelivery), and `spindle_channel::Sender::flush` takes that instant from the host's clock; an
+  envelope without it, as from an older peer, or with one before the receiving host's start is
+  delivered and not timed, and one after the receiver's clock records 0. The catalogue gains
+  `binding.<binding>.delivery.duration_us` and `binding.<binding>.tick_lag_us`, fed by
+  `Record::Delivered` and `Record::TickLag` (`Sink::delivery`, `Sink::tick_lag`), so the control
+  process of `deploy` writes the two as well (17 families); the external answer is the served
+  run's alone. `GET /__spindle/metrics/families` lists 28 families, and the
+  `spindle.observe.MetricLabel` description counts 28. `FRAME_LIMIT`'s derivation counts 720
+  histograms and 3,500 counters (`story:binding-external-timer-durations`).
 
 ### Fixed
 

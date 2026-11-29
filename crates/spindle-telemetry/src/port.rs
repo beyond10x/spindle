@@ -115,6 +115,26 @@ pub enum Record<'a> {
         /// How long it took.
         elapsed: Duration,
     },
+    /// The receiving component ran the command an envelope of an event binding carried
+    /// ([`Sink::delivery`]): timed from the instant its sender put in it.
+    Delivered {
+        /// The binding.
+        binding: &'a str,
+        /// When the envelope left its sender's outbox, on the receiver's monotonic clock.
+        started: Instant,
+        /// From then to its command having run here.
+        elapsed: Duration,
+    },
+    /// The command of a periodic binding's tick started after the tick's deadline
+    /// ([`Sink::tick_lag`]).
+    TickLag {
+        /// The binding.
+        binding: &'a str,
+        /// The deadline the tick stands for.
+        deadline: Instant,
+        /// From the deadline to the command starting.
+        lag: Duration,
+    },
 }
 
 /// What came of one read of a view ([`Record::Viewed`]).
@@ -404,6 +424,26 @@ impl Sink {
             rows,
             started,
             elapsed: started.elapsed(),
+        });
+    }
+
+    /// Records one envelope of `binding` whose command has run, sent at `started` and run
+    /// `elapsed` later, as a [`Record::Delivered`].
+    pub fn delivery(&self, binding: &str, started: Instant, elapsed: Duration) {
+        self.record(Record::Delivered {
+            binding,
+            started,
+            elapsed,
+        });
+    }
+
+    /// Records one tick of `binding` whose command started `lag` after its `deadline`, as a
+    /// [`Record::TickLag`].
+    pub fn tick_lag(&self, binding: &str, deadline: Instant, lag: Duration) {
+        self.record(Record::TickLag {
+            binding,
+            deadline,
+            lag,
         });
     }
 

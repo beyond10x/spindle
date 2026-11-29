@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Bound;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use std::time::Instant;
@@ -170,6 +170,7 @@ impl Sender {
                 on_failure: route.on_failure,
                 attempt: 1,
                 command,
+                sent_at_us: None,
             });
             self.next += 1;
         }
@@ -201,6 +202,10 @@ impl Sender {
     /// Sends every envelope waiting for another attempt, then every envelope whose state is
     /// durable; returns how many were sent.
     ///
+    /// `sent_at` is the sending host's civil time, from its clock: each envelope sent for the
+    /// first time carries it ([`Envelope::sent_at_us`]), and keeps it on every later attempt, so
+    /// the receiver times its delivery from the first send. The sender reads no clock for it.
+    ///
     /// Every envelope is attempted. When a send fails:
     ///
     /// - an `at_least_once` envelope was tracked before it was sent, so it is redelivered once its
@@ -211,13 +216,20 @@ impl Sender {
     ///
     /// Failures come back together in [`ChannelError::Destinations`], with the count sent to the
     /// other destinations.
-    pub fn flush(&mut self) -> Result<usize, ChannelError> {
+    pub fn flush(&mut self, sent_at: SystemTime) -> Result<usize, ChannelError> {
         let now = Instant::now();
+        let sent_at_us = sent_at
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .ok()
+            .map(|since| u64::try_from(since.as_micros()).unwrap_or(u64::MAX));
         let mut pending = std::mem::take(&mut self.retry);
         pending.extend(self.outbox.release());
         let mut sent = 0;
         let mut failures = Vec::new();
-        for envelope in pending {
+        for mut envelope in pending {
+            if envelope.sent_at_us.is_none() {
+                envelope.sent_at_us = sent_at_us;
+            }
             if envelope.delivery == Delivery::AtLeastOnce {
                 self.in_flight.insert(
                     envelope.id,

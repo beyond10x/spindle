@@ -1,6 +1,6 @@
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use ess_domain::binding::{Delivery, Failure};
 use serde_json::{Map, Value, json};
@@ -305,7 +305,7 @@ fn an_event_reaches_the_bound_component_in_process() {
 
     assert_eq!(table.publish(1, ball_moved()).expect("staged"), 2);
     table.mark_durable(1);
-    assert_eq!(table.flush().expect("sent"), 2);
+    assert_eq!(table.flush(SystemTime::now()).expect("sent"), 2);
 
     let seen = west
         .receive(PATIENCE)
@@ -348,7 +348,7 @@ fn an_event_reaches_the_bound_component_over_tcp() {
         1
     );
     source.mark_durable(7);
-    assert_eq!(source.flush().expect("sent"), 1);
+    assert_eq!(source.flush(SystemTime::now()).expect("sent"), 1);
 
     let heard = sink
         .receive(PATIENCE)
@@ -408,7 +408,7 @@ fn at_least_once_redelivers_after_a_lost_acknowledgement() {
 
     source.publish(1, pulsed("one")).expect("staged");
     source.mark_durable(1);
-    assert_eq!(source.flush().expect("sent"), 1);
+    assert_eq!(source.flush(SystemTime::now()).expect("sent"), 1);
 
     let first: Envelope = sink
         .receive(PATIENCE)
@@ -451,6 +451,62 @@ fn at_least_once_redelivers_after_a_lost_acknowledgement() {
     assert!(sink.receive(QUIET).expect("open").is_none());
 }
 
+/// story:binding-external-timer-durations D1, D2: an envelope carries the instant `flush` was
+/// given at its first send and keeps it on a redelivery; on the wire the field is optional, so an
+/// envelope from a peer that does not send it reads as one without it.
+#[test]
+fn a_redelivery_keeps_the_first_sending_instant() {
+    let (near, far) = in_process::pair();
+    let mut source = relay_sender(router(&relay()));
+    source.connect("relay-sink", near);
+    let mut sink = relay_receiver(LoseFirstAcknowledgement {
+        inner: far,
+        lost: 0,
+    });
+    let first_sent = SystemTime::UNIX_EPOCH + Duration::from_micros(1_700_000_000_123_456);
+    source.publish(1, pulsed("one")).expect("staged");
+    source.mark_durable(1);
+    assert_eq!(source.flush(first_sent).expect("sent"), 1);
+    let first = sink
+        .receive(PATIENCE)
+        .expect("open")
+        .expect("first delivery");
+    assert_eq!(first.sent_at_us, Some(1_700_000_000_123_456));
+    sink.acknowledge(&first).expect("the loss is silent");
+
+    assert_eq!(
+        source
+            .flush(first_sent + Duration::from_secs(5))
+            .expect("nothing new to send"),
+        0
+    );
+    let overdue = Instant::now() + Duration::from_secs(3);
+    assert_eq!(source.redeliver(overdue).expect("open"), 1);
+    let second = sink.receive(PATIENCE).expect("open").expect("redelivery");
+    assert_eq!(second.attempt, 2);
+    assert_eq!(second.sent_at_us, first.sent_at_us);
+
+    let mut wire = serde_json::to_value(Frame::Deliver(second)).expect("encodes");
+    assert_eq!(
+        wire["deliver"]["sent_at_us"],
+        json!(1_700_000_000_123_456_u64)
+    );
+    wire["deliver"]
+        .as_object_mut()
+        .expect("an envelope")
+        .remove("sent_at_us");
+    let older: Frame = serde_json::from_value(wire).expect("an envelope without the field reads");
+    let Frame::Deliver(older) = older else {
+        panic!("an envelope")
+    };
+    assert_eq!(older.sent_at_us, None);
+    let rewritten = serde_json::to_value(Frame::Deliver(older)).expect("encodes");
+    assert!(
+        rewritten["deliver"].get("sent_at_us").is_none(),
+        "an envelope without an instant writes none: {rewritten}"
+    );
+}
+
 #[test]
 fn nothing_leaves_the_outbox_before_the_state_is_durable() {
     let (near, far) = in_process::pair();
@@ -459,20 +515,20 @@ fn nothing_leaves_the_outbox_before_the_state_is_durable() {
     let mut sink = relay_receiver(far);
 
     source.publish(1, pulsed("one")).expect("staged");
-    assert_eq!(source.flush().expect("nothing to send"), 0);
+    assert_eq!(source.flush(SystemTime::now()).expect("nothing to send"), 0);
     assert_eq!(source.staged(), 1);
     assert!(sink.receive(QUIET).expect("open").is_none());
 
     source.publish(2, pulsed("two")).expect("staged");
     source.mark_durable(1);
-    assert_eq!(source.flush().expect("sent"), 1);
+    assert_eq!(source.flush(SystemTime::now()).expect("sent"), 1);
     assert_eq!(source.staged(), 1);
     let heard = sink.receive(PATIENCE).expect("open").expect("one arrives");
     assert_eq!(heard.command.fields["beat"], json!("one"));
     assert!(sink.receive(QUIET).expect("open").is_none());
 
     source.mark_durable(2);
-    assert_eq!(source.flush().expect("sent"), 1);
+    assert_eq!(source.flush(SystemTime::now()).expect("sent"), 1);
     assert_eq!(source.staged(), 0);
     let heard = sink.receive(PATIENCE).expect("open").expect("two arrives");
     assert_eq!(heard.command.fields["beat"], json!("two"));
@@ -545,7 +601,7 @@ fn a_mapping_across_a_conversion_carries_the_value() {
     let mut notices = Receiver::new("notices", far);
     assert_eq!(lending.publish(1, loan_closed("m-7")).expect("staged"), 1);
     lending.mark_durable(1);
-    assert_eq!(lending.flush().expect("sent"), 1);
+    assert_eq!(lending.flush(SystemTime::now()).expect("sent"), 1);
     let seen = notices
         .receive(PATIENCE)
         .expect("the channel is open")
@@ -585,7 +641,10 @@ fn a_value_the_target_type_refuses_is_an_unmet_input() {
         0
     );
     lending.mark_durable(1);
-    assert_eq!(lending.flush().expect("nothing to send"), 0);
+    assert_eq!(
+        lending.flush(SystemTime::now()).expect("nothing to send"),
+        0
+    );
     assert!(notices.receive(QUIET).expect("open").is_none());
     assert_eq!(
         lending.take_unmet(),

@@ -624,6 +624,9 @@ struct Ring {
     resets: u64,
     /// Every external cause answered, by command, outcome and source.
     externals: BTreeMap<[String; 3], u64>,
+    /// How long each external cause timed took to answer, by command, outcome and source
+    /// ([`Recorder::answered_in`]).
+    answers_timed: BTreeMap<[String; 3], Timed>,
     /// Every refused bound command a record listed, by binding, command and refusal
     /// ([`RefusedBound::series`]).
     refusals: BTreeMap<[String; 3], u64>,
@@ -679,6 +682,9 @@ pub(crate) struct Traffic {
     pub(crate) resets: u64,
     /// Every external cause answered, by command, outcome and source, in label order.
     pub(crate) externals: Vec<([String; 3], u64)>,
+    /// How long the timed external causes took to answer, by command, outcome and source, in
+    /// label order.
+    pub(crate) answers: Vec<([String; 3], Timed)>,
     /// Every refused bound command a record listed, by binding, command and refusal, in label
     /// order.
     pub(crate) refusals: Vec<([String; 3], u64)>,
@@ -707,6 +713,7 @@ impl Recorder {
             rows_seen: BTreeSet::new(),
             resets: 0,
             externals: BTreeMap::new(),
+            answers_timed: BTreeMap::new(),
             refusals: BTreeMap::new(),
             seed: None,
             serving: false,
@@ -894,17 +901,46 @@ impl Recorder {
     /// routed one or one an event binding invoked on the way. One asked while no request is
     /// answered, by a command a timer fired, is counted and kept nowhere.
     pub fn answered(&self, answer: ExternalAnswer) {
+        self.ring(|ring| Self::note(ring, answer));
+    }
+
+    /// Notes `answer` as [`Recorder::answered`] does, and that answering it took `took`: one
+    /// sample of `spindle_external_answer_duration_seconds` under its cause, `<command>/<outcome>`,
+    /// and source.
+    pub fn answered_in(&self, answer: ExternalAnswer, took: Duration) {
+        let micros = u64::try_from(took.as_micros()).unwrap_or(u64::MAX);
+        let bucket = DURATION_BOUNDS_US
+            .iter()
+            .position(|bound| micros <= *bound)
+            .unwrap_or(DURATION_BOUNDS_US.len());
         self.ring(|ring| {
             let series = [
                 answer.command.clone(),
                 answer.outcome.clone(),
                 answer.source.name().to_owned(),
             ];
-            *ring.externals.entry(series).or_default() += 1;
-            if ring.serving {
-                ring.answers.push(answer);
-            }
+            let timed = ring.answers_timed.entry(series).or_insert_with(|| Timed {
+                counts: vec![0; DURATION_BOUNDS_US.len() + 1],
+                sum_us: 0,
+            });
+            timed.counts[bucket] += 1;
+            timed.sum_us = timed.sum_us.saturating_add(micros);
+            Self::note(ring, answer);
         });
+    }
+
+    /// Counts `answer` by command, outcome and source, and lists it in the request being
+    /// answered, if any.
+    fn note(ring: &mut Ring, answer: ExternalAnswer) {
+        let series = [
+            answer.command.clone(),
+            answer.outcome.clone(),
+            answer.source.name().to_owned(),
+        ];
+        *ring.externals.entry(series).or_default() += 1;
+        if ring.serving {
+            ring.answers.push(answer);
+        }
     }
 
     /// The host's thread begins answering a request: every external cause noted from now until
@@ -944,6 +980,11 @@ impl Recorder {
                 .externals
                 .iter()
                 .map(|(series, count)| (series.clone(), *count))
+                .collect(),
+            answers: ring
+                .answers_timed
+                .iter()
+                .map(|(series, timed)| (series.clone(), timed.clone()))
                 .collect(),
             refusals: ring
                 .refusals

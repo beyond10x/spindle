@@ -39,21 +39,28 @@ fn object(value: Value) -> Map<String, Value> {
 
 /// The host of `component` alone, on `laptop-processes.toml`, with a listener for its links.
 fn host_of(component: &str) -> (Host, TcpListener, TempDir) {
+    let (host, listener, state, _) = clocked_host_of(component);
+    (host, listener, state)
+}
+
+/// [`host_of`], with the clock the host reads.
+fn clocked_host_of(component: &str) -> (Host, TcpListener, TempDir, Arc<ManualClock>) {
     let loaded = spindle_spec::load(&root().join("examples/rally/ess")).expect("rally compiles");
     let text = std::fs::read_to_string(root().join("examples/environments/laptop-processes.toml"))
         .expect("laptop-processes.toml");
     let environment = Environment::parse(&text).expect("an environment");
     let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state directory");
+    let clock = Arc::new(ManualClock::new());
     let host = Host::component(
         loaded.ir,
         &environment,
-        Arc::new(ManualClock::new()),
+        clock.clone(),
         state.path(),
         component,
     )
     .expect("the component is admitted");
     let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-    (host, listener, state)
+    (host, listener, state, clock)
 }
 
 fn send(stream: &mut TcpStream, message: &Value) {
@@ -583,4 +590,199 @@ fn a_busy_player_settles_the_tables_envelope_only_after_what_it_led_to_settles()
          own consequence",
         early.unwrap_or_default()
     );
+}
+
+// story:binding-external-timer-durations: an envelope over a link is timed from the instant its
+// sender put in it (`sent_at_us`, D1) to its command having run here, bounded by the receiving
+// host's own clock and start (D3).
+
+/// The binding west's envelopes travel to the table on.
+const WEST_MOVES: &str = "west-moves";
+
+/// `clock`'s civil time in microseconds since the Unix epoch.
+fn wall_us(clock: &ManualClock) -> u64 {
+    use spindle_host::Clock as _;
+    u64::try_from(
+        clock
+            .wall()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after the epoch")
+            .as_micros(),
+    )
+    .expect("fits")
+}
+
+/// [`move_paddle`] carrying `sent_at_us`, checked against the channel's own type.
+fn move_paddle_sent(id: u64, sent_at_us: u64) -> Value {
+    let mut message = move_paddle(id);
+    message["frame"]["deliver"]["sent_at_us"] = json!(sent_at_us);
+    serde_json::from_value::<spindle_channel::Frame>(message["frame"].clone())
+        .expect("a channel frame");
+    message
+}
+
+/// The table alone with west's link to it open, its clock moved 100 ms past the host's start.
+fn table_linked_from_west() -> (Host, TcpStream, TcpListener, TempDir, Arc<ManualClock>) {
+    let (mut table, listener, state, clock) = clocked_host_of(TABLE);
+    let mut west = TcpStream::connect(listener.local_addr().expect("bound")).expect("connects");
+    send(&mut west, &hello(WEST, TABLE));
+    accept_until(&mut table, &listener, |host| {
+        !host.unlinked().contains(&format!("{WEST} (from)"))
+    });
+    assert!(
+        !table.unlinked().contains(&format!("{WEST} (from)")),
+        "{WEST} links"
+    );
+    clock.advance(Duration::from_millis(100));
+    (table, west, listener, state, clock)
+}
+
+/// Delivers until the table counts `count` envelopes of [`WEST_MOVES`] delivered, at most
+/// [`STEPS`] times; what each delivery ran, in order.
+fn deliver_until(table: &mut Host, count: u64) -> Vec<String> {
+    let mut ran = Vec::new();
+    for _ in 0..STEPS {
+        let report = table.deliver().expect("the table delivers");
+        ran.extend(report.ran.iter().map(|ran| ran.command.clone()));
+        ran.extend(report.refused.iter().map(|refused| refused.command.clone()));
+        if delivered(table) >= count {
+            return ran;
+        }
+        std::thread::sleep(STEP);
+    }
+    panic!(
+        "the table delivered {} envelopes of {WEST_MOVES}, not {count}",
+        delivered(table)
+    );
+}
+
+/// The envelopes of [`WEST_MOVES`] the table counts delivered.
+fn delivered(table: &Host) -> u64 {
+    table
+        .counters(TABLE)
+        .expect("the table runs")
+        .value(&format!("binding.{WEST_MOVES}.delivered"))
+        .expect("the table catalogues the deliveries of west-moves")
+}
+
+/// The buckets of the table's delivery histogram of [`WEST_MOVES`], each counting its own.
+fn delivery_buckets(table: &Host) -> Vec<u64> {
+    let name = format!("binding.{WEST_MOVES}.delivery.duration_us");
+    table
+        .counters(TABLE)
+        .expect("the table runs")
+        .histogram(&name)
+        .unwrap_or_else(|| panic!("the table catalogues no histogram {name}"))
+        .counts
+}
+
+/// The index of the bucket of [`spindle_telemetry::DURATION_BOUNDS_US`] that holds `micros`.
+fn bucket_of(micros: u64) -> usize {
+    spindle_telemetry::DURATION_BOUNDS_US
+        .iter()
+        .position(|bound| micros <= *bound)
+        .unwrap_or(spindle_telemetry::DURATION_BOUNDS_US.len())
+}
+
+#[test]
+fn an_envelope_over_tcp_is_timed_from_its_sending_instant() {
+    let (mut table, mut west, _listener, _state, clock) = table_linked_from_west();
+    send(&mut west, &move_paddle_sent(1, wall_us(&clock) - 40_000));
+    deliver_until(&mut table, 1);
+    let buckets = delivery_buckets(&table);
+    let mut expected = vec![0; buckets.len()];
+    expected[bucket_of(40_000)] = 1;
+    assert_eq!(
+        buckets, expected,
+        "an envelope sent 40 ms before the table's clock is one sample in the bucket holding \
+         0.04 s"
+    );
+}
+
+#[test]
+fn an_envelope_without_a_sending_instant_is_delivered_untimed() {
+    let (mut table, mut west, _listener, _state, clock) = table_linked_from_west();
+    send(&mut west, &move_paddle(1));
+    let ran = deliver_until(&mut table, 1);
+    assert_eq!(ran, ["rally.table.MovePaddle"], "the command runs");
+    // Sent 200 ms before the clock, 100 ms before the table's start: a forged or skewed instant.
+    send(&mut west, &move_paddle_sent(2, wall_us(&clock) - 200_000));
+    let ran = deliver_until(&mut table, 2);
+    assert_eq!(ran, ["rally.table.MovePaddle"], "the command runs");
+    assert_eq!(delivered(&table), 2);
+    assert_eq!(
+        delivery_buckets(&table).iter().sum::<u64>(),
+        0,
+        "neither envelope is timed"
+    );
+}
+
+#[test]
+fn a_sending_clock_ahead_records_zero() {
+    let (mut table, mut west, _listener, _state, clock) = table_linked_from_west();
+    send(&mut west, &move_paddle_sent(1, wall_us(&clock) + 5_000_000));
+    deliver_until(&mut table, 1);
+    let buckets = delivery_buckets(&table);
+    let mut expected = vec![0; buckets.len()];
+    expected[0] = 1;
+    assert_eq!(
+        buckets, expected,
+        "an instant 5 s after the table's clock is recorded as 0"
+    );
+}
+
+// Adversary, wave 44 unit 2: D3's start bound at its edge, and instants at the ends of `u64`.
+
+/// The table's delivery histogram of [`WEST_MOVES`]: its sum in microseconds.
+fn delivery_sum_us(table: &Host) -> u64 {
+    let name = format!("binding.{WEST_MOVES}.delivery.duration_us");
+    table
+        .counters(TABLE)
+        .expect("the table runs")
+        .histogram(&name)
+        .unwrap_or_else(|| panic!("the table catalogues no histogram {name}"))
+        .sum_us
+}
+
+/// D3: an instant one microsecond before the receiving host's start is not timed; one at its
+/// start is, and records the 100 ms the clock moved since. The host's start is its clock's civil
+/// time when it was built, 100 ms before the clock stands after [`table_linked_from_west`].
+#[test]
+fn adversary_w44_u2_the_start_bound_is_inclusive_to_the_microsecond() {
+    let (mut table, mut west, _listener, _state, clock) = table_linked_from_west();
+    let start = wall_us(&clock) - 100_000;
+    send(&mut west, &move_paddle_sent(1, start - 1));
+    deliver_until(&mut table, 1);
+    assert_eq!(
+        delivery_buckets(&table).iter().sum::<u64>(),
+        0,
+        "an instant one microsecond before the start is not timed"
+    );
+    send(&mut west, &move_paddle_sent(2, start));
+    deliver_until(&mut table, 2);
+    let buckets = delivery_buckets(&table);
+    let mut expected = vec![0; buckets.len()];
+    expected[bucket_of(100_000)] = 1;
+    assert_eq!(buckets, expected, "an instant at the start is timed");
+    assert_eq!(delivery_sum_us(&table), 100_000);
+}
+
+/// A forged instant at either end of `u64`: 0 is before any start and is not timed; `u64::MAX`
+/// microseconds (about 584,000 years) is after the receiver's clock and records 0. Neither
+/// panics, and both commands run and are counted delivered.
+#[test]
+fn adversary_w44_u2_instants_at_the_ends_of_u64_are_bounded() {
+    let (mut table, mut west, _listener, _state, _clock) = table_linked_from_west();
+    send(&mut west, &move_paddle_sent(1, 0));
+    let ran = deliver_until(&mut table, 1);
+    assert_eq!(ran, ["rally.table.MovePaddle"], "the command runs");
+    assert_eq!(delivery_buckets(&table).iter().sum::<u64>(), 0);
+    send(&mut west, &move_paddle_sent(2, u64::MAX));
+    let ran = deliver_until(&mut table, 2);
+    assert_eq!(ran, ["rally.table.MovePaddle"], "the command runs");
+    let buckets = delivery_buckets(&table);
+    let mut expected = vec![0; buckets.len()];
+    expected[0] = 1;
+    assert_eq!(buckets, expected, "a far-future instant records 0");
+    assert_eq!(delivery_sum_us(&table), 0);
 }

@@ -656,3 +656,90 @@ fn a_view_read_is_recorded_with_its_start_and_counted_by_result() {
         "rally-table does not own the west player's view"
     );
 }
+
+/// A delivery or a tick lag [`Timings`] took: its binding, its start instant or deadline, and its
+/// duration.
+type Timing = (String, Instant, Duration);
+
+/// A telemetry that keeps every delivery and tick lag it is given.
+#[derive(Default)]
+struct Timings {
+    delivered: Mutex<Vec<Timing>>,
+    lagged: Mutex<Vec<Timing>>,
+}
+
+impl Telemetry for Timings {
+    fn record(&self, record: Record<'_>) {
+        match record {
+            Record::Delivered {
+                binding,
+                started,
+                elapsed,
+            } => self.delivered.lock().expect("the records").push((
+                binding.to_owned(),
+                started,
+                elapsed,
+            )),
+            Record::TickLag {
+                binding,
+                deadline,
+                lag,
+            } => self
+                .lagged
+                .lock()
+                .expect("the records")
+                .push((binding.to_owned(), deadline, lag)),
+            _ => {}
+        }
+    }
+}
+
+/// story:binding-external-timer-durations D7: the sink's delivery and tick lag methods send one
+/// `Record::Delivered` and one `Record::TickLag` with the binding, the start instant or deadline
+/// and the duration given; the counters observe each in the binding's histogram on the
+/// component whose command the binding invokes.
+#[test]
+fn delivered_and_tick_lag_records_are_emitted() {
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(1);
+    let seen = Arc::new(Timings::default());
+    let sink = Sink::new(seen.clone());
+    sink.delivery("west-moves", started, Duration::from_micros(40_000));
+    sink.tick_lag("tick", deadline, Duration::from_micros(250_000));
+    assert_eq!(
+        *seen.delivered.lock().expect("the records"),
+        [(
+            "west-moves".to_owned(),
+            started,
+            Duration::from_micros(40_000)
+        )]
+    );
+    assert_eq!(
+        *seen.lagged.lock().expect("the records"),
+        [("tick".to_owned(), deadline, Duration::from_micros(250_000))]
+    );
+
+    let loaded = spindle_spec::load(&rally()).expect("rally compiles");
+    let counters = table(&loaded.ir);
+    let sink = Sink::new(counters.clone());
+    sink.delivery("west-moves", started, Duration::from_micros(40_000));
+    sink.tick_lag("tick", deadline, Duration::from_micros(250_000));
+    for (name, micros) in [
+        ("binding.west-moves.delivery.duration_us", 40_000),
+        ("binding.tick.tick_lag_us", 250_000),
+    ] {
+        let histogram = counters
+            .histogram(name)
+            .unwrap_or_else(|| panic!("rally-table catalogues {name}"));
+        assert_eq!(histogram.bounds, DURATION_BOUNDS_US, "{name}");
+        assert_eq!(histogram.counts.iter().sum::<u64>(), 1, "{name}");
+        assert_eq!(histogram.sum_us, micros, "{name}");
+    }
+    assert_eq!(counters.uncatalogued(), 0);
+    sink.delivery("west-watches", started, Duration::ZERO);
+    assert_eq!(
+        counters.uncatalogued(),
+        1,
+        "rally-table does not run the command west-watches invokes"
+    );
+}
