@@ -1,0 +1,104 @@
+domain: rekey.tags
+summary: A tag carries a label; renaming it writes its identity, so it comes to rest under the new one (ess/23).
+entities:
+  - name: rekey.tags.Tag
+    identity:
+      name: tag_id
+      type: String
+    fields:
+      - name: label
+        type: String
+    lifecycle:
+      initial: Kept
+      states: [Kept]
+      terminal: [Kept]
+errors:
+  - name: rekey.tags.NoSuchTag
+    summary: No tag carries the id.
+    fields: []
+  - name: rekey.tags.TagTaken
+    summary: Another tag carries the new id.
+    fields: []
+commands:
+  - name: rekey.tags.CreateTag
+    input:
+      - name: tag_id
+        type: String
+      - name: label
+        type: String
+    outcomes:
+      - name: created
+        creates: rekey.tags.Tag
+        instance: tag_id
+        sets:
+          label: input.label
+        emits: [rekey.tags.TagCreated]
+        payload:
+          rekey.tags.TagCreated: {tag_id: input.tag_id}
+        summary: The tag is created.
+  - name: rekey.tags.RenameTag
+    input:
+      - name: tag_id
+        type: String
+      - name: to
+        type: String
+    outcomes:
+      - name: no-such-tag
+        unknown_instance: true
+        error: rekey.tags.NoSuchTag
+        summary: No tag carries the id.
+      - name: taken
+        when_related: {entity: rekey.tags.Tag, where: tag_id == input.to, exists: true}
+        error: rekey.tags.TagTaken
+        summary: Another tag carries the new id.
+      - name: renamed
+        updates: rekey.tags.Tag
+        instance: tag_id
+        sets:
+          tag_id: input.to
+        emits: [rekey.tags.TagRenamed]
+        payload:
+          rekey.tags.TagRenamed: {tag_id: input.to}
+        summary: The tag comes to rest under the new id.
+  - name: rekey.tags.RelabelTag
+    input:
+      - name: tag_id
+        type: String
+      - name: label
+        type: String
+    outcomes:
+      - name: no-such-tag
+        unknown_instance: true
+        error: rekey.tags.NoSuchTag
+        summary: No tag carries the id.
+      - name: relabelled
+        updates: rekey.tags.Tag
+        instance: tag_id
+        sets:
+          label: input.label
+        emits: [rekey.tags.TagRelabelled]
+        payload:
+          rekey.tags.TagRelabelled: {tag_id: input.tag_id}
+        summary: The tag takes the label.
+events:
+  - name: rekey.tags.TagCreated
+    fields:
+      - name: tag_id
+        type: String
+  - name: rekey.tags.TagRenamed
+    fields:
+      - name: tag_id
+        type: String
+  - name: rekey.tags.TagRelabelled
+    fields:
+      - name: tag_id
+        type: String
+views:
+  - name: rekey.tags.Tags
+    source: rekey.tags.Tag
+    consistency: read_your_writes
+    fields:
+      - name: tag_id
+        type: String
+      - name: label
+        type: String

@@ -1,0 +1,23 @@
+format: ess/34
+system: rekey
+version: v1
+summary: Tags renamed by an update that writes their identity, probed by the adversary of the stored-reference read.
+domains:
+  - rekey.tags
+components:
+  - component: tags
+    summary: Creates, renames and relabels tags.
+    owns:
+      domains:
+        - rekey.tags
+    accepts:
+      commands:
+        - rekey.tags.CreateTag
+        - rekey.tags.RenameTag
+        - rekey.tags.RelabelTag
+    publishes:
+      events:
+        - rekey.tags.TagCreated
+        - rekey.tags.TagRenamed
+        - rekey.tags.TagRelabelled
+    reached_by: in_process
