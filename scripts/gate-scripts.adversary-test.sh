@@ -466,6 +466,44 @@ expect_pages planning "a cargo step without the planning condition" pages awk '
     bind && /^        if: / { print "        if: always()"; bind = 0; next }
     { print }' "$pages_yml"
 
+# Adversary (story:docs-page-check-cached): stubs that depart from the story and that
+# pages_departures must refuse with any tag.
+expect_pages_refused() {
+    what=$1
+    shift
+    "$@" >"$work/pages.stub.yml"
+    cases=$((cases + 1))
+    if cmp -s "$pages_yml" "$work/pages.stub.yml"; then
+        fail "pages.yml stub '$what' changes nothing in pages.yml"
+        return
+    fi
+    pages_departures "$work/pages.stub.yml" "$pages_ci" >"$work/pages.out"
+    [ -s "$work/pages.out" ] ||
+        fail "pages.yml stub '$what' is not refused: pages_departures prints nothing"
+}
+
+# D1: the rust-cache step runs after the toolchain step.
+expect_pages_refused "the rust-cache step before the toolchain step" awk '
+    /^      - uses: Swatinem\/rust-cache@/ { held = $0; hold = 1; next }
+    hold && /^      - / { hold = 0 }
+    hold { held = held "\n" $0; next }
+    { lines[++n] = $0 }
+    END {
+        for (i = 1; i <= n; i++) {
+            if (lines[i] ~ /^      - uses: dtolnay\/rust-toolchain@/) print held
+            print lines[i]
+        }
+    }' "$pages_yml"
+# Outcome: the bound and the check fail the required job; continue-on-error turns both green.
+expect_pages_refused "continue-on-error on Check generated pages" awk '
+    { print }
+    /^      - name: Check generated pages$/ { print "        continue-on-error: true" }' "$pages_yml"
+# Outcome: the step no longer compiles from nothing; a cache of the registry alone restores no target/.
+expect_pages_refused "rust-cache with cache-targets: false" awk '
+    { print }
+    /^      - uses: Swatinem\/rust-cache@/ { c = 1; next }
+    c && /^        if: / { print "        with:"; print "          cache-targets: false"; c = 0 }' "$pages_yml"
+
 rm -rf "$work"
 if [ "$failures" -ne 0 ]; then
     echo "gate-scripts-adversary: $failures of $cases case(s) failed" >&2
