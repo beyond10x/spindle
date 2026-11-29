@@ -831,7 +831,7 @@
         },
         "committed": {
           "$ref": "#/$defs/spindle.observe.DeadLetterCommitted",
-          "description": "`unknown` where the kernel rejected it as `store` because its store could not say whether the last attempt's commit landed, as a PostgreSQL commit whose deadline fired after COMMIT was sent: the command may have been written, so it was not retried, and its dead letter is marked the same. Absent for every other entry, whose command wrote nothing."
+          "description": "`unknown` where the kernel rejected it as `store` because its store could not say whether the last attempt's commit landed, as a PostgreSQL commit whose deadline fired after COMMIT was sent: the command may have been written, so it was not retried, and its dead letter, where one is kept, is marked the same. Absent for every other entry, whose command wrote nothing."
         },
         "component": {
           "description": "The component that accepts the command.",
@@ -1643,8 +1643,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:5012a084b8873008c79fba1553662f1f5df236b3644b03441dc014bfca15e5fb",
-    "source_digest": "4797b687d569eb9b7190d7cb7a4c0448ffe9ea9472a4ba6b8553dd2d754090d3",
+    "contract_digest": "slice-sha256/2:899727b06681699b6f52ce58e4b5e9269c10306811a0ce425ebcf421932f9ed2",
+    "source_digest": "2979ae4135090777fd104aad5ec2504d6ee44332f576020462f3ce731a39abfc",
     "specification_version": "v1",
     "system": "spindle"
   }

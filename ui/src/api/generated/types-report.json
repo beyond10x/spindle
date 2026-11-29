@@ -1,12 +1,12 @@
 {
   "format": "ess-types-report/3",
-  "source_digest": "4797b687d569eb9b7190d7cb7a4c0448ffe9ea9472a4ba6b8553dd2d754090d3",
+  "source_digest": "2979ae4135090777fd104aad5ec2504d6ee44332f576020462f3ce731a39abfc",
   "input": {
     "kind": "model",
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:5012a084b8873008c79fba1553662f1f5df236b3644b03441dc014bfca15e5fb",
-    "projection_digest": "970262d2c60c8371e061e9952f4f3cb101d66cbaafcd6716e4297836499e92ab"
+    "contract_digest": "slice-sha256/2:899727b06681699b6f52ce58e4b5e9269c10306811a0ce425ebcf421932f9ed2",
+    "projection_digest": "fcb0708643a633e20ec3febec6efe915b4efa6524d8d7dfb1096bbd0c2115ea4"
   },
   "generator_version": "0.99.2",
   "target": "typescript",

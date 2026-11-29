@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:1ed6329730789906b062316f46752f79ccd9521982c79495efa273db4dc63314",
+    "contract_digest": "slice-sha256/2:2c24ab65a3ed808e69a7658853c00da5db17dc3c4962729d6c34f24fdecf4837",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -112,7 +112,7 @@
         },
         "committed": {
           "$ref": "#/$defs/spindle.observe.DeadLetterCommitted",
-          "description": "`unknown` where the kernel rejected it as `store` because its store could not say whether the last attempt's commit landed, as a PostgreSQL commit whose deadline fired after COMMIT was sent: the command may have been written, so it was not retried, and its dead letter is marked the same. Absent for every other entry, whose command wrote nothing."
+          "description": "`unknown` where the kernel rejected it as `store` because its store could not say whether the last attempt's commit landed, as a PostgreSQL commit whose deadline fired after COMMIT was sent: the command may have been written, so it was not retried, and its dead letter, where one is kept, is marked the same. Absent for every other entry, whose command wrote nothing."
         },
         "attempts": {
           "description": "How many times it was run, the last included: more than 1 only where the binding retries.",

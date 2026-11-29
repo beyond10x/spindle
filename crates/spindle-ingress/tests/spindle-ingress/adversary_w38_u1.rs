@@ -224,8 +224,7 @@ impl Filed {
             ("ledger".to_owned(), Box::new(ledger) as Box<dyn Store>),
         ]);
         // The ledger takes every entry: `held` is never chosen.
-        let decider =
-            move |_question: &External<'_>| -> Result<bool, String> { Ok(false) };
+        let decider = move |_question: &External<'_>| -> Result<bool, String> { Ok(false) };
         let mut host = Host::supplied(
             ir,
             &environment(),
@@ -237,9 +236,8 @@ impl Filed {
         let listener =
             Listener::bind_reading(0, surface, host.reader()).expect("the listener binds");
         let address = listener.local_addr();
-        let asked = thread::spawn(move || {
-            send(address, "POST", &path, Some(&json!({"filing_id": "f-1"})))
-        });
+        let asked =
+            thread::spawn(move || send(address, "POST", &path, Some(&json!({"filing_id": "f-1"}))));
         listener
             .next(Duration::from_secs(10))
             .expect("the filing arrives as an exchange")
@@ -283,14 +281,14 @@ impl Filed {
     }
 }
 
-/// `website/docs/concepts/observe.md` (§ request log, `refused_bound`): "`GET /api/events` lists
-/// only the events the run committed, so a refused command shows there by its absence alone."
-/// The unit's own text just before it says a command marked `"committed": "unknown"` may have been
-/// written. Where its commit did land (a PostgreSQL COMMIT the server applied after the deadline
-/// fired), its events are committed, and `GET /api/events` lists them beside the marked entry: the
-/// command is not absent there.
+/// `website/docs/concepts/observe.md` (§ request log, `refused_bound`): a refused command shows in
+/// `GET /api/events` by its absence alone, "except one marked `"committed": "unknown"`, whose
+/// events are listed where its commit landed". Where the commit did land (a PostgreSQL COMMIT the
+/// server applied after the deadline fired), its events are committed, and `GET /api/events` lists
+/// them beside the marked entry (round 2 of `story:refused-bound-marks-an-unknown-commit`, F1:
+/// the page's claim corrected, this case rewritten to hold it).
 #[test]
-fn a_refused_bound_command_shows_in_the_event_log_by_its_absence_alone() {
+fn a_marked_command_whose_commit_landed_has_its_events_listed() {
     let mut filed = Filed::run("retry", &[Answer::Landed]);
     let entry = filed.entry();
     assert_eq!(entry["kind"], "store", "{entry}");
@@ -305,19 +303,24 @@ fn a_refused_bound_command_shows_in_the_event_log_by_its_absence_alone() {
         .filter(|event| event["command"] == RECORD)
         .collect();
     assert_eq!(
-        listed,
-        Vec::<&Value>::new(),
-        "the concept page says a command listed under refused_bound shows in GET /api/events \
-         by its absence alone; this one, marked committed unknown, landed: {events}"
+        listed
+            .iter()
+            .map(|event| &event["event"])
+            .collect::<Vec<_>>(),
+        [&json!("filing.ledger.Recorded")],
+        "the concept page says a command marked committed unknown has its events listed where \
+         its commit landed: {events}"
     );
 }
 
 /// `ess/domains/observe.yaml`, `spindle.observe.RefusedBound.committed`: "the command may have
-/// been written, so it was not retried, and its dead letter is marked the same". A binding that
-/// escalates (`on_failure: {escalate: ...}`) keeps no dead letter of the command it escalated, so
-/// the marked entry has no dead letter to be marked the same.
+/// been written, so it was not retried, and its dead letter, where one is kept, is marked the
+/// same". A binding that escalates (`on_failure: {escalate: ...}`) keeps no dead letter of the
+/// command it escalated, while its entry is still marked (round 2 of
+/// `story:refused-bound-marks-an-unknown-commit`, F2: the summary corrected, this case rewritten
+/// to hold it).
 #[test]
-fn a_marked_entry_has_a_dead_letter_marked_the_same() {
+fn an_escalated_marked_command_keeps_no_dead_letter() {
     let mut filed = Filed::run("adversary-w35-u3", &[Answer::Landed]);
     let entry = filed.entry();
     assert_eq!(entry["kind"], "store", "{entry}");
@@ -333,9 +336,9 @@ fn a_marked_entry_has_a_dead_letter_marked_the_same() {
         .filter(|letter| letter["command"] == RECORD)
         .collect();
     assert_eq!(
-        letters.iter().map(|letter| &letter["committed"]).collect::<Vec<_>>(),
-        [&json!("unknown")],
-        "the committed field's summary says the entry's dead letter is marked the same: {body}"
+        letters,
+        Vec::<&Value>::new(),
+        "an escalating binding keeps no dead letter of the marked command: {body}"
     );
 }
 

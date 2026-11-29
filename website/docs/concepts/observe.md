@@ -97,8 +97,10 @@ event the binding carried), how many attempts ran, and why: the refusing `outcom
 it declares, or, where the kernel rejected the command, its error `kind` (`broken_invariant`,
 `invalid_input` and the rest). An entry holds no value of the error's fields. A refused command
 wrote nothing, except one whose store could not say whether its commit landed: its entry has
-`kind: "store"` and `"committed": "unknown"`, and the command may have been written. `GET /api/events` lists only the events the run committed, so a refused command
-shows there by its absence alone. `spindle_bound_refusals_total{binding, command, refusal}`
+`kind: "store"` and `"committed": "unknown"`, and the command may have been written.
+`GET /api/events` lists only the events the run committed, so a refused command shows there by its
+absence alone, except one marked `"committed": "unknown"`, whose events are listed where its commit
+landed. `spindle_bound_refusals_total{binding, command, refusal}`
 counts the entries, `refusal` being the outcome or the kind. A command a timer fired, and one
 refused in another process of a run split over processes, is in no record.
 

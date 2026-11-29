@@ -931,8 +931,8 @@ types:
           `unknown` where the kernel rejected it as `store` because its store could not say
           whether the last attempt's commit landed, as a PostgreSQL commit whose deadline fired
           after COMMIT was sent: the command may have been written, so it was not retried, and
-          its dead letter is marked the same. Absent for every other entry, whose command wrote
-          nothing.
+          its dead letter, where one is kept, is marked the same. Absent for every other entry,
+          whose command wrote nothing.
       - name: attempts
         type: Integer
         summary: >-
