@@ -32,7 +32,9 @@
 //! | `event.<Event>.append.duration_us` (histogram) | event it publishes or its commands emit: each append of it by a write without a row |
 //! | `binding.<binding>.<sent\|redelivered\|dropped>` | event binding whose event it publishes |
 //! | `binding.<binding>.<delivered\|dropped>` | event binding whose command it accepts |
+//! | `binding.<binding>.delivery.duration_us` (histogram) | event binding whose command it accepts: each envelope from its sender to its command having run ([`Sink::delivery`]) |
 //! | `timer.<binding>.<fired\|late\|dropped>` | periodic binding whose command it accepts |
+//! | `binding.<binding>.tick_lag_us` (histogram) | periodic binding whose command it accepts: each tick from its deadline to its command starting ([`Sink::tick_lag`]) |
 //! | `store.rows_written`, `store.bytes_written` | component owning an entity |
 //! | `store.<Entity>.<read\|append>.duration_us` (histograms) | entity it owns: each load or scan, each write landed |
 //! | `view.<View>.<answered\|refused>` | view whose source entity it owns: each read the host answered, or refused once the view was found ([`Sink::viewed`]) |

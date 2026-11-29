@@ -53,6 +53,10 @@ struct Index {
     stored: HashMap<String, [Option<usize>; StoreOp::ALL.len()]>,
     /// By view, its read counters, its read histogram and its rows returned.
     views: HashMap<String, ViewIndex>,
+    /// By event binding, its delivery histogram.
+    delivery: HashMap<String, usize>,
+    /// By periodic binding, its tick lag histogram.
+    tick_lag: HashMap<String, usize>,
 }
 
 #[derive(Debug, Default)]
@@ -257,6 +261,12 @@ impl Index {
             Key::RowsReturned { view, .. } => {
                 self.views.entry(view.clone()).or_default().rows = Some(position);
             }
+            Key::Delivery { binding, .. } => {
+                self.delivery.insert(binding.clone(), position);
+            }
+            Key::TickLag { binding, .. } => {
+                self.tick_lag.insert(binding.clone(), position);
+            }
         }
     }
 }
@@ -407,6 +417,12 @@ impl Telemetry for Counters {
                     counted
                 }
             },
+            Record::Delivered {
+                binding, elapsed, ..
+            } => self.observe(self.index.delivery.get(binding).copied(), elapsed),
+            Record::TickLag { binding, lag, .. } => {
+                self.observe(self.index.tick_lag.get(binding).copied(), lag)
+            }
         };
         if !counted {
             self.miss();

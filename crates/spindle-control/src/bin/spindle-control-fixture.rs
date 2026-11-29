@@ -3,12 +3,15 @@
 //!
 //! It runs the component in `SPINDLE_COMPONENT` alone on `spindle-host`, on memory stores, and
 //! sends its counters to `SPINDLE_TELEMETRY` every `period_ms` (setting, 1000 by default). It
-//! links to its peers as `play --component` does: it listens at `SPINDLE_LISTEN` and connects to
+//! links to its peers as `play --component` does: it listens at `SPINDLE_LISTEN`, on the listener
+//! handed over in `SPINDLE_LISTEN_FD` where there is one, and connects to
 //! `SPINDLE_PEER_<PEER>`, and a link that closes later does not end it. With
 //! the setting `seed_note` it writes that note first (`notes.pad.WriteNote`). With the setting
-//! `ingress` it serves the component's routes there, as `run` serves them, guarded by the token in
+//! `ingress` it serves the component's routes there (on the listener in `SPINDLE_INGRESS_FD`
+//! where there is one), as `run` serves them, guarded by the token in
 //! `ingress_token` and a loopback `Host`, as `play --component` serves them; with `start_after_ms`
-//! it binds that ingress no sooner than that long after it started, saying so on its console. With
+//! it takes its link listener and that ingress no sooner than that long after it started, saying
+//! so on its console. With
 //! `exit_after_ms` it exits 0 that long after it started; otherwise it runs until it is signalled,
 //! and at most ten minutes.
 
@@ -71,7 +74,20 @@ fn main() {
         .expect("the sender starts")
     });
 
-    let links = std::net::TcpListener::bind(variable("SPINDLE_LISTEN")).expect("SPINDLE_LISTEN");
+    let start_after = setting("start_after_ms")
+        .and_then(|millis| millis.parse().ok())
+        .map(Duration::from_millis);
+    if let Some(after) = start_after {
+        eprintln!("start_after_ms: the link listener binds {after:?} after the start");
+        if setting("ingress").is_some() {
+            eprintln!("start_after_ms: the ingress binds {after:?} after the start");
+        }
+        std::thread::sleep(after.saturating_sub(started.elapsed()));
+    }
+    let listen: std::net::SocketAddr = variable("SPINDLE_LISTEN").parse().expect("SPINDLE_LISTEN");
+    let links = spindle_target::inherited_listener(spindle_target::ENV_LISTEN_FD, listen)
+        .expect("the link listener handed over")
+        .unwrap_or_else(|| std::net::TcpListener::bind(listen).expect("SPINDLE_LISTEN"));
     for peer in host.peers().into_keys() {
         let name = format!("SPINDLE_PEER_{}", spindle_target::env_name(&peer));
         let address: std::net::SocketAddr = variable(&name).parse().expect("a peer address");
@@ -95,20 +111,18 @@ fn main() {
         .expect("the seed note is written");
     }
 
-    let start_after = setting("start_after_ms")
-        .and_then(|millis| millis.parse().ok())
-        .map(Duration::from_millis);
     let listener = setting("ingress").map(|address| {
         let address: std::net::SocketAddr = address.parse().expect("an ingress address");
-        if let Some(after) = start_after {
-            eprintln!("start_after_ms: the ingress binds {after:?} after the start");
-            std::thread::sleep(after.saturating_sub(started.elapsed()));
-        }
         let surface = spindle_ingress::Surface::new(&ir, std::slice::from_ref(&component), None)
             .expect("the component's surface");
         let token = setting("ingress_token").expect("ingress_token beside ingress");
-        spindle_ingress::Listener::bind_guarded(address.port(), surface, &token)
-            .expect("the ingress listens")
+        match spindle_target::inherited_listener(spindle_target::ENV_INGRESS_FD, address)
+            .expect("the ingress handed over")
+        {
+            Some(socket) => spindle_ingress::Listener::serve_guarded(socket, surface, &token),
+            None => spindle_ingress::Listener::bind_guarded(address.port(), surface, &token),
+        }
+        .expect("the ingress listens")
     });
     eprintln!("ready");
 

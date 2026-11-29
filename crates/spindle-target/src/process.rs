@@ -2,9 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
+use std::mem::ManuallyDrop;
+use std::net::{SocketAddr, TcpListener};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use rustix::io::Errno;
@@ -21,6 +25,11 @@ pub const ENV_INSTANCE_ID: &str = "SPINDLE_INSTANCE_ID";
 pub const ENV_COMPONENT: &str = "SPINDLE_COMPONENT";
 /// The address it listens on.
 pub const ENV_LISTEN: &str = "SPINDLE_LISTEN";
+/// The descriptor of the listener bound at [`ENV_LISTEN`], when its launcher handed it one
+/// ([`ProcessLauncher::hand`], [`inherited_listener`]).
+pub const ENV_LISTEN_FD: &str = "SPINDLE_LISTEN_FD";
+/// The descriptor of the listener bound at its ingress address, when its launcher handed it one.
+pub const ENV_INGRESS_FD: &str = "SPINDLE_INGRESS_FD";
 /// Prefix of one variable per setting, named by [`env_name`] of the setting's name.
 pub const ENV_SETTING_PREFIX: &str = "SPINDLE_SETTING_";
 /// Prefix of one variable per peer component, named by [`env_name`] of the component. Its value
@@ -58,11 +67,15 @@ pub fn env_name(name: &str) -> String {
 /// launcher's process, even one killed without a chance to stop it; one whose launcher is already
 /// gone when it starts is not started. Other systems have no parent-death signal: there an
 /// instance whose launcher is killed without stopping it keeps running.
-#[derive(Debug, Clone)]
+///
+/// An instance can be handed its listeners already bound ([`ProcessLauncher::hand`]): it
+/// inherits them on descriptors 3 and 4 and holds no other descriptor the launcher opened.
+#[derive(Debug)]
 pub struct ProcessLauncher {
     console_dir: PathBuf,
     grace: Duration,
     telemetry: Option<spindle_telemetry::Endpoint>,
+    handed: BTreeMap<String, Handed>,
 }
 
 impl ProcessLauncher {
@@ -72,6 +85,7 @@ impl ProcessLauncher {
             console_dir: console_dir.into(),
             grace: Duration::from_secs(5),
             telemetry: None,
+            handed: BTreeMap::new(),
         }
     }
 
@@ -94,6 +108,143 @@ impl ProcessLauncher {
         self.telemetry = Some(endpoint);
         Ok(self)
     }
+
+    /// Hands the instance `instance_id` the bound listeners `listen`, for its peers' links, and
+    /// `ingress`, for its ingress, so no other process can take their addresses before it serves
+    /// them. The next [`launch`](Launcher::launch) of that instance takes them, whether it starts
+    /// it or not: the child gets `listen` on descriptor 3, named by [`ENV_LISTEN_FD`], and
+    /// `ingress`, when given, on descriptor 4, named by [`ENV_INGRESS_FD`], and the launcher closes its own copies once the
+    /// child is spawned or the launch fails. Handing an instance listeners again replaces those
+    /// not yet taken.
+    pub fn hand(&mut self, instance_id: &str, listen: TcpListener, ingress: Option<TcpListener>) {
+        for listener in std::iter::once(&listen).chain(ingress.as_ref()) {
+            // Only the copies the child is given on 3 and 4 outlive its exec.
+            let _ = rustix::io::fcntl_setfd(listener, rustix::io::FdFlags::CLOEXEC);
+        }
+        self.handed
+            .insert(instance_id.to_owned(), Handed { listen, ingress });
+    }
+}
+
+/// The listeners handed to one instance ([`ProcessLauncher::hand`]).
+#[derive(Debug)]
+struct Handed {
+    listen: TcpListener,
+    ingress: Option<TcpListener>,
+}
+
+/// In the child, between fork and exec: each handed socket first moved to a descriptor of
+/// [`MOVED_FROM`] or higher, close-on-exec, so one already on 3 or 4 is not overwritten by the
+/// other before it is copied; then each copied onto its fixed descriptor, `sources[0]` onto
+/// [`LISTEN_FD`] and `sources[1]` onto [`INGRESS_FD`], which `dup2` leaves without
+/// close-on-exec. The moved copies are closed. Calls only `fcntl`, `dup2` and `close`, all
+/// async-signal-safe, and allocates nothing.
+fn place_handed(sources: [Option<RawFd>; 2]) -> std::io::Result<()> {
+    let mut moved: [Option<OwnedFd>; 2] = [None, None];
+    for (copy, source) in moved.iter_mut().zip(sources) {
+        if let Some(source) = source {
+            // SAFETY: `source` is a descriptor of the launcher's `Handed`, alive in the parent
+            // across the spawn and so open in the child; it is only borrowed for the copy.
+            let source = unsafe { BorrowedFd::borrow_raw(source) };
+            *copy = Some(rustix::io::fcntl_dupfd_cloexec(source, MOVED_FROM)?);
+        }
+    }
+    for (target, copy) in [LISTEN_FD, INGRESS_FD].into_iter().zip(&moved) {
+        if let Some(copy) = copy {
+            // SAFETY: `target` is never closed through this handle (`ManuallyDrop`); `dup2` only
+            // needs its number, and replaces whatever the descriptor held.
+            let mut target = ManuallyDrop::new(unsafe { OwnedFd::from_raw_fd(target) });
+            rustix::io::dup2(copy, &mut target)?;
+        }
+    }
+    Ok(())
+}
+
+/// The descriptor of the instance's link listener when one is handed to it.
+const LISTEN_FD: RawFd = 3;
+/// The descriptor of the instance's ingress when one is handed to it.
+const INGRESS_FD: RawFd = 4;
+/// The lowest descriptor a handed socket is moved to before it is copied onto its own.
+const MOVED_FROM: RawFd = 5;
+
+/// The descriptors [`inherited_listener`] took in this process.
+static TAKEN: Mutex<Vec<RawFd>> = Mutex::new(Vec::new());
+
+/// The listener this process was handed on the descriptor named by `variable` ([`ENV_LISTEN_FD`]
+/// or [`ENV_INGRESS_FD`]), as [`ProcessLauncher::hand`] hands it; `None` when `variable` is not
+/// set. The descriptor is made close-on-exec, so a process the instance starts does not hold it.
+///
+/// # Errors
+/// [`std::io::ErrorKind::InvalidInput`], naming the variable and the descriptor, when the value is
+/// not a descriptor above 2, when it is not open, already taken by an earlier call, or not a
+/// listening TCP socket (on Apple systems, which do not say whether a socket listens, not a
+/// stream socket), and, naming both addresses, when the socket listens elsewhere than at
+/// `planned`, the address the instance was given beside it.
+pub fn inherited_listener(
+    variable: &str,
+    planned: SocketAddr,
+) -> std::io::Result<Option<TcpListener>> {
+    let Some(value) = std::env::var_os(variable) else {
+        return Ok(None);
+    };
+    let refused = |why: String| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{variable}={}: {why}", value.to_string_lossy()),
+        )
+    };
+    let descriptor = value
+        .to_str()
+        .and_then(|value| value.parse::<RawFd>().ok())
+        .filter(|descriptor| *descriptor > 2)
+        .ok_or_else(|| refused("not a descriptor above 2".to_owned()))?;
+    let mut taken = TAKEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if taken.contains(&descriptor) {
+        return Err(refused(format!(
+            "descriptor {descriptor} was taken already"
+        )));
+    }
+    // SAFETY: only borrowed for the checks below, each of which fails on a closed descriptor.
+    let borrowed = unsafe { BorrowedFd::borrow_raw(descriptor) };
+    rustix::io::fcntl_getfd(borrowed)
+        .map_err(|error| refused(format!("descriptor {descriptor} is not open: {error}")))?;
+    let listening = rustix::net::sockopt::socket_type(borrowed)
+        .is_ok_and(|kind| kind == rustix::net::SocketType::STREAM)
+        && accepts_connections(borrowed);
+    if !listening {
+        return Err(refused(format!(
+            "descriptor {descriptor} is not a listening stream socket"
+        )));
+    }
+    // SAFETY: the descriptor is open, was handed to this process for this use, and is owned by
+    // nothing else here: `TAKEN` refuses a second taking.
+    let listener = unsafe { TcpListener::from_raw_fd(descriptor) };
+    taken.push(descriptor);
+    rustix::io::fcntl_setfd(&listener, rustix::io::FdFlags::CLOEXEC)
+        .map_err(|error| refused(format!("descriptor {descriptor}: {error}")))?;
+    let local = listener
+        .local_addr()
+        .map_err(|error| refused(format!("descriptor {descriptor} has no address: {error}")))?;
+    if local != planned {
+        return Err(refused(format!(
+            "the socket on descriptor {descriptor} listens at {local}, not at the planned \
+             address {planned}"
+        )));
+    }
+    Ok(Some(listener))
+}
+
+/// Whether the socket on `descriptor` listens (`SO_ACCEPTCONN`).
+#[cfg(not(target_vendor = "apple"))]
+fn accepts_connections(descriptor: BorrowedFd<'_>) -> bool {
+    rustix::net::sockopt::socket_acceptconn(descriptor).unwrap_or(false)
+}
+
+/// Apple systems declare `SO_ACCEPTCONN` but do not answer it, so a stream socket is taken as
+/// listening there; one that is not still fails on its address or at its first `accept`.
+#[cfg(target_vendor = "apple")]
+fn accepts_connections(_descriptor: BorrowedFd<'_>) -> bool {
+    true
 }
 
 impl Launcher for ProcessLauncher {
@@ -106,6 +257,8 @@ impl Launcher for ProcessLauncher {
     }
 
     fn launch(&mut self, plan: &LaunchPlan) -> Result<Box<dyn Running>, LaunchError> {
+        // Taken before anything can refuse, so a launch that starts nothing closes them.
+        let handed = self.handed.remove(&plan.instance_id);
         refuse_unenforced(&self.enforces(), &plan.request)?;
         let Artifact::HostBinary { path, args } = &plan.artifact else {
             return Err(LaunchError::UnsupportedArtifact {
@@ -119,7 +272,13 @@ impl Launcher for ProcessLauncher {
                 plan.instance_id
             )));
         }
-        let variables = launch_variables(plan, self.telemetry.as_ref())?;
+        let mut variables = launch_variables(plan, self.telemetry.as_ref())?;
+        if let Some(handed) = &handed {
+            variables.insert(ENV_LISTEN_FD.to_owned(), LISTEN_FD.to_string());
+            if handed.ingress.is_some() {
+                variables.insert(ENV_INGRESS_FD.to_owned(), INGRESS_FD.to_string());
+            }
+        }
 
         fs::create_dir_all(&self.console_dir).map_err(|source| LaunchError::Io {
             what: format!("creating {}", self.console_dir.display()),
@@ -164,6 +323,17 @@ impl Launcher for ProcessLauncher {
                 });
             }
         }
+        if let Some(handed) = &handed {
+            let sources = [
+                Some(handed.listen.as_raw_fd()),
+                handed.ingress.as_ref().map(AsRawFd::as_raw_fd),
+            ];
+            // SAFETY: `place_handed` calls only `fcntl`, `dup2` and `close`, async-signal-safe
+            // system calls, and allocates nothing; `handed` outlives the spawn.
+            unsafe {
+                command.pre_exec(move || place_handed(sources));
+            }
+        }
         for (name, _) in std::env::vars_os() {
             if name.to_string_lossy().starts_with("SPINDLE_") {
                 command.env_remove(name);
@@ -171,7 +341,10 @@ impl Launcher for ProcessLauncher {
         }
         command.envs(variables);
         let started = Instant::now();
-        let child = match command.spawn() {
+        let spawned = command.spawn();
+        // The child holds its own copies now; the launcher's close here, spawned or not.
+        drop(handed);
+        let child = match spawned {
             Ok(child) => child,
             Err(source) => {
                 let _ = fs::remove_file(&partial);

@@ -421,6 +421,31 @@ impl Listener {
         Self::serve(loopback(port), surface, Some(token.to_owned()), None)
     }
 
+    /// As [`Listener::bind_guarded`], serving `socket`, a listener already bound on a loopback
+    /// address, such as one a launcher handed the process: every request checked against the
+    /// socket's port and `token` the same way.
+    ///
+    /// # Errors
+    /// [`io::ErrorKind::InvalidInput`] when the socket is not bound on a loopback address;
+    /// otherwise as [`Listener::bind`], but for the bind.
+    pub fn serve_guarded(
+        socket: std::net::TcpListener,
+        surface: Surface,
+        token: &str,
+    ) -> io::Result<Self> {
+        let address = socket.local_addr()?;
+        if !address.ip().is_loopback() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{address} is not a loopback address, and a guarded ingress serves loopback only"
+                ),
+            ));
+        }
+        Self::refuse_without_secret(address, &surface)?;
+        Self::serve_socket(socket, surface, Some(token.to_owned()), None, None)
+    }
+
     /// As [`Listener::bind`], every read answered beside the host's thread through the host's
     /// `reader` ([`spindle_host::Host::reader`]), each on a thread of its own, so a read waits
     /// neither for a command, a binding or a tick the host's thread runs nor for another read.
@@ -562,6 +587,13 @@ impl Listener {
         reader: Option<Reader>,
         tls: Option<tokio_rustls::TlsAcceptor>,
     ) -> io::Result<Self> {
+        Self::refuse_without_secret(address, &surface)?;
+        let socket = std::net::TcpListener::bind(address)?;
+        Self::serve_socket(socket, surface, token, reader, tls)
+    }
+
+    /// Refuses, before anything is bound, a surface that requires the proxy's secret and has none.
+    fn refuse_without_secret(address: SocketAddr, surface: &Surface) -> io::Result<()> {
         if surface.secret_required() && surface.caller_secret().is_none() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -571,7 +603,17 @@ impl Listener {
                 ),
             ));
         }
-        let socket = std::net::TcpListener::bind(address)?;
+        Ok(())
+    }
+
+    /// [`Listener::serve_over`] on `socket`, already bound.
+    fn serve_socket(
+        socket: std::net::TcpListener,
+        surface: Surface,
+        token: Option<String>,
+        reader: Option<Reader>,
+        tls: Option<tokio_rustls::TlsAcceptor>,
+    ) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
         let address = socket.local_addr()?;
         let guard = token.map(|token| Guard {

@@ -13,7 +13,11 @@
 //! reached over the network (one that requires `ingress.network`) is given a loopback address for
 //! its ingress as the setting [`INGRESS_SETTING`], and a token for it, one per deployment, as
 //! [`INGRESS_TOKEN_SETTING`]: the ingress refuses a request without it or with a foreign `Host`,
-//! and the view proxy sends it.
+//! and the view proxy sends it. The control process binds each of these addresses itself and holds
+//! the listener until the instance is launched, then hands it over
+//! ([`spindle_target::ProcessLauncher::hand`]), so no other process can take the address in
+//! between; an instance that is not run has its listeners closed, so a peer given the address is
+//! refused at once.
 //!
 //! # Collect
 //!
