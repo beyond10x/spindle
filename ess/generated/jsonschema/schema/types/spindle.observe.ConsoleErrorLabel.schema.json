@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.ConsoleErrorLabel.schema.json",
+  "$ref": "#/$defs/spindle.observe.ConsoleErrorLabel",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:5b5feb4b6ff383ede7615e7e6b122bb48d35ee391c11a85e376752a15952e587",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.ConsoleErrorLabel": {
+      "title": "ConsoleErrorLabel",
+      "description": "The labels an error rule counts by: those whose values `spindle.observe` enumerates. `status_class`: `spindle.observe.StatusClass`. `result`: `spindle.observe.ViewReadResult`.",
+      "x-ess-name": "spindle.observe.ConsoleErrorLabel",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "status_class",
+        "result"
+      ]
+    }
+  }
+}

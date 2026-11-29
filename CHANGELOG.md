@@ -22,6 +22,20 @@ are Spindle's releases.
   --component` and `play --component` share one tick driver, `crates/spindle-cli/src/ticks.rs`
   (`story:periodic-bindings-in-run`).
 
+- `spindle.observe.ConsolePages`, the observability console's sources and pages, declared before
+  the console is built: `ConsoleSource` (one Prometheus URL, one or more model URLs), `ConsolePage`
+  of a `ConsolePageKind` (`system`, `domain`, `component`, `command`, `view`, `event`, `external`,
+  `store`, `request`), each with its measures, chosen from `MetricFamilies` by level, kind, unit
+  and labels through `ConsoleLatencyRule` and `ConsoleErrorRule`, never by a family name. An error
+  rule's values are typed by its label's enum: `status_classes` (`StatusClass`) or `results`
+  (`ViewReadResult`, the values of the `result` label of `spindle_view_reads_total`), so the
+  schema refuses a value the label does not enumerate. Generated into the JSON Schema,
+  `spindle-observe-api` and `ui/src/api/generated`. The fixtures
+  `ess/fixtures/observe/console/rally-pages.json` and `served-review-pages.json` are derived from
+  the IR and `families.json` by a test that fails on a stale one (`SPINDLE_RECORD=1` writes them
+  again) and whose node pages are checked against the nodes the topology's own builder answers
+  (`story:console-pages-specified`).
+
 ## [0.39.0] - 2026-11-29
 
 ### Added
