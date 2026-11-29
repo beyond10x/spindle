@@ -466,6 +466,110 @@ fn the_blocks_stop_at_their_deadline() {
     );
 }
 
+/// The deadline of [`adversary_w43_u3_no_block_begins_after_a_switch_taken_past_the_deadline`],
+/// which [`held_to_the_deadline`] holds the thread beside until.
+static HELD_UNTIL: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+/// Whether a read of [`held_to_the_deadline`] began before its deadline.
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// When each command of [`noted`] began and ended, in the order they ran.
+static NOTED: std::sync::Mutex<Vec<(Instant, Instant)>> = std::sync::Mutex::new(Vec::new());
+
+/// [`submit`], noting in [`NOTED`] when it began and ended: what the test reads of a block,
+/// apart from what `joins` records of it. It waits for nothing, so that the first reading block
+/// begins long before the deadline on a loaded runner too (with 50 ms a command and a deadline
+/// of 1 s, 277 of 640 copies pinned 128 at a time to one core began none before it).
+fn noted(host: &mut Host, command: &str, input: Value) -> Duration {
+    let began = Instant::now();
+    submit(host, command, input);
+    let ended = Instant::now();
+    NOTED.lock().expect("the notes").push((began, ended));
+    ended - began
+}
+
+/// [`read_members`], then spinning until [`HELD_UNTIL`]: the thread beside takes its next
+/// switch within microseconds after the deadline, while the writer sleeps in its switch wait.
+fn held_to_the_deadline(reader: &Reader) {
+    read_members(reader);
+    let until = HELD_UNTIL
+        .lock()
+        .expect("the deadline")
+        .expect("the deadline is set");
+    if Instant::now() < until {
+        HELD.store(true, Ordering::SeqCst);
+    }
+    while Instant::now() < until {
+        std::hint::spin_loop();
+    }
+}
+
+/// Adversary, wave 43 U3: [`joins`] promises that no block starts after its deadline, "not even
+/// one whose switch the thread beside took only after it". The first reading block holds the
+/// thread beside until the deadline, so the next block's switch is taken just past it while the
+/// writer sleeps in its 200 us switch wait. The case reads when each block's first command
+/// began from the commands themselves ([`noted`]), not from the starts `joins` records and
+/// compares with the same deadline: [`the_blocks_stop_at_their_deadline`] asserts on those
+/// alone, so it stays green where `joins` drops its check of the start after the switch wait
+/// (the block runs late), records its start before that wait, or keeps running blocks it does
+/// not record.
+#[test]
+fn adversary_w43_u3_no_block_begins_after_a_switch_taken_past_the_deadline() {
+    let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state");
+    let mut host = host("memory", state.path());
+    let reader = host.reader();
+    let within = Duration::from_secs(2);
+    let started = Instant::now();
+    let deadline = started + within;
+    *HELD_UNTIL.lock().expect("the deadline") = Some(deadline);
+    let (idle, reading, starts) = joins(&mut host, &reader, held_to_the_deadline, noted, deadline);
+    let notes = NOTED.lock().expect("the notes").clone();
+    let firsts = notes
+        .chunks(BLOCK + 1)
+        .map(|block| block[0].0)
+        .collect::<Vec<_>>();
+    let late = firsts
+        .iter()
+        .enumerate()
+        .filter(|(_, first)| **first >= deadline)
+        .map(|(block, first)| format!("block {block} at {:?}", first.duration_since(started)))
+        .collect::<Vec<_>>();
+    assert!(
+        late.is_empty(),
+        "{} of {} blocks ran their first command at or after the deadline of {within:?}: {}; \
+         joins recorded {} starts, the last at {:?}",
+        late.len(),
+        firsts.len(),
+        late.join(", "),
+        starts.len(),
+        starts.last().map(|start| start.duration_since(started))
+    );
+    assert!(
+        HELD.load(Ordering::SeqCst),
+        "no read held the thread beside before the deadline of {within:?}: the case observed \
+         nothing"
+    );
+    assert_eq!(
+        (notes.len(), idle.len() + reading.len()),
+        (starts.len() * (BLOCK + 1), starts.len() * BLOCK),
+        "the commands that ran, and those timed, against the {} block starts joins recorded",
+        starts.len()
+    );
+    for (block, (start, first)) in starts.iter().zip(&firsts).enumerate() {
+        let before = block
+            .checked_sub(1)
+            .map_or(started, |earlier| notes[earlier * (BLOCK + 1) + BLOCK].1);
+        assert!(
+            before <= *start && *start <= *first,
+            "joins recorded block {block} as begun at {:?}, outside the wait between the block \
+             before it, ended at {:?}, and its first command at {:?}",
+            start.duration_since(started),
+            before.duration_since(started),
+            first.duration_since(started)
+        );
+    }
+}
+
 /// Too few commands in a mode fail the comparison, naming both counts, the minimum and the
 /// deadline: a case that skipped there would pass a writer that pays for the read.
 #[test]
