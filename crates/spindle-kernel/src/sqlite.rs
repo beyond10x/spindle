@@ -4442,6 +4442,93 @@ mod tests {
              {ceiling:?}"
         );
     }
+
+    /// `story:feed-turn-wait-under-long-hold`: an events read ([`LogStore::placed_after`]) reads
+    /// the feed after its wait on a turn of its own: once the write is released, every read of the
+    /// feed the stub answers, the read after the wait among them, runs with one turn in use.
+    #[cfg(feature = "postgres")]
+    #[test]
+    fn the_events_read_after_the_feed_wait_takes_a_turn_of_its_own() {
+        let (store, withheld, older, _) =
+            withholding(Duration::from_millis(50), Duration::from_secs(3));
+        let reading = withholding_reading(&store, Duration::from_secs(1));
+        let (released, read) = std::thread::scope(|scope| {
+            let read = scope.spawn(|| reading.events_after(0, usize::MAX));
+            std::thread::sleep(Duration::from_millis(150));
+            let released = std::time::Instant::now();
+            withheld.store(false, Ordering::SeqCst);
+            older.store(false, Ordering::SeqCst);
+            (released, read.join().expect("the read ends"))
+        });
+        assert!(read.is_ok(), "the read answers once released: {read:?}");
+        let after: Vec<Asked> = store
+            .log
+            .asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|asked| asked.question == Question::Feed && asked.started >= released)
+            .cloned()
+            .collect();
+        assert!(
+            after.len() >= 2,
+            "the feed was asked once it answered the write and read after it: {after:?}"
+        );
+        for question in &after {
+            assert_eq!(
+                question.in_use,
+                Some(1),
+                "a read of the feed after the wait ran on no turn of its own: {question:?}"
+            );
+        }
+    }
+
+    /// `story:feed-turn-wait-under-long-hold`: a feed read waiting in line for the turn of a
+    /// question of its feed wait leaves once its stop flag is set, within a look at the flag
+    /// (`STOP_LOOK`), not at its turn wait.
+    #[cfg(feature = "postgres")]
+    #[test]
+    fn a_stopped_read_in_line_for_a_questions_turn_leaves_within_its_stop_look() {
+        let (store, _withheld, _older, _) =
+            withholding(Duration::from_millis(50), Duration::from_secs(3));
+        let wait = Duration::from_secs(1);
+        let reading = withholding_reading(&store, wait);
+        let held = reading
+            .turns
+            .take()
+            .expect("another reader holds the only turn");
+        let stop = AtomicBool::new(false);
+        let (stopped, answered, returned) = std::thread::scope(|scope| {
+            let read = scope.spawn(|| {
+                let answered = reading.events_head_unless_stopped(&stop);
+                (answered, std::time::Instant::now())
+            });
+            std::thread::sleep(Duration::from_millis(100));
+            let stopped = std::time::Instant::now();
+            stop.store(true, Ordering::SeqCst);
+            let (answered, returned) = read.join().expect("the read ends");
+            (stopped, answered, returned)
+        });
+        drop(held);
+        assert!(
+            matches!(answered, Ok(None)),
+            "the read stopped in line is given up: {answered:?}"
+        );
+        let took = returned.saturating_duration_since(stopped);
+        assert!(
+            took < Duration::from_millis(200),
+            "the read left {took:?} after its stop, its turn wait {wait:?}"
+        );
+        assert!(
+            store
+                .log
+                .asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty(),
+            "the read asked the stub a question without a turn"
+        );
+    }
 }
 
 #[cfg(all(test, feature = "postgres"))]
