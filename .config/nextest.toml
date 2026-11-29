@@ -39,6 +39,7 @@ priority = -10
 path = "junit.xml"
 
 [profile.macos]
+test-threads = "num-cpus"
 default-filter = """
 package(=spindle-spec) | package(=spindle-capability) | package(=spindle-kernel) | package(=spindle-timer)
 | package(=spindle-channel) | package(=spindle-telemetry) | package(=spindle-host) | package(=spindle-conformance)

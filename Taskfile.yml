@@ -219,9 +219,9 @@ tasks:
       - sh scripts/each-test-within.sh 15 target/nextest/postgres/junit.xml
 
   check:macos:
-    desc: CI's macOS job's test lanes, the tests the default-filter of .config/nextest.toml's macos profile selects (the in-process packages, spindle-cli's admit, conform, run and replay cases and the off-Linux refusals of spindle-qemu and spindle-firecracker), each killed at 60 s by the default profile; the run after the build ends within 120 s and prints its ten slowest tests
+    desc: CI's macOS job's test lanes, built for the eleven packages the four cargo test lines built, the tests the default-filter of .config/nextest.toml's macos profile selects (the in-process packages, spindle-cli's admit, conform, run and replay cases and the off-Linux refusals of spindle-qemu and spindle-firecracker) on as many threads as the runner has cores, each killed at 60 s by the default profile; the run after the build ends within 120 s and prints its ten slowest tests
     vars:
-      NEXTEST: cargo nextest run --locked --profile macos
+      NEXTEST: cargo nextest run --locked --profile macos -p spindle-spec -p spindle-capability -p spindle-kernel -p spindle-timer -p spindle-channel -p spindle-telemetry -p spindle-host -p spindle-conformance -p spindle-cli -p spindle-qemu -p spindle-firecracker
     cmds:
       - '{{.NEXTEST}} --no-run'
       - defer: { task: test:slowest, vars: { NEXTEST_PROFILE: macos } }

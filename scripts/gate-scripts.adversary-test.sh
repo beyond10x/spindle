@@ -247,6 +247,23 @@ awk '/^\[/{section=$0} /slow-timeout/{print section " " $0}' "$nextest_toml" >"$
 
 # --- check:macos and CI's macOS job (story:macos-lanes-within-budget) ---------------------------
 
+# The macOS job's lanes are the four cargo test lines it ran before: the packages they built and
+# the tests they selected, as the NEXTEST line of check:macos and the macos profile's default-filter.
+macos_nextest='cargo nextest run --locked --profile macos -p spindle-spec -p spindle-capability -p spindle-kernel -p spindle-timer -p spindle-channel -p spindle-telemetry -p spindle-host -p spindle-conformance -p spindle-cli -p spindle-qemu -p spindle-firecracker'
+macos_filter='package(=spindle-spec) | package(=spindle-capability) | package(=spindle-kernel) | package(=spindle-timer) | package(=spindle-channel) | package(=spindle-telemetry) | package(=spindle-host) | package(=spindle-conformance) | (binary_id(=spindle-cli::spindle-cli) & (test(~admit::) | test(~conform::) | test(~run::) | test(~replay::))) | (binary_id(=spindle-qemu::spindle-qemu) & test(~off_linux::)) | (binary_id(=spindle-firecracker::spindle-firecracker) & test(~off_linux::))'
+
+# macos_install_checked <job> <VAR>: a step of the job pins <VAR>_SHA256 and checks its download
+# with shasum -a 256 --check --strict on that variable, before the step that runs task check:macos.
+macos_install_checked() {
+    printf '%s\n' "$1" | awk -v var="$2" '
+        function flush() { if (pinned && checked) good = 1; pinned = 0; checked = 0 }
+        /^      - / { flush() }
+        $0 ~ ("^ +" var "_SHA256: *[0-9a-f]+$") { pinned = 1 }
+        index($0, "echo \"$" var "_SHA256  $RUNNER_TEMP/") && / \| shasum -a 256 --check --strict$/ { checked = 1 }
+        /^ +run: task check:macos$/ { if (good) ok = 1 }
+        END { exit !ok }'
+}
+
 # Prints one line per rule a copy of ci.yml, Taskfile.yml and .config/nextest.toml breaks, each
 # opening with the rule's tag, and exits 1 on any.
 macos_faults() {
@@ -258,45 +275,72 @@ macos_faults() {
         echo "job: ci.yml has no macos job"
         m_bad=1
     fi
-    if printf '%s\n' "$m_job" | grep -q -E '(^|[^a-z-])cargo test( |$)'; then
+    # cargo test, its built-in alias t, and either after cargo's own options or a +toolchain.
+    if printf '%s\n' "$m_job" | grep -q -E '(^|[^A-Za-z0-9_-])cargo( +[-+][^ ]*)* +(test|t)( |$)'; then
         echo "cargo-test: ci.yml's macOS job runs cargo test, outside the 60 s kill and the 120 s bound"
         m_bad=1
     fi
-    if ! printf '%s\n' "$m_job" | grep -q -x -E ' +run: task check:macos'; then
-        echo "task: ci.yml's macOS job has no step that runs task check:macos alone"
+    # The test step: a name, the paths class as its only condition and task check:macos, nothing else.
+    m_step=$(printf '%s\n' "$m_job" | awk '
+        /^      - / { if (hit) printf "%s", step; step = ""; hit = 0 }
+        { step = step $0 "\n" }
+        /^ +run: task check:macos$/ { hit = 1 }
+        END { if (hit) printf "%s", step }')
+    m_extra=$(printf '%s\n' "$m_step" | grep -v -E -x "|      - name: [^ ].*|        if: steps\.paths\.outputs\.class == 'code'|        run: task check:macos" || true)
+    if [ -z "$m_step" ] || [ "$(printf '%s\n' "$m_step" | grep -c -x '        run: task check:macos')" -ne 1 ] || [ -n "$m_extra" ]; then
+        echo "task: ci.yml's macOS job has no one step that runs task check:macos alone under the paths class: [$(printf '%s' "$m_extra" | tr '\n' ';')]"
         m_bad=1
     fi
-    if ! printf '%s\n' "$m_job" | awk '/^ *NEXTEST_SHA256:/{pinned=1} /^ +run: task check:macos$/{if (pinned) ok=1} END{exit !ok}'; then
-        echo "install-nextest: ci.yml's macOS job does not install cargo-nextest by its digest before task check:macos"
+    # The job goes on after no failure, runs on no condition of its own and sets no nextest variable.
+    m_vars=$(printf '%s\n' "$m_job" | grep -o 'NEXTEST_[A-Z0-9_]*' | sort -u | grep -v -x -e NEXTEST_VERSION -e NEXTEST_SHA256 || true)
+    if printf '%s\n' "$m_job" | grep -q -E '^ *continue-on-error:|^    if:' || [ -n "$m_vars" ]; then
+        echo "task: ci.yml's macOS job has continue-on-error, a job-level if: or the nextest variable(s) [$(echo $m_vars)]"
         m_bad=1
     fi
-    if ! printf '%s\n' "$m_job" | awk '/^ *TASK_SHA256:/{pinned=1} /^ +run: task check:macos$/{if (pinned) ok=1} END{exit !ok}'; then
-        echo "install-task: ci.yml's macOS job does not install go-task by its digest before task check:macos"
+    if ! macos_install_checked "$m_job" NEXTEST; then
+        echo "install-nextest: ci.yml's macOS job does not install cargo-nextest checked by shasum against NEXTEST_SHA256 before task check:macos"
         m_bad=1
     fi
-    if ! printf '%s\n' "$m_task" | grep -q -E '^ +NEXTEST: cargo nextest run .*--profile macos( |$)'; then
-        echo "nextest: check:macos does not run cargo nextest under the macos profile as {{.NEXTEST}}"
+    if ! macos_install_checked "$m_job" TASK; then
+        echo "install-task: ci.yml's macOS job does not install go-task checked by shasum against TASK_SHA256 before task check:macos"
         m_bad=1
     fi
-    if ! printf '%s\n' "$m_task" | awk '/^ +- .*\{\{\.NEXTEST\}\} --no-run/{built=1} /^ +- .*sh scripts\/within.sh 120 \{\{\.NEXTEST\}\}/{if (built) ok=1} END{exit !ok}'; then
+    if [ "$(printf '%s\n' "$m_task" | grep -c -x -F "      NEXTEST: $macos_nextest")" -ne 1 ]; then
+        echo "nextest: check:macos's NEXTEST is not '$macos_nextest'"
+        m_bad=1
+    fi
+    if ! printf '%s\n' "$m_task" | awk '$0 == "      - '\''{{.NEXTEST}} --no-run'\''" {built=1} $0 == "      - sh scripts/within.sh 120 {{.NEXTEST}}" {if (built) ok=1} END{exit !ok}'; then
         echo "no-run: check:macos does not build with {{.NEXTEST}} --no-run before its run under within.sh 120"
         m_bad=1
     fi
-    m_runs=$(printf '%s\n' "$m_task" | grep -E '^ +- ' | grep -E '\{\{\.NEXTEST\}\}|cargo nextest|cargo test' | grep -v -e '--no-run' || true)
-    if [ -z "$m_runs" ] || printf '%s\n' "$m_runs" | grep -v -q -E "^ +- ['\"]?sh scripts/within.sh 120 \{\{\.NEXTEST\}\}(['\" ]|$)"; then
-        echo "within: check:macos runs its tests outside sh scripts/within.sh 120 {{.NEXTEST}}: [$(printf '%s' "$m_runs" | tr '\n' ';')]"
+    # Every run is 'sh scripts/within.sh 120 {{.NEXTEST}}' to the end of its line, and the task has no
+    # key but desc, vars (NEXTEST alone) and cmds: no ignore_error, platforms, status or sources.
+    m_runs=$(printf '%s\n' "$m_task" | grep -E '^ +- ' | grep -E '\{\{\.NEXTEST\}\}|cargo nextest|cargo test' | grep -v -x -F "      - '{{.NEXTEST}} --no-run'" || true)
+    m_keys=$(printf '%s\n' "$m_task" | grep -E '^    [^ #-]|^      [^ #-]|ignore_error' | grep -v -x -E '    (desc: .*|vars:|cmds:)|      NEXTEST: .*' || true)
+    if [ -z "$m_runs" ] || printf '%s\n' "$m_runs" | grep -v -q -x -F '      - sh scripts/within.sh 120 {{.NEXTEST}}' || [ -n "$m_keys" ]; then
+        echo "within: check:macos runs its tests outside sh scripts/within.sh 120 {{.NEXTEST}} or carries a key that lifts it: [$(printf '%s\n%s' "$m_runs" "$m_keys" | tr '\n' ';')]"
         m_bad=1
     fi
     if ! printf '%s\n' "$m_task" | grep -q -F 'defer: { task: test:slowest, vars: { NEXTEST_PROFILE: macos } }'; then
         echo "slowest: check:macos does not print the ten slowest tests of the macos profile"
         m_bad=1
     fi
-    if ! printf '%s\n' "$m_profile" | grep -q -E '^default-filter *='; then
-        echo "filter: .config/nextest.toml has no [profile.macos] with a default-filter"
+    m_filter=$(printf '%s\n' "$m_profile" | awk '
+        !on && /^default-filter *= *"""/ { on = 1; sub(/^default-filter *= *"""/, "") }
+        on { if (index($0, "\"\"\"")) { sub(/""".*/, ""); print; exit } print; next }
+        /^default-filter *= *"/ { sub(/^default-filter *= *"/, ""); sub(/"[^"]*$/, ""); print; exit }' |
+        tr -s ' \n\t' '   ' | sed 's/^ //; s/ $//')
+    if [ "$m_filter" != "$macos_filter" ]; then
+        echo "filter: [profile.macos]'s default-filter is not the four cargo test lines' selection: [$m_filter]"
         m_bad=1
     fi
     if printf '%s\n' "$m_profile" | grep -q -E '^ *slow-timeout'; then
         echo "slow-timeout: [profile.macos] sets a slow-timeout of its own over the default profile's 60 s kill"
+        m_bad=1
+    fi
+    if [ "$(printf '%s\n' "$m_profile" | grep -c -E '^ *test-threads')" -ne 1 ] ||
+        ! printf '%s\n' "$m_profile" | grep -q -x -E 'test-threads *= *"num-cpus"'; then
+        echo "threads: [profile.macos] does not run test-threads = \"num-cpus\", the runner's cores"
         m_bad=1
     fi
     if ! m_digests=$(nextest_digest_faults "$1"); then
@@ -375,6 +419,14 @@ expect_macos_fault digest "the macOS archive is pinned with two digests" "$mac/c
 cases=$((cases + 1))
 m_got=$(nextest_digest_faults "$mac/ci-same-digest.yml") || fail "one digest pinned twice for the macOS archive is a fault: $m_got"
 
+# [profile.macos] runs the default profile's 8 threads on the 3-core runner.
+sed '/^test-threads = "num-cpus"$/d' "$mac/nextest.toml" >"$mac/nextest-eight-threads.toml"
+expect_macos_fault threads "[profile.macos] sets no test-threads" "$mac/ci.yml" "$mac/Taskfile.yml" "$mac/nextest-eight-threads.toml"
+
+# The macOS job sets a nextest variable that changes the profile or the threads of the run.
+sed 's/^  macos:$/&\n    env:\n      NEXTEST_PROFILE: default/' "$mac/ci.yml" >"$mac/ci-nextest-env.yml"
+expect_macos_fault task "the macOS job sets NEXTEST_PROFILE" "$mac/ci-nextest-env.yml" "$mac/Taskfile.yml" "$mac/nextest.toml"
+
 # Adversary, wave 47 U1: copies that lift a bound or change the test set while every line the
 # rules above read stays in place. Each must fail the check:macos rules.
 
@@ -416,7 +468,7 @@ expect_macos_fault filter "the default-filter drops package(=spindle-host)" \
     "$mac/ci.yml" "$mac/Taskfile.yml" "$mac/nextest-no-host.toml"
 
 # A7: check:macos runs past the default-filter, so the macOS job runs every test of the workspace.
-sed '/^  check:macos:$/,/^  [^ #]/s/^\( *NEXTEST: cargo nextest run --locked --profile macos\)$/\1 --ignore-default-filter/' \
+sed '/^  check:macos:$/,/^  [^ #]/s/^\( *NEXTEST: cargo nextest run --locked --profile macos.*\)$/\1 --ignore-default-filter/' \
     "$mac/Taskfile.yml" >"$mac/Taskfile-no-filter.yml"
 expect_macos_fault nextest "check:macos runs nextest with --ignore-default-filter" \
     "$mac/ci.yml" "$mac/Taskfile-no-filter.yml" "$mac/nextest.toml"
