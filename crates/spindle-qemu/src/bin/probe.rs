@@ -1,6 +1,6 @@
 //! `spindle-qemu-probe`: a guest-side probe of a microVM's network and resources.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -168,12 +168,85 @@ fn call(address: SocketAddr, message: &str, within: Duration) -> Result<(), Stri
         .set_read_timeout(Some(EXCHANGE))
         .map_err(|error| format!("read timeout: {error}"))?;
     writeln!(&stream, "{message}").map_err(|error| format!("write: {error}"))?;
+    let mut reader = BufReader::new(&stream);
     let mut reply = String::new();
-    BufReader::new(&stream)
+    reader
         .read_line(&mut reply)
         .map_err(|error| format!("read: {error}"))?;
     println!("reply: {}", reply.trim());
+    // The guest powers off once this probe exits. The server's kernel may not have the
+    // acknowledgement of its reply yet, and the serving probe fails if it does not get it. So read
+    // to the server's end of stream, send this side's, and wait until the server acknowledges
+    // it: that segment carries the acknowledgement of the reply. The reply is in hand, so how
+    // the close ended is printed and the call ends OK either way.
+    match end_exchange(&stream, reader) {
+        Ok(()) => println!("end of stream acknowledged"),
+        Err(reason) => println!("end of stream not acknowledged: {reason}"),
+    }
     Ok(())
+}
+
+/// Reads `reader` to the server's end of stream, shuts down this side's write side and waits,
+/// at most `LINGER`, until the server has acknowledged this side's end of stream.
+fn end_exchange(stream: &TcpStream, mut reader: BufReader<&TcpStream>) -> Result<(), String> {
+    let deadline = Instant::now() + EXCHANGE;
+    let late = || format!("the server's end of stream did not arrive within {EXCHANGE:?}");
+    let mut buffer = [0; 512];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                return Err(late());
+            }
+            Err(error) => {
+                return Err(format!(
+                    "the server's end of stream did not arrive: {error}"
+                ));
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(late());
+        }
+    }
+    stream
+        .shutdown(Shutdown::Write)
+        .map_err(|error| format!("shutdown: {error}"))?;
+    match close_acknowledged(|| unacknowledged(stream), LINGER)? {
+        Wait::Acknowledged => Ok(()),
+        Wait::Unacknowledged(bytes) => Err(format!(
+            "the acknowledgement did not arrive within {LINGER:?}, {bytes} bytes unacknowledged"
+        )),
+    }
+}
+
+/// How a wait for the peer to acknowledge what this side sent ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Wait {
+    /// The send queue reached 0.
+    Acknowledged,
+    /// The bytes still unacknowledged once the linger had passed.
+    Unacknowledged(usize),
+}
+
+/// Polls `queued`, a reader of the bytes the peer has not acknowledged yet, until it returns 0
+/// or `linger` has passed; a failed read ends the wait with its error.
+fn close_acknowledged(
+    mut queued: impl FnMut() -> Result<usize, String>,
+    linger: Duration,
+) -> Result<Wait, String> {
+    let deadline = Instant::now() + linger;
+    loop {
+        let unacknowledged = queued()?;
+        if unacknowledged == 0 {
+            return Ok(Wait::Acknowledged);
+        }
+        if Instant::now() >= deadline {
+            return Ok(Wait::Unacknowledged(unacknowledged));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn facts() -> Result<(), String> {
@@ -245,4 +318,62 @@ fn telemetry(frames: u64, within: Duration) -> Result<(), String> {
     std::thread::sleep(Duration::from_secs(1));
     sender.stop();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::{Wait, close_acknowledged};
+
+    #[test]
+    fn close_acknowledged_waits_until_the_queue_is_empty() {
+        let mut queue = [21, 21, 0].into_iter();
+        let mut polls = 0;
+        let wait = close_acknowledged(
+            || {
+                polls += 1;
+                Ok(queue.next().unwrap_or_default())
+            },
+            Duration::from_secs(5),
+        );
+        assert_eq!(wait, Ok(Wait::Acknowledged));
+        assert_eq!(polls, 3, "the send queue was read {polls} times, not 3");
+    }
+
+    #[test]
+    fn close_acknowledged_gives_up_after_linger() {
+        let linger = Duration::from_millis(200);
+        let started = Instant::now();
+        let wait = close_acknowledged(|| Ok(21), linger);
+        let waited = started.elapsed();
+        assert_eq!(wait, Ok(Wait::Unacknowledged(21)));
+        assert!(
+            waited >= linger && waited <= Duration::from_secs(1),
+            "the wait ended after {waited:?}, linger {linger:?}"
+        );
+    }
+
+    #[test]
+    fn close_acknowledged_reports_a_failed_read() {
+        let mut polls = 0;
+        let started = Instant::now();
+        let wait = close_acknowledged(
+            || {
+                polls += 1;
+                Err("SIOCOUTQ: Bad file descriptor".to_owned())
+            },
+            Duration::from_secs(5),
+        );
+        let waited = started.elapsed();
+        assert_eq!(wait, Err("SIOCOUTQ: Bad file descriptor".to_owned()));
+        assert_eq!(
+            polls, 1,
+            "the send queue was read {polls} times after it failed"
+        );
+        assert!(
+            waited < Duration::from_millis(100),
+            "the wait ended {waited:?} after a failed read"
+        );
+    }
 }

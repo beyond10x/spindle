@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T10:03:21Z",
+  "actor": "human:operator",
+  "artifact": "story:view-read-families",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w42-viewreads at 791406ea7: the view read cases red on the base, green after; the adversary's play counters case red, then green with Host::view_uncounted; spindle-telemetry 38, spindle-host 304, spindle-ingress 294, spindle-cli observe 40 passed; wasm lint exit 0; 25 families. Gate on wave/42 at c07f5cd05: task check exit 0, nextest 2393 passed in 48.8 s; PostgreSQL lane 221 passed in 58.5 s, slowest 11.5 s; check:vm 75 of 75 in 19.0 s, the 24 Firecracker cases on the pinned v1.18.0."
+  }
+}

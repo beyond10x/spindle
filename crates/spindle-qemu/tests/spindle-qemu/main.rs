@@ -24,6 +24,8 @@ mod adversary_w40_u3;
 #[cfg(target_os = "linux")]
 mod adversary_w41_u1;
 #[cfg(target_os = "linux")]
+mod adversary_w43_u2;
+#[cfg(target_os = "linux")]
 mod guest_binaries;
 #[cfg(target_os = "linux")]
 mod initramfs;

@@ -8,6 +8,79 @@ are Spindle's releases.
 
 ### Added
 
+- Three histograms labelled `component`, `domain`, `kind` and `name`:
+  `spindle_binding_delivery_duration_seconds` (level `binding`), from an event's envelope leaving
+  the sender's outbox to its command having run at the receiving component, per binding;
+  `spindle_timer_tick_lag_seconds` (level `timer`), from a periodic tick's deadline to its command
+  starting, on the run's clock; and `spindle_external_answer_duration_seconds` (level `external`,
+  with `source`), how long the run took to answer an external cause, an HTTP call included, per
+  cause and source, the cause in `name` as the topology names it, `<command>/<outcome>`. A
+  binding's `domain` is that of the command it invokes. An envelope carries
+  its sending instant as the optional `sent_at_us` (microseconds since the Unix epoch, kept on a
+  redelivery), and `spindle_channel::Sender::flush` takes that instant from the host's clock; an
+  envelope without it, as from an older peer, or with one before the receiving host's start is
+  delivered and not timed, and one after the receiver's clock records 0. The catalogue gains
+  `binding.<binding>.delivery.duration_us` and `binding.<binding>.tick_lag_us`, fed by
+  `Record::Delivered` and `Record::TickLag` (`Sink::delivery`, `Sink::tick_lag`), so the control
+  process of `deploy` writes the two as well (17 families); the external answer is the served
+  run's alone. `GET /__spindle/metrics/families` lists 28 families, and the
+  `spindle.observe.MetricLabel` description counts 28. `FRAME_LIMIT`'s derivation counts 720
+  histograms and 3,500 counters (`story:binding-external-timer-durations`).
+
+### Fixed
+
+- `deploy` no longer loses an instance to a port another process takes between the control
+  process's choice of the address and the instance's bind. The control process binds each
+  instance's link listener and, for a component reached over the network, its ingress itself and
+  holds them until it launches the instance, which gets them on descriptors 3 and 4
+  (`SPINDLE_LISTEN_FD`, `SPINDLE_INGRESS_FD`; `ProcessLauncher::hand`,
+  `spindle_target::inherited_listener`); an instance not run has its listeners closed. Before
+  planning, the control process raises its soft limit on open descriptors to its hard limit, and
+  refuses a placement whose held listeners still do not fit, before binding any, naming the
+  instances, the descriptors needed and the limit (`ControlError::Descriptors`). `play
+  --component` and the control tests' fixture serve on the handed
+  listeners (`Listener::serve_guarded`) and refuse one listening elsewhere than the planned
+  address, naming the descriptor and both addresses; started by hand, without the variables, they
+  bind as before. `control::a_taken_ingress_address_fails_naming_the_exit_and_the_bind` becomes
+  `control::a_taken_ingress_address_still_answers` (`story:control-binds-instance-listeners`).
+
+## [0.37.0] - 2026-11-29
+
+### Added
+
+- The control process of `deploy` answers `GET /__spindle/metrics` with its instances' samples
+  as Prometheus text and `GET /__spindle/metrics/families` with their families, both behind its
+  token and `Host` check. It writes the 15 families a telemetry frame feeds (commands, failures,
+  command and decision durations, events, bindings, retries, timer ticks, store rows, bytes, reads
+  and appends, view reads, view read durations and rows returned), every series per command and
+  with `placement`, the placement's instance id, as its last label (not `instance`, which
+  Prometheus sets itself on every scraped series); an instance is written at the counts of its
+  frame of the highest sequence, which the control process keeps past the 15-minute window, so
+  an older frame read late lowers no count, and an instance without a frame has no series. A
+  frame's values are matched to the catalogue by name: one the catalogue lacks is skipped, as is
+  a histogram with other bounds, and a histogram with more counts than bounds is written as one
+  series, the counts past the last bound added to its `+Inf` bucket. The served run's
+  other families stay with it. `spindle_ingress::deployment_exposition` and
+  `deployment_families` write them from each instance's catalogue and frame; the
+  `MetricFamilies` and `MetricLabel` descriptions name the control process and `placement`
+  (`story:control-process-metrics`).
+
+### Fixed
+
+- The QEMU case `two_qemu_instances_reach_each_other_over_tcp` no longer fails when the calling
+  microVM powers off before the serving probe has the acknowledgement of its reply. The guest
+  test binary `spindle-qemu-probe call`, once it has the reply, reads to the server's end of
+  stream, sends its own and waits until the server acknowledges it (at most 5 s), then prints
+  `end of stream acknowledged` or the reason it was not, and ends OK either way; `serve` is
+  unchanged. No product crate changes (`story:qemu-pair-reply-acknowledged`).
+
+- The deadline case of the concurrent-reads tests checks when each block began, not the run's
+  total time, which a loaded runner overshoots (`story:concurrent-reads-deadline-case-steady`).
+
+## [0.36.0] - 2026-11-29
+
+### Added
+
 - Three metric families at level `view`, labelled `component`, `domain`, `kind` (`view`) and
   `name`: `spindle_view_reads_total`, the reads of each view by `result` (`answered`, or `refused`
   once the view was found); `spindle_view_read_duration_seconds`, how long each read took,
@@ -32,40 +105,6 @@ are Spindle's releases.
   `SPINDLE_FIRECRACKER_KERNEL` to them over any value of the caller. A failed fetch does not stop
   the test step, so the QEMU cases still run; `firecracker-fetch.sh --check` after it fails
   `task check:vm` (`story:firecracker-vm-cases-measured`).
-- The control process of `deploy` answers `GET /__spindle/metrics` with its instances' samples
-  as Prometheus text and `GET /__spindle/metrics/families` with their families, both behind its
-  token and `Host` check. It writes the 15 families a telemetry frame feeds (commands, failures,
-  command and decision durations, events, bindings, retries, timer ticks, store rows, bytes, reads
-  and appends, view reads, view read durations and rows returned), every series per command and
-  with `placement`, the placement's instance id, as its last label (not `instance`, which
-  Prometheus sets itself on every scraped series); an instance is written at the counts of its
-  frame of the highest sequence, which the control process keeps past the 15-minute window, so
-  an older frame read late lowers no count, and an instance without a frame has no series. A
-  frame's values are matched to the catalogue by name: one the catalogue lacks is skipped, as is
-  a histogram with other bounds, and a histogram with more counts than bounds is written as one
-  series, the counts past the last bound added to its `+Inf` bucket. The served run's
-  other families stay with it. `spindle_ingress::deployment_exposition` and
-  `deployment_families` write them from each instance's catalogue and frame; the
-  `MetricFamilies` and `MetricLabel` descriptions name the control process and `placement`
-  (`story:control-process-metrics`).
-- Three histograms labelled `component`, `domain`, `kind` and `name`:
-  `spindle_binding_delivery_duration_seconds` (level `binding`), from an event's envelope leaving
-  the sender's outbox to its command having run at the receiving component, per binding;
-  `spindle_timer_tick_lag_seconds` (level `timer`), from a periodic tick's deadline to its command
-  starting, on the run's clock; and `spindle_external_answer_duration_seconds` (level `external`,
-  with `source`), how long the run took to answer an external cause, an HTTP call included, per
-  cause and source, the cause in `name` as the topology names it, `<command>/<outcome>`. A
-  binding's `domain` is that of the command it invokes. An envelope carries
-  its sending instant as the optional `sent_at_us` (microseconds since the Unix epoch, kept on a
-  redelivery), and `spindle_channel::Sender::flush` takes that instant from the host's clock; an
-  envelope without it, as from an older peer, or with one before the receiving host's start is
-  delivered and not timed, and one after the receiver's clock records 0. The catalogue gains
-  `binding.<binding>.delivery.duration_us` and `binding.<binding>.tick_lag_us`, fed by
-  `Record::Delivered` and `Record::TickLag` (`Sink::delivery`, `Sink::tick_lag`), so the control
-  process of `deploy` writes the two as well (17 families); the external answer is the served
-  run's alone. `GET /__spindle/metrics/families` lists 28 families, and the
-  `spindle.observe.MetricLabel` description counts 28. `FRAME_LIMIT`'s derivation counts 720
-  histograms and 3,500 counters (`story:binding-external-timer-durations`).
 
 ### Fixed
 
@@ -79,20 +118,6 @@ are Spindle's releases.
 - The cases that run `task check:vm` with a `cargo` stub stub `sh` for
   `scripts/firecracker-fetch.sh` too, so they fetch nothing over the network
   (`story:firecracker-vm-cases-measured`).
-- `deploy` no longer loses an instance to a port another process takes between the control
-  process's choice of the address and the instance's bind. The control process binds each
-  instance's link listener and, for a component reached over the network, its ingress itself and
-  holds them until it launches the instance, which gets them on descriptors 3 and 4
-  (`SPINDLE_LISTEN_FD`, `SPINDLE_INGRESS_FD`; `ProcessLauncher::hand`,
-  `spindle_target::inherited_listener`); an instance not run has its listeners closed. Before
-  planning, the control process raises its soft limit on open descriptors to its hard limit, and
-  refuses a placement whose held listeners still do not fit, before binding any, naming the
-  instances, the descriptors needed and the limit (`ControlError::Descriptors`). `play
-  --component` and the control tests' fixture serve on the handed
-  listeners (`Listener::serve_guarded`) and refuse one listening elsewhere than the planned
-  address, naming the descriptor and both addresses; started by hand, without the variables, they
-  bind as before. `control::a_taken_ingress_address_fails_naming_the_exit_and_the_bind` becomes
-  `control::a_taken_ingress_address_still_answers` (`story:control-binds-instance-listeners`).
 
 ## [0.35.0] - 2026-11-29
 
