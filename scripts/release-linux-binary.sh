@@ -26,8 +26,9 @@
 #   release-linux-binary.sh image-answers <image> <specification> <environment>
 #       `run` in the container on 0.0.0.0, with --trusted-caller-header and a fresh
 #       --trusted-caller-secret, answers on the port published on the host's 127.0.0.1 GET
-#       /__spindle/live and GET /livez with 200 without the secret, as a Kubernetes httpGet probe
-#       asks, and GET /__spindle/seed with 403 without it and 200 with it; /__spindle/live is
+#       /__spindle/live, GET /livez and GET /readyz with 200 without the secret, as a Kubernetes
+#       httpGet probe asks, and GET /__spindle/seed with 403 without it and 200 with it; the run
+#       has no seed, so it is ready once it listens; /__spindle/live is
 #       tried RELEASE_IMAGE_ATTEMPTS times (30), a second apart, until it answers 200
 #   release-linux-binary.sh manifest-list <image@sha256:digest> [<amd64 digest> <arm64 digest>]
 #       the digest resolves to a manifest list of exactly linux/amd64 and linux/arm64, each entry
@@ -356,13 +357,16 @@ image_answers() {
     livez=$base/livez
     aliased=$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code}' "$livez") || true
     [ "$aliased" = 200 ] || refuse "$livez answered '$aliased' without the secret, not 200"
+    readyz=$base/readyz
+    readied=$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code}' "$readyz") || true
+    [ "$readied" = 200 ] || refuse "$readyz answered '$readied' without the secret, not 200"
     seed=$base/__spindle/seed
     without=$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code}' "$seed") || true
     [ "$without" = 403 ] || refuse "$seed answered '$without' without the secret, not 403"
     with=$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code}' \
         --header "@$secrets/header" "$seed") || true
     [ "$with" = 200 ] || refuse "$seed answered '$with' with the secret, not 200"
-    echo "$image: run on 0.0.0.0 answers $live and $livez 200 without the proxy secret, and $seed 403 without it and 200 with it"
+    echo "$image: run on 0.0.0.0 answers $live, $livez and $readyz 200 without the proxy secret, and $seed 403 without it and 200 with it"
 }
 
 manifest_list() {

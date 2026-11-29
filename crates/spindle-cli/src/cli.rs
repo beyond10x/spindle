@@ -157,8 +157,9 @@ pub enum Command {
     /// stdin, unless `--stdin` is given; only `http-loopback` is served, and any other binding exits 1 before listening. Prints
     /// `{"listening": "<address>", "components": [...]}` once listening and serves until SIGINT
     /// or SIGTERM (exit 130 or 143), or until a seed that rejected an entry ends (exit 1,
-    /// `--seed`). On the signal `GET /__spindle/ready` answers `503` and every request that
-    /// arrives is answered `503` at once; the request under way finishes, and those already
+    /// `--seed`). On the signal `GET /__spindle/ready` and `GET /readyz` answer `503` and every
+    /// other request that arrives outside `/__spindle/` and the probes' aliases `/livez` and
+    /// `/readyz` is answered `503` at once; the request under way finishes, and those already
     /// waiting are answered in arrival order for up to `--drain` seconds. A read of the events or
     /// a history beside it that completes is answered normally; one still waiting for the store,
     /// for its feed or its turn, is cut off and answered `503`. Then, as when the seed
@@ -172,7 +173,8 @@ pub enum Command {
     /// has done neither, with or without `--observe`. On a store kept in PostgreSQL with the
     /// setting `database_lease` a run that finds another process holding the lease of a
     /// component's tables stands by: it prints its listening line, answers `GET /__spindle/live`
-    /// `200`, `GET /__spindle/ready` `503` with `"standby": true` and every other request `503`,
+    /// `200`, `GET /__spindle/ready` `503` with `"standby": true` (`/livez` and `/readyz` as
+    /// those two) and every other request `503`,
     /// writes nothing, and serves once it takes every lease; a run whose lease another process
     /// took exits 1. The lease takes one connection of the serving role beyond components x
     /// `database_pool`. Without `database_lease` it takes no lease, and two runs on one store
@@ -537,8 +539,9 @@ pub enum Command {
         /// `run` serves HTTP.
         #[arg(long, value_name = "FILE", conflicts_with = "scenario")]
         caller_token: Option<PathBuf>,
-        /// Record every request the listener answers outside `/__spindle/`, timed from its head
-        /// read to its answer handed back, and answer `GET /__spindle/requests` with a
+        /// Record every request the listener answers outside `/__spindle/`, but the probes'
+        /// aliases `/livez` and `/readyz`, which are neither recorded nor counted, timed from its
+        /// head read to its answer handed back, and answer `GET /__spindle/requests` with a
         /// `spindle-requests/1` log: the totals per class since start (`served`, `refused`,
         /// `not-granted`, `not-served`, `failed`, `unrouted`) and the last records, newest first;
         /// `?class=<class>`, repeatable, keeps only those classes; answer `GET /__spindle/metrics`
@@ -550,9 +553,9 @@ pub enum Command {
         /// log; a `POST /api/reset` keeps every count and the log. Without it every path under
         /// `/__spindle/` answers `404` but `GET /__spindle/seed`, `GET /__spindle/ready` and
         /// `GET /__spindle/live`, which every served run answers (`--seed`, `--drain`); with it or
-        /// without, a binding route under that prefix exits 1 before listening. The listening line
-        /// is the same either way. Only where `run`
-        /// serves HTTP.
+        /// without, a binding route under that prefix, or at `/livez` or `/readyz`, which answer
+        /// as `GET /__spindle/live` and `GET /__spindle/ready`, exits 1 before listening. The
+        /// listening line is the same either way. Only where `run` serves HTTP.
         #[arg(long, conflicts_with = "scenario")]
         observe: bool,
         /// How many request records `--observe` keeps, from 1 to 10000; the oldest is dropped
@@ -646,8 +649,10 @@ pub enum Command {
         /// How many seconds a served run goes on answering, after SIGINT or SIGTERM, the requests
         /// already waiting for it, in arrival order, counted from when the request under way, if
         /// any, has finished; `0` answers none of them. From the signal on, `GET
-        /// /__spindle/ready` answers `503` and every request that arrives outside `/__spindle/` is
-        /// answered `503` at once, the probes there answering as always; the request under way always finishes, and so does one taken within the bound,
+        /// /__spindle/ready` answers `503` and every request that arrives outside `/__spindle/`,
+        /// but the probes' aliases `/livez` and `/readyz`, is answered `503` at once, the probes
+        /// and their aliases answering as always (`/readyz` `503` as `/__spindle/ready`); the
+        /// request under way always finishes, and so does one taken within the bound,
         /// but a `POST /api/reset`, answered `503` with nothing emptied. A bound too large for the
         /// clock sets none: the drain ends once no request is waiting. Each request still waiting
         /// once the bound has passed is answered `503`, then the run exits 130 or 143, within
@@ -667,8 +672,8 @@ pub enum Command {
         /// idle or stalled one holds its place for at most that long. A body that pauses for
         /// longer than 10 s, or takes over 10 s in all, is refused `408`. When the run stops,
         /// each connection still waiting at the cap is taken and its request answered as during
-        /// the drain: `503` outside `/__spindle/`, the probes there as always. Only where `run`
-        /// serves HTTP.
+        /// the drain: `503` outside `/__spindle/` but at the probes' aliases `/livez` and
+        /// `/readyz`, the probes and their aliases as always. Only where `run` serves HTTP.
         #[arg(
             long,
             value_name = "COUNT",
