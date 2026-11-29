@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:binding-external-timer-durations
 kind: story
-status: active
+status: implemented
 title: An observed run times binding delivery, external answers and tick lag
 relations:
 - serves: vision:spindle
@@ -112,10 +112,11 @@ scope:
   path: ui/src/api/generated/types.ts
 - confidence: cited
   path: website/docs/concepts/observe.md
-revision: 10
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T10:52:44Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-29T10:52:45Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":8}}}
+- {from: "active", to: "implemented", at: "2026-11-29T15:22:10Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"test_result":2,"review_outcome":9}}}
 ---
 # An observed run times binding delivery, external answers and tick lag
 

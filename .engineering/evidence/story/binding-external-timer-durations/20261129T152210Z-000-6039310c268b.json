@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T15:22:10Z",
+  "actor": "human:operator",
+  "artifact": "story:binding-external-timer-durations",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46277039621 (PR 131 Gate, PostgreSQL, macOS green on b65682dba8770bca40b3b7f76c36a6af7a4f581a; merged 0c0f09ce31bf516d034cdbc06df033ac0239e9e3)"
+  }
+}

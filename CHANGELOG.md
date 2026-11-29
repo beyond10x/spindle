@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-11-29
+
 ### Added
 
 - Three histograms labelled `component`, `domain`, `kind` and `name`:
