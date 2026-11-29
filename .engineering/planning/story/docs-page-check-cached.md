@@ -1,0 +1,76 @@
+---
+format: aep.planning-md/3
+id: story:docs-page-check-cached
+kind: story
+status: draft
+title: The generated-page check of Build documentation compiles from a restored cache
+relations:
+- decomposes: epic:kpi-ratchet
+- serves: vision:spindle
+revision: 1
+---
+# The generated-page check of Build documentation compiles from a restored cache
+
+## Outcome
+
+The step "Check generated pages" of the required `Build documentation` job
+(`.github/workflows/pages.yml:39-41`, `cargo run --locked -p spindle-docs -- generate --check`) no
+longer compiles `spindle-docs` and its dependency `spindle-cli` (`crates/spindle-docs/Cargo.toml`,
+`spindle-cli = { path = "../spindle-cli" }`) from nothing on every run. The later steps that build
+the same crate (`cargo test -p spindle-docs` and `provenance`, `pages.yml:48-52`) keep reusing what
+the first step built.
+
+Lines are read at 0ee48e922 (`wave/47`).
+
+## Why
+
+The owner, 2026-11-29: "Then make sure we never go below it - not only runtime, also CI,
+build-time, etc". Epic D3: "the generated-page check stops compiling `spindle-cli` uncached".
+
+Measured (inventory 2026-11-29): `Build documentation` took 408 s median, 343 s min, 557 s max over
+the last 20 `main` runs; in the last of them "Check generated pages" took 499 s of the 557 s job, a
+cold compile. The job restores no Rust cache (`pages.yml:29-41`: an npm cache only); the Gate
+restores one (`ci.yml:126-127`) and runs the same check in `docs-check` (`Taskfile.yml:297-300`)
+in 11.5 s.
+
+## Decisions
+
+- D1 (default A): A, `Swatinem/rust-cache` at the commit the Gate pins
+  (`6323deb102c322ba6fcbdcafc7e3dddab59af2b6`, `ci.yml:126`) runs after the toolchain step and
+  before "Check generated pages", under the same `if: steps.paths.outputs.class != 'planning'`; the job
+  moves from `ubuntu-latest` (`pages.yml:19`) to `ubuntu-24.04`, the image of every `ci.yml` job, so
+  the cache key does not change when `ubuntu-latest` moves. B: `spindle-docs` reads the CLI
+  definition from a small crate that holds `spindle_cli::cli::Cli` (`crates/spindle-docs/src/cli.rs:14`),
+  so it no longer depends on all of `spindle-cli`; a change of crate structure. C: the job runs the
+  check only for a docs-class change, where the Gate does not run `docs-check`.
+- D2: no `RUSTC_WRAPPER` or sccache setting is added; the forge has no wrapper
+  (`~/beyond10x/AGENTS.md` § One compile cache).
+
+## Acceptance
+
+Build documentation restores a Rust cache, and its generated-page check ends within 120 s on a warm run.
+
+- `pages.yml` restores a Rust cache before the first `cargo` step and runs on `ubuntu-24.04`.
+- On the pull request, the second run of `Build documentation` logs a cache hit and its "Check
+  generated pages" step ends within 120 s; the report names the step time of both runs from the
+  jobs API (`gh run view <id> --json jobs`, the step times) beside the 499 s measured on `main`.
+- After the merge, the step times of "Check generated pages" and the job wall of the first 5 `main`
+  runs are reported (median and max) beside the inventory figures 408 s median and 557 s max.
+- A case in `scripts/gate-scripts.adversary-test.sh` fails on a stub `pages.yml` that runs `cargo`
+  before a `Swatinem/rust-cache` step, or pins it at another commit than `ci.yml`, and passes on
+  this tree; it runs under 1 s in `task check:changed_paths_are_classified`.
+- A planning-only change still skips every Rust step of the job (`scripts/changed-paths.sh`
+  class `planning`).
+
+## Scope
+
+Lines read at 0ee48e922. Every line is **cited** or **inferred**.
+
+- `.github/workflows/pages.yml`: `runs-on` `:19`, toolchain `:35-38`, new cache step, "Check
+  generated pages" `:39-41` — cited
+- `scripts/gate-scripts.adversary-test.sh`: one new case beside the `ci.yml` cases `:163-` — inferred
+- `CHANGELOG.md`: one entry — inferred
+- Not touched under D1 A: `crates/spindle-docs`, `crates/spindle-cli`, `Taskfile.yml` — inferred
+- Would collide with: `story:kpi-docs-figures` and `story:kpi-ci-job-figures` (both edit
+  `pages.yml`) — cited
+
