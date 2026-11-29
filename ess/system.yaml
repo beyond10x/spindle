@@ -13,3 +13,10 @@ domains:
   - spindle.observe
   - spindle.environment
   - spindle.console
+  - spindle.kpi
+  - spindle.kpi_runtime
+  - spindle.kpi_test
+  - spindle.kpi_build
+  - spindle.kpi_ci
+  - spindle.kpi_artefact
+  - spindle.kpi_docs

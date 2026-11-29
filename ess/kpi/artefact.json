@@ -1,0 +1,95 @@
+{
+  "lane": "artefact",
+  "figures": [
+    {
+      "id": "artefact.release.x86_64-unknown-linux-gnu.published_binary_bytes",
+      "lane": "artefact",
+      "job": "release",
+      "unit": "bytes",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle-kpi record --bytes-of the b10x-spindle the Package step of .github/workflows/release.yml archives for x86_64-unknown-linux-gnu, unstripped (story:kpi-release-artefact-figures)",
+      "tolerance": { "percent": 1 }
+    },
+    {
+      "id": "artefact.release.aarch64-unknown-linux-gnu.published_binary_bytes",
+      "lane": "artefact",
+      "job": "release",
+      "unit": "bytes",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle-kpi record --bytes-of the b10x-spindle the Package step of .github/workflows/release.yml archives for aarch64-unknown-linux-gnu, unstripped (story:kpi-release-artefact-figures)",
+      "tolerance": { "percent": 1 }
+    },
+    {
+      "id": "artefact.release.x86_64-unknown-linux-musl.published_binary_bytes",
+      "lane": "artefact",
+      "job": "release",
+      "unit": "bytes",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle-kpi record --bytes-of the b10x-spindle the Package step of .github/workflows/release.yml archives for x86_64-unknown-linux-musl, unstripped (story:kpi-release-artefact-figures)",
+      "tolerance": { "percent": 1 }
+    },
+    {
+      "id": "artefact.release.aarch64-apple-darwin.published_binary_bytes",
+      "lane": "artefact",
+      "job": "release",
+      "unit": "bytes",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle-kpi record --bytes-of the b10x-spindle the Package step of .github/workflows/release.yml archives for aarch64-apple-darwin, unstripped (story:kpi-release-artefact-figures)",
+      "tolerance": { "percent": 1 }
+    },
+    {
+      "id": "artefact.release.x86_64-apple-darwin.published_binary_bytes",
+      "lane": "artefact",
+      "job": "release",
+      "unit": "bytes",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle-kpi record --bytes-of the b10x-spindle the Package step of .github/workflows/release.yml archives for x86_64-apple-darwin, unstripped (story:kpi-release-artefact-figures)",
+      "tolerance": { "percent": 1 }
+    },
+    {
+      "id": "artefact.release.ui.dist_bytes",
+      "lane": "artefact",
+      "job": "release",
+      "unit": "bytes",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle-kpi record --bytes-of ui/dist after the ui job of .github/workflows/release.yml (story:kpi-release-artefact-figures)",
+      "tolerance": { "percent": 1 }
+    },
+    {
+      "id": "artefact.release.ui.panel_bytes",
+      "lane": "artefact",
+      "job": "release",
+      "unit": "bytes",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle-kpi record --bytes-of ui/dist-panel after the ui job of .github/workflows/release.yml (story:kpi-release-artefact-figures)",
+      "tolerance": { "percent": 1 }
+    },
+    {
+      "id": "artefact.release.image.linux-amd64.bytes",
+      "lane": "artefact",
+      "job": "release-image",
+      "unit": "bytes",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle-kpi record --from-file of the image size the image job of .github/workflows/release.yml writes for linux/amd64 (story:kpi-release-artefact-figures)",
+      "tolerance": { "percent": 1 }
+    },
+    {
+      "id": "artefact.release.image.linux-arm64.bytes",
+      "lane": "artefact",
+      "job": "release-image",
+      "unit": "bytes",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle-kpi record --from-file of the image size the image job of .github/workflows/release.yml writes for linux/arm64 (story:kpi-release-artefact-figures)",
+      "tolerance": { "percent": 1 }
+    }
+  ]
+}

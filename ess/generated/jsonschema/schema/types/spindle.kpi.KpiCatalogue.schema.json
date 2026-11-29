@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.kpi.KpiCatalogue.schema.json",
+  "$ref": "#/$defs/spindle.kpi.KpiCatalogue",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:aa33319b9d420e0cdc3102dafa762d8336c43014d1943ff7512972a4dfd8487e",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.kpi.Direction": {
+      "title": "Direction",
+      "description": "Which way a figure is better (`ratchet.specification.Direction`): a value further that way than its baseline is an improvement, further the other way beyond its tolerance a regression.",
+      "x-ess-name": "spindle.kpi.Direction",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "lower",
+        "higher"
+      ]
+    },
+    "spindle.kpi.Job": {
+      "title": "Job",
+      "description": "The CI job whose check step holds a figure. `gate`, `macos` and `docs` are the required checks Gate, macOS and Build documentation; `postgres` is the PostgreSQL job of `ci.yml`; `release` the release workflow, and `release-image` its image sizes, measured only when the release workflow's `image` job ran.",
+      "x-ess-name": "spindle.kpi.Job",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "gate",
+        "macos",
+        "docs",
+        "postgres",
+        "release",
+        "release-image"
+      ]
+    },
+    "spindle.kpi.Kpi": {
+      "title": "Kpi",
+      "description": "One figure of a lane's catalogue: what it is, which job holds it, its unit, which way it is better, how it is measured and by what, and its tolerance.",
+      "x-ess-name": "spindle.kpi.Kpi",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/spindle.kpi.KpiId"
+        },
+        "lane": {
+          "$ref": "#/$defs/spindle.kpi.Lane",
+          "description": "The lane of the figure, the lane of the catalogue that holds it."
+        },
+        "job": {
+          "$ref": "#/$defs/spindle.kpi.Job"
+        },
+        "unit": {
+          "$ref": "#/$defs/spindle.kpi.Unit"
+        },
+        "better": {
+          "$ref": "#/$defs/spindle.kpi.Direction"
+        },
+        "kind": {
+          "$ref": "#/$defs/spindle.kpi.MeasurementKind"
+        },
+        "measured_by": {
+          "description": "The producer that records the figure, and the story that added it.",
+          "type": "string"
+        },
+        "tolerance": {
+          "$ref": "#/$defs/spindle.kpi.Tolerance"
+        }
+      },
+      "required": [
+        "id",
+        "lane",
+        "job",
+        "unit",
+        "better",
+        "kind",
+        "measured_by",
+        "tolerance"
+      ],
+      "additionalProperties": false
+    },
+    "spindle.kpi.KpiCatalogue": {
+      "title": "KpiCatalogue",
+      "description": "A lane's catalogue, `ess/kpi/<lane>.json`: one entry per variant of the lane's enum `spindle.kpi_<lane>.Figure`, and no other.",
+      "x-ess-name": "spindle.kpi.KpiCatalogue",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "lane": {
+          "$ref": "#/$defs/spindle.kpi.Lane"
+        },
+        "figures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/spindle.kpi.Kpi"
+          }
+        }
+      },
+      "required": [
+        "lane",
+        "figures"
+      ],
+      "additionalProperties": false
+    },
+    "spindle.kpi.KpiId": {
+      "title": "KpiId",
+      "description": "The dotted id of a figure, its lane first, such as `runtime.rally.store_rows`: a variant of the enum `spindle.kpi_<lane>.Figure` of its lane.",
+      "x-ess-name": "spindle.kpi.KpiId",
+      "x-ess-kind": "newtype",
+      "type": "string"
+    },
+    "spindle.kpi.Lane": {
+      "title": "Lane",
+      "description": "Where a figure is measured: the fixed workloads of the runtime, the tests, the build, the wall time of a CI job, a release artefact, or the documentation build.",
+      "x-ess-name": "spindle.kpi.Lane",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "runtime",
+        "test",
+        "build",
+        "ci",
+        "artefact",
+        "docs"
+      ]
+    },
+    "spindle.kpi.MeasurementKind": {
+      "title": "MeasurementKind",
+      "description": "How a figure is measured (`ratchet.specification.MeasurementKind`): `exact`, the same value on every run of the same tree; `sampled`, a wall time that varies from run to run, held by a band set from the spread of recorded runs.",
+      "x-ess-name": "spindle.kpi.MeasurementKind",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "exact",
+        "sampled"
+      ]
+    },
+    "spindle.kpi.Tolerance": {
+      "title": "Tolerance",
+      "description": "How far a value may be worse than its baseline and still pass (`ratchet.specification.Tolerance`): `percent` of the baseline value, rounded up to a whole unit, and `absolute` units; the wider band applies. Neither present is no band yet, which the lane's `task kpi:seed` sets for a sampled figure.",
+      "x-ess-name": "spindle.kpi.Tolerance",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "percent": {
+          "description": "The band in whole percent of the baseline value.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "absolute": {
+          "description": "The band in units of the figure.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "x-ess-invariants": [
+        "percent >= 0",
+        "absolute >= 0"
+      ]
+    },
+    "spindle.kpi.Unit": {
+      "title": "Unit",
+      "description": "The unit of a figure's value (`ratchet.specification.Unit`): `ms` for times, `bytes` for sizes, `count` for the rest. Every value is an integer in its unit.",
+      "x-ess-name": "spindle.kpi.Unit",
+      "x-ess-kind": "newtype",
+      "type": "string"
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.kpi_docs.Figure.schema.json",
+  "$ref": "#/$defs/spindle.kpi_docs.Figure",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:5625ca4c8b36f4d89166b23c0bbd4e15ed78f0e45010312b525f4dc2676dc9bf",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.kpi_docs.Figure": {
+      "title": "Figure",
+      "description": "The figures of lane `docs`, each by its dotted id; the entry of each is in `ess/kpi/docs.json`.",
+      "x-ess-name": "spindle.kpi_docs.Figure",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "docs.page_check_ms",
+        "docs.build_ms"
+      ]
+    }
+  }
+}

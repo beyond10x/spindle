@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.kpi.Tolerance.schema.json",
+  "$ref": "#/$defs/spindle.kpi.Tolerance",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:bb28534aaac98a25c4340f3e670b692a7d53584f9728e1d4d8ff11dea5202923",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.kpi.Tolerance": {
+      "title": "Tolerance",
+      "description": "How far a value may be worse than its baseline and still pass (`ratchet.specification.Tolerance`): `percent` of the baseline value, rounded up to a whole unit, and `absolute` units; the wider band applies. Neither present is no band yet, which the lane's `task kpi:seed` sets for a sampled figure.",
+      "x-ess-name": "spindle.kpi.Tolerance",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "percent": {
+          "description": "The band in whole percent of the baseline value.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "absolute": {
+          "description": "The band in units of the figure.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "x-ess-invariants": [
+        "percent >= 0",
+        "absolute >= 0"
+      ]
+    }
+  }
+}

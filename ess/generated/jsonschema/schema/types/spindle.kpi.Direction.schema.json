@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.kpi.Direction.schema.json",
+  "$ref": "#/$defs/spindle.kpi.Direction",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:d4a9d6a75baba3ffc55f4e6db64404c4ed576793b90144b5f9ead970cc2afac1",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.kpi.Direction": {
+      "title": "Direction",
+      "description": "Which way a figure is better (`ratchet.specification.Direction`): a value further that way than its baseline is an improvement, further the other way beyond its tolerance a regression.",
+      "x-ess-name": "spindle.kpi.Direction",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "lower",
+        "higher"
+      ]
+    }
+  }
+}

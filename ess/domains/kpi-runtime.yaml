@@ -1,0 +1,32 @@
+domain: spindle.kpi_runtime
+
+summary: >-
+  The runtime figures of lane `runtime`: the cost of two fixed workloads, rally's match and a fixed
+  sequence of commands on the notes fixture, and of one bulk write, counted exactly in-process with
+  a manual clock during the Gate test step (story:kpi-runtime-figures).
+
+naming:
+  wire: runtime-kpis
+  display: Runtime key figures
+
+types:
+  - name: spindle.kpi_runtime.Figure
+    kind: enum
+    naming:
+      summary: >-
+        The figures of lane `runtime`, each by its dotted id; the entry of each is in
+        `ess/kpi/runtime.json`.
+    variants:
+      - runtime.rally.commands
+      - runtime.rally.store_rows
+      - runtime.rally.store_bytes
+      - runtime.rally.host_turns
+      - runtime.rally.envelopes
+      - runtime.rally.envelope_bytes
+      - runtime.rally.allocations
+      - runtime.notes.commands
+      - runtime.notes.store_rows
+      - runtime.notes.store_bytes
+      - runtime.notes.host_turns
+      - runtime.notes.allocations
+      - runtime.bulk_write.log_calls

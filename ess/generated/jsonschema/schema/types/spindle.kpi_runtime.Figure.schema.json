@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.kpi_runtime.Figure.schema.json",
+  "$ref": "#/$defs/spindle.kpi_runtime.Figure",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:193538bf3cabaf4bc2e30e638c18d667d15f58b6c37046e7623f1a5b3dc0da70",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.kpi_runtime.Figure": {
+      "title": "Figure",
+      "description": "The figures of lane `runtime`, each by its dotted id; the entry of each is in `ess/kpi/runtime.json`.",
+      "x-ess-name": "spindle.kpi_runtime.Figure",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "runtime.rally.commands",
+        "runtime.rally.store_rows",
+        "runtime.rally.store_bytes",
+        "runtime.rally.host_turns",
+        "runtime.rally.envelopes",
+        "runtime.rally.envelope_bytes",
+        "runtime.rally.allocations",
+        "runtime.notes.commands",
+        "runtime.notes.store_rows",
+        "runtime.notes.store_bytes",
+        "runtime.notes.host_turns",
+        "runtime.notes.allocations",
+        "runtime.bulk_write.log_calls"
+      ]
+    }
+  }
+}

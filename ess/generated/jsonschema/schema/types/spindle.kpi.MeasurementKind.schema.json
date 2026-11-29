@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.kpi.MeasurementKind.schema.json",
+  "$ref": "#/$defs/spindle.kpi.MeasurementKind",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:e7470f0921d8c3afcb9531ec9605db9657a5e583ef8d45e3ab4ca24a8f6cdd1f",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.kpi.MeasurementKind": {
+      "title": "MeasurementKind",
+      "description": "How a figure is measured (`ratchet.specification.MeasurementKind`): `exact`, the same value on every run of the same tree; `sampled`, a wall time that varies from run to run, held by a band set from the spread of recorded runs.",
+      "x-ess-name": "spindle.kpi.MeasurementKind",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "exact",
+        "sampled"
+      ]
+    }
+  }
+}
