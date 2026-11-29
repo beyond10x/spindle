@@ -366,7 +366,7 @@ tasks:
       - cargo check --locked --manifest-path crates/spindle-kpi-api/Cargo.toml --target-dir target/kpi-api
 
   check:every_fixture_answer_validates_against_its_schema:
-    desc: Every observe fixture validates against the schema of its answer; every key-figure catalogue ess/kpi/*.json as spindle.kpi.KpiCatalogue, every baseline kpi/baseline/*.json that exists as spindle.kpi.KpiBaseline, and the fixtures in ess/fixtures/kpi/ as their document
+    desc: Every observe fixture validates against the schema of its answer; every key-figure catalogue ess/kpi/*.json as spindle.kpi.KpiCatalogue, every baseline kpi/baseline/*.json that exists as spindle.kpi.KpiBaseline, and every top-level file of ess/fixtures/kpi/ as the document its name maps to (one it maps to none fails); then check:each_kpi_catalogue_matches_its_lane_enum
     vars:
       BUNDLES:
         sh: mktemp -d
@@ -389,40 +389,82 @@ tasks:
       - ess generate schema validate-bundle --bundle {{.BUNDLES}}/ConsolePages.json --root spindle.observe.ConsolePages.document ess/fixtures/observe/console/*.json
       - for: [KpiCatalogue, KpiBaseline, Measurement]
         cmd: ess generate schema import-document --path {{.OBSERVE_SCHEMAS}}/spindle.kpi.{{.ITEM}}.schema.json --root spindle.kpi.{{.ITEM}}.document --dialect draft-2020-12 --out {{.BUNDLES}}/{{.ITEM}}.json
-      - ess generate schema validate-bundle --bundle {{.BUNDLES}}/KpiBaseline.json --root spindle.kpi.KpiBaseline.document ess/fixtures/kpi/baseline-*.json
-      - ess generate schema validate-bundle --bundle {{.BUNDLES}}/Measurement.json --root spindle.kpi.Measurement.document ess/fixtures/kpi/measurement*.json
+      - cmd: |
+          failed=0
+          for f in ess/fixtures/kpi/*; do
+            [ -f "$f" ] || continue
+            case ${f##*/} in
+              catalogue.json|catalogue-*.json) root=KpiCatalogue ;;
+              baseline.json|baseline-*.json) root=KpiBaseline ;;
+              measurement.json|measurement-*.json) root=Measurement ;;
+              *) echo "kpi: $f names no document (catalogue, baseline or measurement, then .json or -<name>.json)"; failed=1; continue ;;
+            esac
+            ess generate schema validate-bundle --bundle {{.BUNDLES}}/$root.json --root spindle.kpi.$root.document "$f" || failed=1
+          done
+          exit $failed
       - cmd: |
           set -- ess/kpi/*.json
           if [ -e "$1" ]; then ess generate schema validate-bundle --bundle {{.BUNDLES}}/KpiCatalogue.json --root spindle.kpi.KpiCatalogue.document "$@"; fi
+      - task: check:each_kpi_catalogue_matches_its_lane_enum
       - cmd: |
           set -- kpi/baseline/*.json
           if [ -e "$1" ]; then ess generate schema validate-bundle --bundle {{.BUNDLES}}/KpiBaseline.json --root spindle.kpi.KpiBaseline.document "$@"; else echo "kpi/baseline: no baseline file yet"; fi
 
-  check:the_kpi_fixtures_refuse_what_they_must:
-    desc: 'Each ess/fixtures/kpi/invalid/<document>-*.json (catalogue, baseline, measurement) is refused by its spindle.kpi document schema, at the JSON pointer its .refused file names and nowhere else: a negative percent or absolute, an unknown lane, job or better, a value that is not an integer'
-    vars:
-      BUNDLES:
-        sh: mktemp -d
+  check:each_kpi_catalogue_matches_its_lane_enum:
+    desc: 'Each ess/kpi/<lane>.json holds exactly one entry per variant of spindle.kpi_<lane>.Figure (its generated schema enum), each with that lane, and each lane enum has its catalogue: an id no variant holds, a variant without an entry, an entry naming another lane and a duplicate entry fail, naming the file and the id'
     cmds:
-      - defer: rm -rf {{.BUNDLES}}
-      - for: [KpiCatalogue, KpiBaseline, Measurement]
-        cmd: ess generate schema import-document --path {{.OBSERVE_SCHEMAS}}/spindle.kpi.{{.ITEM}}.schema.json --root spindle.kpi.{{.ITEM}}.document --dialect draft-2020-12 --out {{.BUNDLES}}/{{.ITEM}}.json
+      - cmd: |
+          failed=0
+          for f in ess/kpi/*.json; do
+            [ -e "$f" ] || continue
+            lane=${f##*/}
+            lane=${lane%.json}
+            schema={{.OBSERVE_SCHEMAS}}/spindle.kpi_$lane.Figure.schema.json
+            if [ ! -e "$schema" ]; then echo "kpi: $f is the catalogue of no lane: $schema does not exist"; failed=1; continue; fi
+            named=$(jq -r .lane "$f")
+            if [ "$named" != "$lane" ]; then echo "kpi: $f names lane $named"; failed=1; fi
+            variants=$(jq -r '.["$defs"][].enum[]' "$schema" | sort)
+            ids=$(jq -r '.figures[].id' "$f" | sort)
+            for id in $(printf '%s\n' "$ids" | uniq -d); do echo "kpi: $f: $id has more than one entry"; failed=1; done
+            for id in $(printf '%s\n' "$ids" | uniq); do
+              printf '%s\n' "$variants" | grep -qxF -- "$id" || { echo "kpi: $f: $id is no variant of spindle.kpi_$lane.Figure"; failed=1; }
+            done
+            for id in $variants; do
+              printf '%s\n' "$ids" | grep -qxF -- "$id" || { echo "kpi: $f: variant $id of spindle.kpi_$lane.Figure has no entry"; failed=1; }
+            done
+            for id in $(jq -r --arg lane "$lane" '.figures[] | select(.lane != $lane) | .id' "$f"); do echo "kpi: $f: $id names another lane than $lane"; failed=1; done
+          done
+          for s in {{.OBSERVE_SCHEMAS}}/spindle.kpi_*.Figure.schema.json; do
+            [ -e "$s" ] || continue
+            lane=${s##*/spindle.kpi_}
+            lane=${lane%.Figure.schema.json}
+            [ -e "ess/kpi/$lane.json" ] || { echo "kpi: spindle.kpi_$lane.Figure has no catalogue ess/kpi/$lane.json"; failed=1; }
+          done
+          if [ "$failed" -eq 0 ]; then echo "kpi: each catalogue matches its lane enum"; fi
+          exit $failed
+
+  check:the_kpi_fixtures_refuse_what_they_must:
+    desc: 'Each ess/fixtures/kpi/invalid/<document>-*.json (catalogue, baseline, measurement) is refused by its spindle.kpi document schema, at the JSON pointer its .refused file names and nowhere else: a negative percent or absolute, an unknown lane, job or better, a value that is not an integer. Its bundles are in a directory of its own made by its one command, never a cached task variable another task may have removed'
+    cmds:
       - cmd: |
           set -- ess/fixtures/kpi/invalid/*.json
           if [ ! -e "$1" ]; then echo "kpi: no invalid fixture in ess/fixtures/kpi/invalid"; exit 1; fi
+          bundles=$(mktemp -d)
+          for item in KpiCatalogue KpiBaseline Measurement; do
+            if ! ess generate schema import-document --path {{.OBSERVE_SCHEMAS}}/spindle.kpi.$item.schema.json --root spindle.kpi.$item.document --dialect draft-2020-12 --out "$bundles/$item.json"; then rm -rf "$bundles"; exit 1; fi
+          done
           failed=0
           for f in "$@"; do
-            name=${f##*/}
-            case $name in
-              catalogue-*) root=KpiCatalogue ;;
-              baseline-*) root=KpiBaseline ;;
-              measurement-*) root=Measurement ;;
-              *) echo "kpi: $f names no document (catalogue-, baseline- or measurement-)"; failed=1; continue ;;
+            case ${f##*/} in
+              catalogue.json|catalogue-*.json) root=KpiCatalogue ;;
+              baseline.json|baseline-*.json) root=KpiBaseline ;;
+              measurement.json|measurement-*.json) root=Measurement ;;
+              *) echo "kpi: $f names no document (catalogue, baseline or measurement, then .json or -<name>.json)"; failed=1; continue ;;
             esac
             refused=${f%.json}.refused
             if [ ! -s "$refused" ]; then echo "kpi: $f has no $refused naming the pointer it is refused at"; failed=1; continue; fi
             pointer=$(cat "$refused")
-            if out=$(ess generate schema validate-bundle --bundle {{.BUNDLES}}/$root.json --root spindle.kpi.$root.document "$f" 2>&1); then
+            if out=$(ess generate schema validate-bundle --bundle "$bundles/$root.json" --root spindle.kpi.$root.document "$f" 2>&1); then
               echo "kpi: $f validates as spindle.kpi.$root and must be refused"; failed=1; continue
             fi
             if ! printf '%s\n' "$out" | grep -qF "$f$pointer: "; then
@@ -433,6 +475,7 @@ tasks:
             fi
             echo "refused: $f at $pointer"
           done
+          rm -rf "$bundles"
           exit $failed
 
   check:kpi-catalogue-adversary:

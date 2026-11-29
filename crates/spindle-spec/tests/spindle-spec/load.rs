@@ -21,7 +21,14 @@ fn spindles_own_specification_compiles() {
             "domains/placement.yaml",
             "domains/observe.yaml",
             "domains/environment.yaml",
-            "domains/console.yaml"
+            "domains/console.yaml",
+            "domains/kpi.yaml",
+            "domains/kpi-runtime.yaml",
+            "domains/kpi-test.yaml",
+            "domains/kpi-build.yaml",
+            "domains/kpi-ci.yaml",
+            "domains/kpi-artefact.yaml",
+            "domains/kpi-docs.yaml"
         ]
     );
     assert!(
