@@ -54,7 +54,8 @@
 //! host's thread ([`console::clock`], [`console::step`]). A route the binding or ESS publishes
 //! at one of those paths is refused at startup.
 //!
-//! Paths under `/__spindle/` are the run's own ([`Reserved`]): [`Surface::resolve`] matches them
+//! Paths under `/__spindle/`, and the probes' aliases `/livez` and `/readyz`, are the run's own
+//! ([`Reserved`]): [`Surface::resolve`] matches them
 //! before any route, and a route the binding or ESS publishes there is refused at startup
 //! ([`SurfaceError::Reserved`]). A surface made [`Surface::observing`] holds a [`Recorder`]: the
 //! listener records every request it answers outside the prefix, classed by its answer

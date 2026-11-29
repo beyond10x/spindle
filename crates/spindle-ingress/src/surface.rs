@@ -1513,7 +1513,8 @@ impl Surface {
     /// `{"refused": "not granted", "actor": null}`, and nothing is read or written; no default
     /// caller is taken. The console routes and those under `/__spindle/` serve operator tooling
     /// behind the proxy: each answers a request that carries the secret, with or without a caller,
-    /// and refuses one without it the same way, doing nothing. A request [`crate::route`] answers
+    /// and refuses one without it the same way, doing nothing; the probes and their aliases
+    /// `/livez` and `/readyz` answer without it. A request [`crate::route`] answers
     /// carries no header, so there every request but one for a path no route has is refused.
     ///
     /// The headers are trusted only because the proxy sets them: the listener must be reachable
@@ -1681,7 +1682,9 @@ impl Surface {
     /// This surface refusing every request that does not carry the proxy's secret in its secret
     /// header ([`Surface::proxy_secret_header`]) `403` `{"refused": "not granted", "actor":
     /// null}` before anything else of it is read or checked: its path, method, body and caller, on every route,
-    /// the console routes and those under `/__spindle/` included. Its listener serves it so
+    /// the console routes and those under `/__spindle/` included, but the probes
+    /// `/__spindle/live`, `/__spindle/ready`, `/livez` and `/readyz`, which answer without it
+    /// (`story:probes-answer-without-a-caller`). Its listener serves it so
     /// wherever it is bound; one bound off loopback (`exposed`, feature `listener`) always does. A
     /// surface not made [`Surface::proving_callers`] has no secret to require, and no listener
     /// binds it once it requires one.
