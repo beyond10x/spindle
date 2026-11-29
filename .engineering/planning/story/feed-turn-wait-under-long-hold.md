@@ -6,6 +6,7 @@ status: draft
 title: A feed read waiting for its turn outlasts a read held back up to the ceiling
 relations:
 - serves: vision:spindle
+- depends_on: story:kernel-single-backend-features-build
 scope:
 - confidence: inferred
   path: CHANGELOG.md
@@ -15,7 +16,7 @@ scope:
   path: crates/spindle-kernel/src/sqlite.rs
 - confidence: inferred
   path: crates/spindle-kernel/tests/spindle-kernel/postgres.rs
-revision: 4
+revision: 6
 ---
 ## Outcome
 
@@ -43,6 +44,13 @@ to 120 s.
   `events_head` is held back for 500 ms. A second `events_head` starts while the first holds the
   turn. Both answer the position. It fails before the change: the second read fails at 100 ms
   ("a read waited 100ms for one of the 1 reads"). It runs under 2 s.
+- `each_question_inside_the_feed_wait_takes_a_turn_of_its_own` (same module): one turn, a feed
+  bound of 50 ms, and the first `events_head` held back for 500 ms. The `Withholding` stub records,
+  for each question the wait asks (`answers`, `held_back`), how many turns were in use while it
+  ran: 1 for every question. A second reader's `events_head` started during the wait gets the turn
+  between two questions and answers before the first read returns. A change that asks without a
+  turn fails the first half; one that holds the turn across the wait fails the second. It runs
+  under 2 s.
 - `a_read_whose_turn_never_comes_fails_at_its_turn_wait` (same module): a test holds the only
   turn and does not give it back. A feed read in line fails within its turn wait, at most the
   ceiling. Its error holds "waited" and the turn wait that was set. It runs under 2 s.
@@ -55,22 +63,34 @@ to 120 s.
 - These keep passing: the 4 tests of `mod turns` (`sqlite.rs:4178-4263`), the 5 `Withholding`
   tests (`:4024-4175`), `tests/spindle-kernel/postgres.rs:171`, `:232`, `:298` and `:327`, and
   `adversary_w39_u3_postgres.rs:179`.
+- The one-backend gate of `story:kernel-single-backend-features-build` (U4, merged first) passes
+  on this unit's head: `cargo clippy -p spindle-kernel --no-default-features --features sqlite
+  --all-targets --locked -- -D warnings` and the same with `--features postgres` both exit 0.
 
 ## Decided when scoped
 
-The coordinator took each option on 2026-11-29.
+The coordinator took each option on 2026-11-29; D1, D2 and D5 were sharpened after critic round 1.
 
 - D1 A: a read holds no turn while the feed wait sleeps. `published` takes the reading handle's
   `Turns` as an optional parameter and takes one short turn for each question it asks (`answers`,
-  `held_back`). The read after the wait takes its own turn. Rejected B: a turn wait that follows
-  the feed wait (ceiling plus bound, 150 s by default), because a scan queued behind a held-back
-  read would then wait up to 150 s.
+  `held_back`). The read after the wait takes its own turn. `Turns` exists only with the
+  `postgres` feature (`sqlite.rs:1555-1561`), and `published` sits in an impl built with either
+  backend (`:1306`). So the parameter, or a wrapper that takes the turns, is gated on `postgres`,
+  and the `sqlite`-only build keeps the signature it has today. Rejected B: a turn wait that
+  follows the feed wait (ceiling plus bound, 150 s by default), because a scan queued behind a
+  held-back read would then wait up to 150 s.
 - D2 A: the turn wait gets a test seam first, with no change of behaviour. A `#[cfg(test)]`
-  constructor of `SharedReading` takes the wait. Then the first test goes red, then the fix.
+  constructor of `SharedReading` takes the wait. It is gated on the same features as the tests
+  that call it (`mod tests` is `all(test, feature = "sqlite")`, `:3142`, and the tests are also
+  `postgres`-only), so neither one-backend build warns about an unused constructor. Then the first
+  test goes red, then the fix.
 - D3 A: the read after the wait reads at the `committed` position the wait answered. A write that
   lands between the wait and the read's turn does not start a new wait while the turn is held.
 - D4 A: the `PUBLISH_WAIT` doc (`sqlite.rs:1385-1391`), which says it equals `TURN_WAIT`, is
   reworded to say what each wait bounds.
+- D5 A: this story is built after `story:kernel-single-backend-features-build` (U4) merges, its
+  worktree cut from `wave/40` with U4 in. Both edit `sqlite.rs`, and U4 adds the one-backend
+  clippy gate this unit's code must pass.
 
 ## Scope
 

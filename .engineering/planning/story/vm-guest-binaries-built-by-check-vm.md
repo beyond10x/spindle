@@ -23,11 +23,15 @@ scope:
   path: crates/spindle-qemu/src/static_build.rs
 - confidence: cited
   path: crates/spindle-qemu/tests/spindle-qemu/adversary.rs
+- confidence: inferred
+  path: crates/spindle-qemu/tests/spindle-qemu/guest_binaries.rs
+- confidence: inferred
+  path: crates/spindle-qemu/tests/spindle-qemu/main.rs
 - confidence: cited
   path: crates/spindle-qemu/tests/spindle-qemu/microvm.rs
 - confidence: cited
   path: crates/spindle-qemu/tests/support/rally.rs
-revision: 7
+revision: 11
 ---
 ## Outcome
 
@@ -56,12 +60,22 @@ This is an expensive build inside the tests, which the test budget forbids. `che
 - `check:vm` runs one `cargo build --locked --release --target x86_64-unknown-linux-musl` of
   `b10x-spindle`, `spindle-guest-init`, `spindle-qemu-init` and `spindle-qemu-probe` before
   `cargo test`, and exports `SPINDLE_GUEST_BIN_DIR` to the tests.
-- `a_vm_test_without_the_guest_binaries_names_them` (spindle-qemu tests): the test runs the VM test
-  binary as a subprocess with `SPINDLE_GUEST_BIN_DIR` set to an empty directory and `CARGO` set to
-  a stub script that writes a marker file. The subprocess fails, its message names the missing
-  path and `task check:vm`, and the marker file does not exist. It runs under 60 s.
-- The same holds for the Firecracker launcher: `missing_guest_binaries_do_not_pass_the_firecracker_rally_case`
-  (`adversary_rally.rs:56`) asserts the same message and no marker file.
+- `prepare()` (`microvm.rs:42-66`, and the same in `adversary.rs:46` and `support/rally.rs:318`)
+  looks up the guest binaries before it checks the host's VM prerequisites
+  (`spindle_qemu::vm_prerequisites`). So a run without the binaries fails on them on every host,
+  with or without KVM.
+- `a_vm_test_without_the_guest_binaries_names_them`, in a new module
+  `crates/spindle-qemu/tests/spindle-qemu/guest_binaries.rs` (its `mod` line in `main.rs`, Linux
+  only), not ignored, needs no KVM. It runs this crate's test binary as a subprocess on
+  `microvm::a_qemu_microvm_instance_boots_and_runs_b10x_spindle` with `--include-ignored --exact`,
+  `SPINDLE_GUEST_BIN_DIR` set to an empty directory and `CARGO` set to a stub script that writes a
+  marker file. The subprocess fails, its output names the missing path and `task check:vm` and
+  does not name `/dev/kvm`, and the marker file does not exist. It runs under 60 s.
+- The same holds for the Firecracker launcher:
+  `missing_guest_binaries_do_not_pass_the_firecracker_rally_case` (`adversary_rally.rs:56`) stays
+  ignored and run by `check:vm`, because it needs `/dev/kvm` as today. It also asserts that the
+  output names the missing path and `task check:vm`, and that a `CARGO` stub's marker file does not
+  exist.
 - The 4 QEMU adversary tests that are not ignored (`adversary.rs:254`, `:325`, `:369`, `:443`)
   skip with a named reason when the binaries are missing. They do not build them.
 - `git grep -n 'Command::new(&cargo)'` and `git grep -n 'StaticBinaries::build'` under
@@ -70,7 +84,7 @@ This is an expensive build inside the tests, which the test budget forbids. `che
 
 ## Decided when scoped
 
-The coordinator took each option on 2026-11-29.
+The coordinator took each option on 2026-11-29; D5 and D6 were added after critic round 1.
 
 - D1 A: one release build of all four binaries in `check:vm`. The QEMU guests switch from debug to
   release, like the Firecracker guests.
@@ -81,6 +95,13 @@ The coordinator took each option on 2026-11-29.
   of the new step, cold and warm.
 - D4 A: `adversary.rs:269` compiles a `rustc` helper per test. It stays out of this story, and the
   report names it.
+- D5 A: the first draft also had `check:vm` locate the Firecracker binary and its kernel and export
+  where they are. That is dropped. Both are host inputs, read as today (`SPINDLE_FIRECRACKER` or
+  `PATH`, `SPINDLE_FIRECRACKER_KERNEL`), and Firecracker is not installed on the build host, so a
+  task step could only pass the same variables through.
+- D6 A: the guest binaries are looked up before the VM prerequisites, so the new test proves "no
+  cargo" and "names the binaries" on a host without KVM too. It lives in its own module, so it does
+  not edit the tcp test's region of `microvm.rs` that U3 owns.
 
 ## Scope
 
@@ -107,6 +128,7 @@ the tree) or **inferred** (a reading that could be wrong).
 - **Symbols:** `StaticBinaries::build`, `BuildError`, `guest_binaries`, `qemu()`, `requirements`,
   `a_vm_test_that_cannot_run_names_everything_it_misses` (`firecracker.rs:421`, asserts that the
   message holds `x86_64-unknown-linux-musl`) — cited
+- **Files:** a new module `crates/spindle-qemu/tests/spindle-qemu/guest_binaries.rs` and its `mod` line in `crates/spindle-qemu/tests/spindle-qemu/main.rs`, where U3 also adds `mod probe;` — inferred (added after critic round 1)
 - **Documents:** `AGENTS.md:124-129`, the VM tests paragraph — inferred
 - **Would collide with:** U3 `story:qemu-tcp-test-intermittent` in `microvm.rs`: this story edits
   `prepare()` (`:42-66`) only, U3 the tcp test body (`:245-306`). U4

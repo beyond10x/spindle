@@ -6,12 +6,13 @@ status: draft
 title: The small-view writer test stays inside the PostgreSQL lane's per-test bound
 relations:
 - serves: vision:spindle
+- depends_on: story:feed-turn-wait-under-long-hold
 scope:
 - confidence: cited
   path: crates/spindle-host/tests/spindle-host/adversary_concurrent_reads.rs
 - confidence: cited
   path: crates/spindle-host/tests/spindle-host/postgres.rs
-revision: 2
+revision: 5
 ---
 ## Outcome
 
@@ -33,12 +34,66 @@ with the runner's load and has no cap of its own.
 
 ## Acceptance
 
-- The PostgreSQL case's time has a cap under the lane's bound that does not depend on the
-  runner's speed: the blocks stop at a deadline (at most 8 s) or after their count, whichever is
-  first, and the comparison uses the blocks that ran, with at least a named minimum of commands in
-  each mode.
-- The memory-store case (`adversary_reading_a_small_view_does_not_make_each_write_copy_the_whole_store`)
-  keeps its verdict and stays under 60 s.
-- With the read made to copy the store on each write (a mutant of the reading handle), both cases
-  still fail.
-- The PostgreSQL lane passes 10 runs in a row through the pool, the test under 10 s in each.
+- `reading_a_small_view_does_not_make_the_writer_pay` (`crates/spindle-host/tests/spindle-host/postgres.rs:123`,
+  the PostgreSQL lane) has one deadline of 8 s from its start that covers the reset of its loans
+  and the blocks of commands. The reset holds 200 loans, not 500. The blocks stop at the deadline
+  or after their count, whichever comes first, and the comparison uses the blocks that ran. The
+  case runs under 10 s on a loaded runner, inside the lane's 15 s bound.
+- Each mode needs at least 10 commands (`MIN_COMMANDS`, two blocks of `BLOCK` = 5). With fewer in
+  either mode the case fails, and its message names both counts and the deadline. It does not
+  skip.
+- `the_blocks_stop_at_their_deadline` (`crates/spindle-host/tests/spindle-host/adversary_concurrent_reads.rs`,
+  memory store, not ignored): `joins` runs with a submit that sleeps 200 ms per command through the
+  new seam (D2) and a deadline of 2 s. It returns within the deadline plus one block (5 commands
+  and one `SWITCH`), and with fewer than `BLOCKS * 2` blocks. It fails before the change, which has
+  no deadline: the 80 commands take 16 s. It runs under 4 s.
+- `too_few_commands_fail_naming_the_counts` (same file, not ignored): `assert_not_paid_for` with 3
+  idle and 3 reading times panics, and the panic holds "3" for each mode and `MIN_COMMANDS`. It runs
+  under 1 s.
+- The memory-store cases keep their verdicts and stay under 60 s:
+  `adversary_reading_a_small_view_does_not_make_each_write_copy_the_whole_store` (`:331`) and
+  `adversary_reading_the_events_does_not_make_each_command_copy_every_event_published` (`:351`).
+- Shown once, then reverted, not a test: with the read made to copy the store on each write (a
+  mutant of the reading handle), the PostgreSQL case and the memory case of `:331` both fail.
+- Measurement, not a test, taken at the wave gate on `wave/40` with U1 merged (D4): a script
+  without the `slot` prefix runs `slot --timeout 30m --tokens 4 task check:postgres` 10 times in a
+  row. The report gives the pass count (the bar is 10 of 10) and this case's slowest time (the
+  bar is under 10 s).
+
+## Decided when scoped
+
+The coordinator took each option on 2026-11-29, after critic round 1.
+
+- D1 A: one deadline covers the whole PostgreSQL case, reset and blocks, and the reset holds 200
+  loans. At about 3.3 ms a loan (`postgres.rs:95-101`) the reset takes under 1 s, and the blocks
+  get the rest of the 8 s. Rejected B: a cap on the blocks alone, because the reset of 500 loans
+  is not capped and can itself push the case past 15 s on a loaded runner.
+- D2 A: `joins` takes the deadline and the submit function as parameters, so a test can slow each
+  command without a change to `Host`. The three callers pass `submit` and a deadline: 8 s for
+  PostgreSQL, 30 s for the memory cases.
+- D3 A: fewer than `MIN_COMMANDS` in either mode fails the case and names both counts. Rejected:
+  a skip, because a skipped case on a loaded runner would pass a writer that pays for the read.
+- D4 A: this story is built after `story:feed-turn-wait-under-long-hold` (U1) merges, its worktree
+  cut from `wave/40` with U1 in. The PostgreSQL case reads through `Reader::list`
+  (`crates/spindle-host/src/host/reader.rs:327`) and the kernel's PostgreSQL `SharedReading`
+  (`crates/spindle-kernel/src/postgres.rs:1459`), whose turns U1 rewrites. The 10-run measurement
+  and the mutant run on the tree with U1 in.
+
+## Scope
+
+Derived 2026-11-29 by the coordinator at fbb72b910 after critic round 1. Every line is **cited**
+(read from the tree) or **inferred** (a reading that could be wrong).
+
+- **Primary surface:** the spindle-host test helper `joins` and its callers — cited
+- **Files:** `crates/spindle-host/tests/spindle-host/adversary_concurrent_reads.rs`: the constants
+  `BLOCK`, `BLOCKS`, `SWITCH` (`:241-243`), `joins` (`:249-292`), `trimmed_mean` (`:304-310`),
+  `assert_not_paid_for` (`:315-324`), the memory cases `:331-334` and `:351-370`,
+  `small_view_not_paid_for` (`:338-346`) — cited
+- **Files:** `crates/spindle-host/tests/spindle-host/postgres.rs:117-125`, the PostgreSQL case and
+  its loan count — cited
+- **Read path, not edited:** `Reader::list` (`crates/spindle-host/src/host/reader.rs:327`) through
+  the kernel's PostgreSQL reading handle (`crates/spindle-kernel/src/postgres.rs:1459`), which U1
+  rewrites — inferred
+- **Documents:** none. A test change writes no CHANGELOG entry.
+- **Would collide with:** no file of another wave 40 unit. It shares the reading handle with U1
+  through the order in D4.

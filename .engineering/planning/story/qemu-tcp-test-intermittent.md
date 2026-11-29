@@ -6,6 +6,7 @@ status: draft
 title: Two QEMU instances reach each other over TCP every time
 relations:
 - serves: vision:spindle
+- depends_on: story:vm-guest-binaries-built-by-check-vm
 scope:
 - confidence: inferred
   path: crates/spindle-qemu/src/bin/init/guest.rs
@@ -17,7 +18,7 @@ scope:
   path: crates/spindle-qemu/tests/spindle-qemu/microvm.rs
 - confidence: inferred
   path: crates/spindle-qemu/tests/spindle-qemu/probe.rs
-revision: 4
+revision: 6
 ---
 ## Outcome
 
@@ -50,7 +51,7 @@ cannot cross-wire guests: each launcher has its own namespace and network group 
   `CARGO_BIN_EXE_spindle-qemu-probe serve 127.0.0.1:<port>`, connects, sends a line, reads the
   reply and keeps the connection open. The probe exits 0 within 5 s. It fails before the change:
   the probe still runs at 5 s (it would block 30 s and exit 1), and the test kills it. It runs
-  under 6 s.
+  under 6 s. It uses the loopback interface only.
 - In `two_qemu_instances_reach_each_other_over_tcp` (`microvm.rs:245-306`), each assertion
   (`:295`, `:297`, `:303`) prints both consoles, both `qemu.log` files, and the time from launch
   to the first `spindle-init: eth0` console line (boot) and from launch to the return of `wait`
@@ -58,21 +59,35 @@ cannot cross-wire guests: each launcher has its own namespace and network group 
 - The test waits for both microVMs under one deadline of at most 50 s, replacing the two waits of
   `BOOT` (90 s each, `microvm.rs:21`, `finished` `:158-171`).
 - The probe's other callers keep passing: `adversary.rs:342`, `:384` and `:494`.
-- Measurement, not a test: the whole spindle-qemu binary with `--include-ignored` runs 20 times in
-  a row through the pool at `cargo test`'s default thread count, each run as its own pool job. The
-  report gives the pass count and the slowest boot and exit times.
+- Measurement, not a test, on this unit's head, cut from `wave/40` with U2 in (D5): a script
+  without the `slot` prefix runs `task check:vm` 20 times in a row, each run building the guest
+  binaries the way U2's step does; cargo inside goes through the shim. The bar is 20 of 20 runs
+  passed. The report gives the pass count and the slowest boot and exit times. A failed run is
+  reported with its consoles, and the unit is not green below 20 of 20.
 
 ## Decided when scoped
 
-The coordinator took each option on 2026-11-29.
+The coordinator took each option on 2026-11-29; D1 was answered and D5 and D6 added after critic
+round 1.
 
 - D1 A: `serve` sets `SO_LINGER` on the accepted connection and closes it after the reply, without
-  `read_to_end` (`libc` is already a dependency, `crates/spindle-qemu/Cargo.toml:21`).
+  `read_to_end` (`libc` is already a dependency, `crates/spindle-qemu/Cargo.toml:21`). The comment
+  at `probe.rs:100-102` kept `read_to_end` so that the probe would not exit, and the guest would
+  not power off, before the reply reached the caller. A linger of a few seconds keeps that: the
+  close does not return until the reply and the close are acknowledged, or the linger ends. What
+  it drops is the wait for the caller's own close, which nothing sends again once the caller's
+  guest has powered off, and which is the likely cause of the failure.
 - D2 A: no `tcdrain` before power-off in guest init. It is added only if the 20-run measurement
   shows a lost exit report (`Exit{None,None}`, `lib.rs:529-534`).
 - D3 A: "boot" is the first `spindle-init: eth0` console line.
 - D4 A: this story does not edit `prepare()` (`microvm.rs:42-66`) or `Taskfile.yml`. Both belong
   to U2 `story:vm-guest-binaries-built-by-check-vm`.
+- D5 A: this story is built after U2 merges, its worktree cut from `wave/40` with U2 in. Its
+  measurement boots the guest binaries that U2's step builds (release), not the debug guests the
+  nested build makes today, and after U2 a plain `cargo test` could boot a probe built before this
+  story's change.
+- D6 A: the first draft asked that 20 runs pass. That bar stays: 20 of 20, measured through
+  `task check:vm`.
 
 ## Scope
 

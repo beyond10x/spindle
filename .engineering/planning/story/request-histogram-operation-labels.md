@@ -25,7 +25,7 @@ scope:
   path: crates/spindle-ingress/src/surface.rs
 - confidence: inferred
   path: crates/spindle-ingress/tests/spindle-ingress/adversary_w35_u2.rs
-- confidence: cited
+- confidence: inferred
   path: crates/spindle-ingress/tests/spindle-ingress/observe.rs
 - confidence: inferred
   path: docs/design/observe.md
@@ -37,7 +37,7 @@ scope:
   path: ess/generated
 - confidence: inferred
   path: website/docs/concepts/observe.md
-revision: 7
+revision: 10
 ---
 ## Outcome
 
@@ -77,11 +77,19 @@ D1 A) kept fixed, and five tests pin those labels.
   `crates/spindle-cli/tests/spindle-cli/observe.rs:979-982`
   (`the_metrics_count_a_scripted_request_sequence`) and `:1365-1368`
   (`a_reset_leaves_counters_and_the_log_intact`).
-- `slot task docs-check` exits 0 after the model text and the generated schema change.
+- `the_model_counts_the_families_it_specifies` (`crates/spindle-ingress/tests/spindle-ingress/observe.rs`):
+  the number in the `MetricLabel` description's sentence "The N families specified with the
+  vocabulary", read from the generated schema the way `adversary_w35_u2.rs:308` (`description`)
+  reads it, equals the number of families in `families.json`. It fails before the change: the
+  sentence says 18 and the fixture lists 21 since wave 39. The two tests of `adversary_w35_u2.rs`
+  that read the sentence's exception (`:345`, `:444`) keep passing.
+- `slot task check:the_observe_domain_validates check:the_generated_types_have_no_drift`
+  (`Taskfile.yml:319-330`) exits 0 after the change of `ess/domains/observe.yaml` and the
+  regenerated `ess/generated`. It fails on the model edit without the regeneration (shown once).
 
 ## Decided when scoped
 
-The coordinator took each option on 2026-11-29. Settled by the code at 96bde3947: no change to
+The coordinator took each option on 2026-11-29; D4 was corrected after critic round 1. Settled by the code at 96bde3947: no change to
 `SPECIFIED_LABELS` (`metrics.rs:318-328`); `name` is the qualified name, as U4 of wave 39 used it
 (`crates/spindle-telemetry/src/catalogue.rs:207-210`); `kind` stays kept in aggregated mode
 (`KEPT_LABELS`, `metrics.rs:815-819`).
@@ -91,9 +99,12 @@ The coordinator took each option on 2026-11-29. Settled by the code at 96bde3947
   `:1935-1950`, where the IR is in scope), carried on `Route` and on `Note`. Rejected B: splitting
   the qualified name at its last dot, because no check shows that every qualified name splits so.
 - D3 A: `domain` is empty for a console request and for an unrouted request.
-- D4 A: the sentence that "the 18 families … keep their own labels" (`ess/domains/observe.yaml:592-595`,
-  `docs/design/observe.md:307-310`) is amended for this family in this story, and the generated
-  schema under `ess/generated` is regenerated.
+- D4 A: the sentence "The 18 families specified with the vocabulary … keep their own labels"
+  (`ess/domains/observe.yaml:592-595`, `docs/design/observe.md:307-310`) is amended in this story.
+  Its count becomes 21, the families listed since wave 39 added three, and the request histogram
+  is named as carrying `domain`, `kind` and `name` beside its own `method` and `route`. The
+  generated schema under `ess/generated` is regenerated (`task generate:observe`,
+  `Taskfile.yml:312-317`).
 
 ## Scope
 
