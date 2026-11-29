@@ -23,7 +23,7 @@ scope:
   path: crates/spindle-target/Cargo.toml
 - confidence: inferred
   path: crates/spindle-target/src
-revision: 9
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T14:27:05Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":6}}}
 - {from: "proposed", to: "active", at: "2026-11-29T14:27:06Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":6}}}
@@ -64,11 +64,13 @@ against `GUEST_STATUS` (`crates/spindle-firecracker/src/lib.rs:54`) and has the 
 
 - D1: a kernel record is `[`, optional spaces, one or more digits, `.`, exactly six digits, `]`,
   and the rest of its line up to and including its line end (`\r?\n`), the kernel's
-  `[%5lu.%06lu]` prefix. Records are removed from the last record start to the first, each up to
-  the first line end after its start in the text that is left, so a record cut by another loses
-  the inner one first and then its own tail. `reported_exit` takes the last report in the console
-  with every record removed, which is the report that starts latest in the raw text; a cut report
-  of init's therefore wins over earlier report-shaped guest output. A console with no record
+  `[%5lu.%06lu]` prefix. A record runs to the first line end after its start in the raw text, or
+  to the console's end; a record prefix inside an earlier record is part of it, since the kernel
+  writes a record whole under its console lock and records do not nest. One pass from the first
+  byte removes them, linear in the console's length (adversary round 1). `reported_exit` takes
+  the last report in the console with every record removed, which is the report that starts
+  latest in the raw text; a cut report of init's therefore wins over
+  earlier report-shaped guest output. A console with no record
   starting on the report's line reads as today.
 - D2: the removal is one pure function in a new module `console` of `crates/spindle-target` (a
   dependency of both launchers; neither gains one); the crate's `Cargo.toml` description names it.
@@ -107,8 +109,8 @@ against `GUEST_STATUS` (`crates/spindle-firecracker/src/lib.rs:54`) and has the 
 - `text_that_is_no_kernel_record_reads_no_exit`: `spindle-init: exit code=zero\n` and
   `spindle-init: exit code=0[not a record]\n` give none.
 - `guest_text_with_short_brackets_is_kept`: `[1.5]` in guest output is not removed.
-- `a_record_cut_by_another_record_is_removed_whole`: `spindle-init: exit code=0[    6.041287] net
-  eth[    6.053985] x\n5\n\n` gives `code 0`.
+- `a_stamp_inside_a_kernel_record_is_part_of_it`: `spindle-init: exit code=0[    6.041287] net
+  eth[    6.053985] x\n\n` gives `code 0`.
 - `the_cleaned_offsets_point_into_the_raw_console`: a unit test of the `console` function: for a
   console with two records, each kept segment's raw start addresses the same bytes in the raw
   text, and the report's first byte maps to its raw offset.
