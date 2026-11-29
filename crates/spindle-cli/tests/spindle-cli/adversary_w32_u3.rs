@@ -660,12 +660,19 @@ mod postgres {
 
     /// Round 2, the remaining waits for a read slot: with `database_pool` 2 the board's reading
     /// handle runs one read at a time. An events read waiting for the feed behind another
-    /// session's open transaction holds that slot, and a view read (`GET /tasks`) waits behind it
-    /// for its turn. Once SIGTERM comes the events read gives its slot up, the view read scans,
-    /// and the run exits within the 5 s bound.
+    /// session's open transaction holds no slot while it waits
+    /// (`story:feed-turn-wait-under-long-hold`), so a view read (`GET /tasks`) beside it answers
+    /// at once. The events read is still waiting when SIGTERM comes, is given up and answered
+    /// `503`, and the run exits within the 5 s bound.
+    ///
+    /// Before that story the events read held the slot across its wait, and the view read waited
+    /// behind it until SIGTERM made it give the slot up; this case was named
+    /// `a_view_read_waiting_for_a_slot_behind_an_events_read_does_not_hold_the_exit`. Since the
+    /// story, a read holds a slot for one statement only, and none of those statements looks at
+    /// the stop flag, so no read can be made to wait for a slot behind one that SIGTERM ends.
     #[test]
     #[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
-    fn a_view_read_waiting_for_a_slot_behind_an_events_read_does_not_hold_the_exit() {
+    fn a_view_read_beside_an_events_read_held_in_the_feed_answers_and_the_exit_is_not_held() {
         let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
         let environment = plain_environment(directory.path());
         let schema = schema();
@@ -685,14 +692,19 @@ mod postgres {
         let (events, events_thread) = read_beside(leader.address, "/api/events");
         std::thread::sleep(Duration::from_millis(300));
         let (view, view_thread) = read_beside(leader.address, "/tasks");
+        // story:feed-turn-wait-under-long-hold: the events read waits for the feed on no slot, so
+        // the view read no longer waits behind it.
         let early = view.recv_timeout(Duration::from_millis(500));
         assert!(
-            early.is_err(),
-            "the view read waits for the slot the events read holds: {early:?}"
+            matches!(early, Ok((_, 200, _))),
+            "the view read answers while the events read waits for the feed: {early:?}"
+        );
+        assert!(
+            events.try_recv().is_err(),
+            "the events read still waits for t2, which the open transaction withholds"
         );
         let signalled = leader.terminate();
         let exit = exit_holding(&mut leader, &holder, signalled, ALLOWANCE);
-        let viewed = view.recv_timeout(Duration::from_secs(5)).ok();
         let read = events.recv_timeout(Duration::from_secs(5)).ok();
         let _ = view_thread.join();
         let _ = events_thread.join();
@@ -705,12 +717,7 @@ mod postgres {
         });
         let took = exited.saturating_duration_since(signalled);
         eprintln!(
-            "the leader exited {took:?} after SIGTERM; the view answered {:?} {:?}; the events \
-             read {:?}",
-            viewed
-                .as_ref()
-                .map(|(at, _, _)| at.saturating_duration_since(signalled)),
-            viewed.as_ref().map(|(_, status, body)| (status, body)),
+            "the leader exited {took:?} after SIGTERM; the events read {:?}",
             read.as_ref().map(|(_, status, _)| status)
         );
         assert!(
@@ -719,5 +726,10 @@ mod postgres {
             leader.printed()
         );
         assert_eq!(status.code(), Some(143), "{}", leader.printed());
+        assert_eq!(
+            read.map(|(_, status, _)| status),
+            Some(503),
+            "the events read still waiting at SIGTERM is given up and answered 503"
+        );
     }
 }
