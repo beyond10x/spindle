@@ -18,6 +18,13 @@ are Spindle's releases.
   `kpi/baseline/*.json` that exists, and `check:the_kpi_fixtures_refuse_what_they_must` holds that
   the schema refuses a negative tolerance, an unknown lane, job or direction, and a value that is
   not an integer.
+- `spindle-kpi` (`crates/spindle-kpi`) records every key-figure measurement and holds it against
+  the committed baseline: `record` writes `target/kpi/measured/<id>.json` with its commit and CI
+  run; `task check` removes that directory first and runs `task check:kpi` last, which fails on a
+  figure worse than its band, an improvement not taken into the baseline, a missing or stale
+  measurement, a baseline worse than on the compared revision without `authorized_by`, and a lane
+  whose enum, catalogue and baseline disagree; `task kpi:take` and `task kpi:seed` write the
+  baseline. No lane has a baseline yet, so the check holds nothing today.
 
 ### Changed
 

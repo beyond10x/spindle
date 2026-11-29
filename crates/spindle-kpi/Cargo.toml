@@ -1,0 +1,15 @@
+[package]
+name = "spindle-kpi"
+description = "Records Spindle's key figures and holds them against the committed baseline: record, check, take and seed."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+spindle-kpi-api = { path = "../spindle-kpi-api", default-features = false }

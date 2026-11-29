@@ -1,0 +1,8 @@
+//! The one test binary of `spindle-kpi`: each case on a temporary git repository under
+//! `CARGO_TARGET_TMPDIR` holding a stub lane schema, catalogue and baseline; no network.
+
+mod check;
+mod record;
+mod support;
+mod take;
+mod writers;
