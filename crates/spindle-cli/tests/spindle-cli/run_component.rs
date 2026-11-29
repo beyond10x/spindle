@@ -1,0 +1,859 @@
+//! `run --component` (`story:run-one-component`): one component of any specification in its own
+//! process, its event bindings carried over TCP, started as the process launcher starts an
+//! instance.
+//!
+//! Every process a case starts is held by a guard that stops it when dropped (the launcher's
+//! instances, and [`Guard`]), so a failing assertion never leaves a child running; every wait has a
+//! hard bound, and a case's waits together stay below the runner's kill.
+//!
+//! On Linux a case that lets a child bind its own link listener gives it an address on a loopback
+//! host of the case's own (`127.53.45.<n>`, [`host_of`]) at a port it holds on `127.0.0.1` until
+//! it ends ([`ports`]), as `processes.rs` does; elsewhere the port is picked and let go. Every
+//! ingress is a listener the case binds and hands over, so none is picked and let go.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use clap::Parser;
+use serde_json::{Value, json};
+use spindle_target::{Artifact, Exit, LaunchPlan, Launcher, Peer, ProcessLauncher, Resources};
+use spindle_telemetry::FrameReader;
+
+/// The test runner kills a case at this age (`.config/nextest.toml`).
+const KILL: Duration = Duration::from_secs(60);
+/// How long a process may take to listen, to link, to answer a request or to end refused.
+const START_WITHIN: Duration = Duration::from_secs(30);
+/// How long a case waits to see that a request is not answered yet.
+const NOT_YET: Duration = Duration::from_millis(500);
+/// How long a component takes to end once its peer has gone or it was told to stop.
+const END_WITHIN: Duration = Duration::from_secs(10);
+/// How many `Tick` commands the rally case sends after `OpenMatch`.
+const TICKS: usize = 16;
+const _: () = assert!(
+    START_WITHIN.as_secs() + 2 * END_WITHIN.as_secs() < KILL.as_secs(),
+    "rally_split_matches_one_process links and drives the match under one deadline, then waits \
+     for the table to stop and for the players to end, below the runner's kill"
+);
+const _: () = assert!(
+    START_WITHIN.as_secs() + 1 < KILL.as_secs(),
+    "a_second_specification_runs_split, run_component_serves_on_the_inherited_listeners, \
+     run_component_accepts_the_launcher_environment, a_missing_peer_is_named, \
+     a_networked_component_without_an_ingress_is_named and a_served_flag_with_component_is_refused \
+     each wait under one deadline, plus NOT_YET, below the runner's kill"
+);
+
+const RALLY: &str = "examples/rally/ess";
+const NOTES: &str = "crates/spindle-control/tests/fixtures/notes";
+const LAPTOP: &str = "examples/environments/laptop.toml";
+const PROCESSES: &str = "examples/environments/laptop-processes.toml";
+const TOKEN: &str = "run-component-ingress-token";
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("the workspace")
+}
+
+/// `dir`, named relative to the crate, the working directory of the test and of every process it
+/// starts, so a socket path in it fits `sun_path` however deep the tree lies.
+fn relative_to_the_crate(dir: &Path) -> PathBuf {
+    let inside = dir
+        .canonicalize()
+        .expect("the directory")
+        .strip_prefix(root())
+        .expect("the target directory is in the workspace")
+        .to_path_buf();
+    Path::new("../..").join(inside)
+}
+
+/// Every case of this file that lets a child bind a link listener at an address the case names,
+/// in order: on Linux the `n`-th listens on `127.53.45.<n>`.
+const CASES: [&str; 2] = [
+    "rally_split_matches_one_process",
+    "run_component_serves_on_the_inherited_listeners",
+];
+
+/// The loopback host the processes of `case` listen on: its own on Linux, `127.0.0.1` elsewhere.
+fn host_of(case: &str) -> Ipv4Addr {
+    let place = CASES
+        .iter()
+        .position(|listed| *listed == case)
+        .unwrap_or_else(|| panic!("{case} is not in CASES"));
+    if cfg!(target_os = "linux") {
+        Ipv4Addr::new(
+            127,
+            53,
+            45,
+            u8::try_from(place + 1).expect("fewer than 255 cases"),
+        )
+    } else {
+        Ipv4Addr::LOCALHOST
+    }
+}
+
+/// The addresses one case hands its processes, each on the case's own host, at a port held on
+/// `127.0.0.1` for as long as this lives where that host is not `127.0.0.1` itself.
+struct Ports {
+    addresses: Vec<SocketAddr>,
+    _held: Vec<TcpListener>,
+}
+
+fn ports(case: &str, count: usize) -> Ports {
+    let own = host_of(case);
+    let mut held = (0..count)
+        .map(|_| TcpListener::bind("127.0.0.1:0").expect("a loopback port"))
+        .collect::<Vec<_>>();
+    let addresses = held
+        .iter()
+        .map(|listener| {
+            SocketAddr::new(
+                IpAddr::V4(own),
+                listener.local_addr().expect("bound").port(),
+            )
+        })
+        .collect();
+    if own == Ipv4Addr::LOCALHOST {
+        held.clear();
+    }
+    Ports {
+        addresses,
+        _held: held,
+    }
+}
+
+/// A listener on `127.0.0.1` at a port the system chose, and its address.
+fn bound() -> (TcpListener, SocketAddr) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
+    let address = listener.local_addr().expect("bound");
+    (listener, address)
+}
+
+/// `run <spec> --environment laptop-processes.toml`, the command line `deploy` gives an instance.
+fn artifact(spec: &str) -> Artifact {
+    Artifact::HostBinary {
+        path: PathBuf::from(env!("CARGO_BIN_EXE_b10x-spindle")),
+        args: vec![
+            "run".to_owned(),
+            root().join(spec).display().to_string(),
+            "--environment".to_owned(),
+            root().join(PROCESSES).display().to_string(),
+        ],
+    }
+}
+
+fn plan(
+    spec: &str,
+    component: &str,
+    listen: SocketAddr,
+    peers: &[(&str, SocketAddr)],
+) -> LaunchPlan {
+    LaunchPlan {
+        instance_id: format!("{component}-0"),
+        component: component.to_owned(),
+        settings: Vec::new(),
+        artifact: artifact(spec),
+        request: Resources::default(),
+        listen,
+        peers: peers
+            .iter()
+            .map(|(peer, address)| Peer {
+                component: (*peer).to_owned(),
+                address: *address,
+            })
+            .collect(),
+    }
+}
+
+/// The settings `deploy` gives an instance reached over the network: its ingress and the token.
+fn ingress_settings(ingress: SocketAddr) -> Vec<(String, String)> {
+    vec![
+        ("ingress".to_owned(), ingress.to_string()),
+        ("ingress_token".to_owned(), TOKEN.to_owned()),
+    ]
+}
+
+fn console(instance: &dyn spindle_target::Running) -> String {
+    std::fs::read_to_string(instance.console()).unwrap_or_default()
+}
+
+/// Waits at most `within` for `instance` to end; the guard stops it if the test gives up.
+fn ended(instance: &mut dyn spindle_target::Running, within: Duration) -> Exit {
+    match instance.wait(within).expect("the instance is observable") {
+        Some(exit) => exit,
+        None => panic!(
+            "{} did not end within {within:?}; console:\n{}",
+            instance.instance_id(),
+            console(instance)
+        ),
+    }
+}
+
+/// The method and path of `operation`'s route on `component`'s ingress, each path variable
+/// filled from `input`.
+fn route(spec: &str, component: &str, operation: &str, input: &Value) -> (String, String) {
+    let ir = spindle_spec::load(&root().join(spec))
+        .expect("the specification compiles")
+        .ir;
+    let surface = spindle_ingress::Surface::new(&ir, &[component.to_owned()], None)
+        .expect("the component's surface is routed");
+    let route = surface
+        .routes()
+        .iter()
+        .find(|route| route.operation.name() == operation)
+        .unwrap_or_else(|| panic!("a route for {operation}"));
+    let path = route
+        .variables()
+        .iter()
+        .fold(route.path.clone(), |path, variable| {
+            let value = match &input[variable.field.as_str()] {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            path.replace(&format!("{{{}}}", variable.field), &value)
+        });
+    (route.method.as_str().to_uppercase(), path)
+}
+
+/// Writes `method path` with `body` and the token on `stream`, a connection to an ingress.
+fn send(stream: &mut TcpStream, method: &str, path: &str, body: Option<&Value>) {
+    let port = stream.peer_addr().expect("connected").port();
+    let body = body.map(Value::to_string).unwrap_or_default();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {TOKEN}\r\n\
+         Connection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("the request is written");
+}
+
+/// The status and body `stream` answers before it closes, waiting at most `within` for each read.
+fn answer(mut stream: TcpStream, within: Duration) -> (u16, String) {
+    stream
+        .set_read_timeout(Some(within))
+        .expect("a read timeout");
+    let mut answer = Vec::new();
+    let _ = stream.read_to_end(&mut answer);
+    let answer = String::from_utf8_lossy(&answer).into_owned();
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap_or((&answer, ""));
+    let status = head
+        .split(' ')
+        .nth(1)
+        .and_then(|status| status.parse().ok())
+        .unwrap_or(0);
+    (status, body.to_owned())
+}
+
+/// One request to the ingress at `address`, answered within `within`.
+fn call(
+    address: SocketAddr,
+    (method, path): &(String, String),
+    body: Option<&Value>,
+    within: Duration,
+) -> (u16, String) {
+    let mut stream = TcpStream::connect(address).expect("the ingress takes a connection");
+    send(&mut stream, method, path, body);
+    answer(stream, within)
+}
+
+/// A child process killed and reaped when dropped.
+struct Guard(Child);
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// `b10x-spindle` with `arguments`, run from the workspace with no `SPINDLE_` variable but
+/// `variables`.
+fn spindle(arguments: &[&str], variables: &[(&str, String)]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_b10x-spindle"));
+    command.current_dir(root()).args(arguments);
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("SPINDLE_") {
+            command.env_remove(name);
+        }
+    }
+    for (name, value) in variables {
+        command.env(name, value);
+    }
+    command
+}
+
+/// The exit code, stdout and stderr of `command`, which must end within `within`.
+fn finished(mut command: Command, within: Duration) -> (Option<i32>, String, String) {
+    let mut child = Guard(
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("b10x-spindle starts"),
+    );
+    let mut stdout = child.0.stdout.take().expect("stdout is piped");
+    let mut stderr = child.0.stderr.take().expect("stderr is piped");
+    let out = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stdout.read_to_string(&mut text);
+        text
+    });
+    let err = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text);
+        text
+    });
+    let deadline = Instant::now() + within;
+    let status = loop {
+        if let Some(status) = child.0.try_wait().expect("the child is observable") {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "b10x-spindle {:?} did not end within {within:?}",
+            command.get_args().collect::<Vec<_>>()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let stdout = out.join().expect("stdout is read");
+    let stderr = err.join().expect("stderr is read");
+    (status.code(), stdout, stderr)
+}
+
+/// The served `run` of rally on `laptop.toml`, every component in one process, and the address
+/// it prints once listening.
+fn served_rally() -> (Guard, SocketAddr) {
+    let mut child = Guard(
+        spindle(&["run", RALLY, "--environment", LAPTOP], &[])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("b10x-spindle starts"),
+    );
+    let stdout = child.0.stdout.take().expect("stdout is piped");
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = BufReader::new(stdout).read_line(&mut line);
+        let _ = sender.send(line);
+    });
+    let line = receiver
+        .recv_timeout(START_WITHIN)
+        .unwrap_or_else(|error| panic!("the served run printed no line: {error}"));
+    let ready: Value =
+        serde_json::from_str(&line).unwrap_or_else(|error| panic!("{line:?} is not JSON: {error}"));
+    let address = ready["listening"]
+        .as_str()
+        .and_then(|address| address.parse().ok())
+        .unwrap_or_else(|| panic!("the served run names no address: {ready}"));
+    (child, address)
+}
+
+/// story:run-one-component, acceptance 1: rally served in one process, and rally as three
+/// `run --component` processes, the table's ingress and link listener handed over and the players
+/// binding theirs, are sent the same `OpenMatch` and the same `Tick` commands through the table's
+/// ingress; the `MatchState` both answer is equal after each. No periodic binding fires in either
+/// (D1), so only the commands move the ball. Then the table is stopped with SIGTERM and exits 143,
+/// and each player exits 1 naming the table (D7).
+#[test]
+fn rally_split_matches_one_process() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let ports = ports("rally_split_matches_one_process", 2);
+    let [west, east] = ports.addresses[..] else {
+        panic!("two addresses");
+    };
+    let (link, link_address) = bound();
+    let (ingress, ingress_address) = bound();
+    let mut launcher = ProcessLauncher::new(dir.path().join("consoles"));
+    let mut table_plan = plan(
+        RALLY,
+        "rally-table",
+        link_address,
+        &[("rally-player-west", west), ("rally-player-east", east)],
+    );
+    table_plan.settings = ingress_settings(ingress_address);
+    launcher.hand(&table_plan.instance_id, link, Some(ingress));
+    let mut table = launcher.launch(&table_plan).expect("the table starts");
+    let mut players = [("rally-player-west", west), ("rally-player-east", east)]
+        .into_iter()
+        .map(|(player, address)| {
+            launcher
+                .launch(&plan(
+                    RALLY,
+                    player,
+                    address,
+                    &[("rally-table", link_address)],
+                ))
+                .expect("the player starts")
+        })
+        .collect::<Vec<_>>();
+    let (_served, served) = served_rally();
+
+    let deadline = Instant::now() + START_WITHIN;
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let open = json!({"match_id": "m1", "target_score": 2});
+    let tick = json!({"match_id": "m1"});
+    let commands = std::iter::once(("rally.table.OpenMatch", open))
+        .chain(std::iter::repeat_n(("rally.table.Tick", tick), TICKS));
+    let state = route(
+        RALLY,
+        "rally-table",
+        "rally.table.MatchState",
+        &json!({"match_id": "m1"}),
+    );
+    for (index, (command, input)) in commands.enumerate() {
+        let sent = route(RALLY, "rally-table", command, &input);
+        let one = call(served, &sent, Some(&input), left());
+        let split = call(ingress_address, &sent, Some(&input), left());
+        assert_eq!(
+            split.0,
+            one.0,
+            "command {index}, {command}: the split run answered {split:?}, the one process \
+             {one:?}; table:\n{}",
+            console(table.as_ref())
+        );
+        let one = call(served, &state, None, left());
+        let split = call(ingress_address, &state, None, left());
+        assert_eq!(one.0, 200, "the one process's MatchState: {one:?}");
+        let one: Value = serde_json::from_str(&one.1).expect("a MatchState");
+        let split: Value = serde_json::from_str(&split.1).unwrap_or_else(|error| {
+            panic!(
+                "the split MatchState after command {index} is not JSON ({error}): {split:?}; \
+                 table:\n{}",
+                console(table.as_ref())
+            )
+        });
+        assert_eq!(split, one, "MatchState after command {index}, {command}");
+    }
+
+    let exit = table.stop().expect("the table stops");
+    assert_eq!(
+        exit.code,
+        Some(143),
+        "SIGTERM ends the table with 143: {exit:?}\n{}",
+        console(table.as_ref())
+    );
+    for player in &mut players {
+        let exit = ended(player.as_mut(), END_WITHIN);
+        let text = console(player.as_ref());
+        assert_eq!(exit.code, Some(1), "{exit:?}:\n{text}");
+        assert!(
+            text.contains("the link to rally-table"),
+            "{} names the table whose link closed:\n{text}",
+            player.instance_id()
+        );
+    }
+}
+
+/// story:run-one-component, acceptance 2 (D5): the `notes` fixture as two `run --component`
+/// processes. `pad` is sent one `WriteNote` on its ingress; `shelf`, which only the binding
+/// `shelve-note` reaches, counts `ShelveNote` once in a telemetry frame it sends to the collector
+/// the case binds (`SPINDLE_TELEMETRY`, with `SPINDLE_INSTANCE_ID`).
+#[test]
+fn a_second_specification_runs_split() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let socket = relative_to_the_crate(dir.path()).join("telemetry.sock");
+    let collector = UnixListener::bind(&socket).expect("the collector listens");
+    collector
+        .set_nonblocking(true)
+        .expect("a non-blocking collector");
+    let (pad_link, pad_address) = bound();
+    let (ingress, ingress_address) = bound();
+    let (shelf_link, shelf_address) = bound();
+    let mut launcher = ProcessLauncher::new(dir.path().join("consoles"))
+        .with_telemetry(&socket)
+        .expect("the endpoint fits");
+    let mut pad_plan = plan(NOTES, "pad", pad_address, &[("shelf", shelf_address)]);
+    pad_plan.settings = ingress_settings(ingress_address);
+    launcher.hand(&pad_plan.instance_id, pad_link, Some(ingress));
+    let pad = launcher.launch(&pad_plan).expect("the pad starts");
+    let shelf_plan = plan(NOTES, "shelf", shelf_address, &[("pad", pad_address)]);
+    launcher.hand(&shelf_plan.instance_id, shelf_link, None);
+    let shelf = launcher.launch(&shelf_plan).expect("the shelf starts");
+
+    let deadline = Instant::now() + START_WITHIN;
+    let input = json!({"note_id": "n1", "text": "split"});
+    let write = route(NOTES, "pad", "notes.pad.WriteNote", &input);
+    let written = call(ingress_address, &write, Some(&input), START_WITHIN);
+    assert!(
+        (200..300).contains(&written.0),
+        "WriteNote: {written:?}\npad:\n{}\nshelf:\n{}",
+        console(pad.as_ref()),
+        console(shelf.as_ref())
+    );
+
+    let counted = "command.notes.shelf.ShelveNote.shelved";
+    let ir = spindle_spec::load(&root().join(NOTES))
+        .expect("notes compiles")
+        .ir;
+    let catalogue = spindle_telemetry::catalogue(&ir, "shelf").expect("a component");
+    assert!(
+        catalogue
+            .counters
+            .iter()
+            .any(|counter| counter.name == counted),
+        "{counted} is a counter of shelf"
+    );
+    // Each process that connects to the collector is read on a thread of its own, every frame
+    // handed here; the threads end with the case, their reads bounded.
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        while Instant::now() < deadline {
+            match collector.accept() {
+                Ok((stream, _)) => {
+                    let sender = sender.clone();
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(START_WITHIN));
+                    std::thread::spawn(move || {
+                        let mut frames = FrameReader::new(BufReader::new(stream));
+                        while let Ok(Some(frame)) = frames.next_frame() {
+                            if sender.send(frame).is_err() {
+                                return;
+                            }
+                        }
+                    });
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+    });
+    let shelved = loop {
+        let frame = receiver
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap_or_else(|error| {
+                panic!(
+                    "no frame of shelf counted {counted} 1 ({error}):\nshelf:\n{}",
+                    console(shelf.as_ref())
+                )
+            });
+        if frame.instance_id != "shelf-0" {
+            continue;
+        }
+        if let Some(counter) = frame
+            .counters
+            .iter()
+            .find(|counter| counter.name == counted && counter.value > 0)
+        {
+            break counter.value;
+        }
+    };
+    assert_eq!(shelved, 1, "shelf counted {counted}");
+}
+
+/// story:run-one-component, acceptance 3 (D4): `pad` started with its link listener and its
+/// ingress handed over (`SPINDLE_LISTEN_FD`, `SPINDLE_INGRESS_FD`). A `WriteNote` sent to the
+/// handed ingress before `shelf` runs is not answered while `shelf` is missing; once `shelf`
+/// starts, on a link listener the case binds and hands it, the command is answered on the handed
+/// ingress. The case lets its own copies go with the handover, so only the children serve those
+/// addresses, and a child that bound one itself would fail on the copy it inherited.
+#[test]
+fn run_component_serves_on_the_inherited_listeners() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let ports = ports("run_component_serves_on_the_inherited_listeners", 1);
+    let shelf_address = ports.addresses[0];
+    let (pad_link, pad_address) = bound();
+    let (ingress, ingress_address) = bound();
+    let mut launcher = ProcessLauncher::new(dir.path().join("consoles"));
+    let mut pad_plan = plan(NOTES, "pad", pad_address, &[("shelf", shelf_address)]);
+    pad_plan.settings = ingress_settings(ingress_address);
+    launcher.hand(&pad_plan.instance_id, pad_link, Some(ingress));
+    let mut pad = launcher.launch(&pad_plan).expect("the pad starts");
+
+    let input = json!({"note_id": "early", "text": "before the shelf"});
+    let write = route(NOTES, "pad", "notes.pad.WriteNote", &input);
+    let mut early = TcpStream::connect(ingress_address).expect("the ingress takes a connection");
+    send(&mut early, &write.0, &write.1, Some(&input));
+    early
+        .set_read_timeout(Some(NOT_YET))
+        .expect("a read timeout");
+    let mut byte = [0_u8; 1];
+    let read = early.read(&mut byte);
+    assert!(
+        matches!(&read, Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)),
+        "the command was answered, or its connection closed, before shelf linked: {read:?}\n{}",
+        console(pad.as_ref())
+    );
+    assert!(
+        pad.wait(Duration::ZERO).expect("observable").is_none(),
+        "the pad waits for shelf:\n{}",
+        console(pad.as_ref())
+    );
+
+    let shelf_link = TcpListener::bind(shelf_address).expect("the shelf's link listener binds");
+    let shelf_plan = plan(NOTES, "shelf", shelf_address, &[]);
+    launcher.hand(&shelf_plan.instance_id, shelf_link, None);
+    let shelf = launcher.launch(&shelf_plan).expect("the shelf starts");
+    let (status, body) = answer(early, START_WITHIN);
+    assert!(
+        (200..300).contains(&status),
+        "the command sent before shelf linked answered {status} {body:?} once it did:\npad:\n{}\n\
+         shelf:\n{}",
+        console(pad.as_ref()),
+        console(shelf.as_ref())
+    );
+    let ran = |text: &str, command: &str| {
+        text.lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .any(|line| line.get("ran") == Some(&json!(command)))
+    };
+    let deadline = Instant::now() + END_WITHIN;
+    while !ran(&console(shelf.as_ref()), "notes.shelf.ShelveNote") {
+        assert!(
+            Instant::now() < deadline,
+            "shelf printed no ShelveNote it ran:\n{}",
+            console(shelf.as_ref())
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let listening = format!("\"listening\":\"{pad_address}\"");
+    assert!(
+        console(pad.as_ref()).contains(&listening),
+        "the pad listens on the handed link listener, {listening}:\n{}",
+        console(pad.as_ref())
+    );
+}
+
+/// story:run-one-component, acceptance 4: `pad`, whose `NoteWritten` leads to `shelf`, started
+/// without `SPINDLE_PEER_SHELF` exits 1 naming the peer and the variable, before it listens.
+#[test]
+fn a_missing_peer_is_named() {
+    let (_ingress, ingress_address) = bound();
+    let (code, stdout, stderr) = finished(
+        spindle(
+            &["run", NOTES, "--environment", PROCESSES],
+            &[
+                ("SPINDLE_COMPONENT", "pad".to_owned()),
+                ("SPINDLE_LISTEN", "127.0.0.1:0".to_owned()),
+                ("SPINDLE_SETTING_INGRESS", ingress_address.to_string()),
+                ("SPINDLE_SETTING_INGRESS_TOKEN", TOKEN.to_owned()),
+            ],
+        ),
+        START_WITHIN,
+    );
+    assert_eq!(code, Some(1), "stdout: {stdout}\nstderr: {stderr}");
+    for named in ["shelf", "SPINDLE_PEER_SHELF", "shelve-note"] {
+        assert!(
+            stderr.contains(named),
+            "the refusal names {named}: {stderr}"
+        );
+    }
+    assert!(
+        !stdout.contains("listening"),
+        "nothing listened or ran: {stdout}"
+    );
+}
+
+/// story:run-one-component D2: `pad`, reached over the network, started with neither the setting
+/// `ingress` nor an ingress handed over, exits 1 naming `SPINDLE_SETTING_INGRESS`, before it
+/// listens.
+#[test]
+fn a_networked_component_without_an_ingress_is_named() {
+    let (code, stdout, stderr) = finished(
+        spindle(
+            &["run", NOTES, "--environment", PROCESSES],
+            &[
+                ("SPINDLE_COMPONENT", "pad".to_owned()),
+                ("SPINDLE_LISTEN", "127.0.0.1:0".to_owned()),
+                ("SPINDLE_PEER_SHELF", "127.0.0.1:9".to_owned()),
+            ],
+        ),
+        START_WITHIN,
+    );
+    assert_eq!(code, Some(1), "stdout: {stdout}\nstderr: {stderr}");
+    for named in ["pad", "SPINDLE_SETTING_INGRESS"] {
+        assert!(
+            stderr.contains(named),
+            "the refusal names {named}: {stderr}"
+        );
+    }
+    assert!(
+        !stdout.contains("listening"),
+        "nothing listened or ran: {stdout}"
+    );
+}
+
+/// Every flag of `run` that `--component` refuses, with a value it would take (D3, D6): those
+/// only a served run reads, `--scenario`, `--state`, and those whose work a component run does
+/// not do (`--stdin`, `--decisions`, `--answer-default`, `--drop-retries`, `--clock`,
+/// `--mint-seed`).
+const REFUSED_WITH_COMPONENT: [&[&str]; 29] = [
+    &["--port", "0"],
+    &["--state", "state"],
+    &["--scenario", "scenario.yaml"],
+    &["--http", "binding.yaml"],
+    &["--address", "127.0.0.1"],
+    &["--tls-cert", "cert.pem", "--tls-key", "key.pem"],
+    &["--tls-key", "key.pem", "--tls-cert", "cert.pem"],
+    &[
+        "--tls-client-ca",
+        "ca.pem",
+        "--tls-cert",
+        "c",
+        "--tls-key",
+        "k",
+    ],
+    &["--fixed-actor", "notes.Writer"],
+    &["--fixed-caller", "{}", "--fixed-actor", "notes.Writer"],
+    &["--trusted-caller-header", "X-Caller"],
+    &["--trusted-caller-secret", "secret"],
+    &["--caller-token", "token.toml"],
+    &["--observe"],
+    &["--observe-requests", "5", "--observe"],
+    &["--observe-series", "aggregated", "--observe"],
+    &["--seed", "seed.json"],
+    &["--drain", "1"],
+    &["--max-connections", "4"],
+    &["--max-head-bytes", "4096"],
+    &["--request-timeout", "5"],
+    &["--log-format", "json"],
+    &["--stdin"],
+    &["--decisions", "decisions.toml"],
+    &["--answer-default"],
+    &["--drop-retries"],
+    &["--clock", "2026-02-01T00:00:00Z"],
+    &["--mint-seed", "1"],
+    &["--log-format", "text"],
+];
+
+/// story:run-one-component, acceptance 5 (D3): `run --component` with `--port`, with `--state`
+/// and with `--scenario` each exits 2 naming the conflict, `--component` given as a flag or read
+/// from `SPINDLE_COMPONENT`; and every other flag of [`REFUSED_WITH_COMPONENT`] is refused by the
+/// command line as a conflict with `--component`.
+#[test]
+fn a_served_flag_with_component_is_refused() {
+    for flag in &REFUSED_WITH_COMPONENT[..3] {
+        let mut flagged = vec![
+            "run",
+            NOTES,
+            "--environment",
+            PROCESSES,
+            "--component",
+            "pad",
+        ];
+        flagged.extend_from_slice(flag);
+        let mut from_environment = vec!["run", NOTES, "--environment", PROCESSES];
+        from_environment.extend_from_slice(flag);
+        for (arguments, variables) in [
+            (flagged, Vec::new()),
+            (
+                from_environment,
+                vec![("SPINDLE_COMPONENT", "pad".to_owned())],
+            ),
+        ] {
+            let (code, stdout, stderr) = finished(spindle(&arguments, &variables), START_WITHIN);
+            assert_eq!(
+                code,
+                Some(2),
+                "{arguments:?} {variables:?}\nstdout: {stdout}\nstderr: {stderr}"
+            );
+            for named in ["--component", flag[0]] {
+                assert!(
+                    stderr.contains(named),
+                    "{arguments:?}: stderr names {named}: {stderr}"
+                );
+            }
+            assert!(stdout.is_empty(), "{arguments:?}: nothing ran: {stdout}");
+        }
+    }
+    for flag in REFUSED_WITH_COMPONENT {
+        let mut arguments = vec!["b10x-spindle", "run", "spec", "--environment", "env.toml"];
+        arguments.extend_from_slice(flag);
+        spindle_cli::cli::Cli::try_parse_from(&arguments)
+            .unwrap_or_else(|error| panic!("{flag:?} parses without --component: {error}"));
+        arguments.extend(["--component", "pad"]);
+        let error = spindle_cli::cli::Cli::try_parse_from(&arguments)
+            .err()
+            .unwrap_or_else(|| panic!("{flag:?} is taken with --component"));
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::ArgumentConflict,
+            "{flag:?}: {error}"
+        );
+        let text = error.to_string();
+        assert!(
+            text.contains("--component")
+                && flag
+                    .iter()
+                    .any(|word| word.starts_with("--") && text.contains(word)),
+            "{flag:?}: the error names --component and the flag: {text}"
+        );
+    }
+}
+
+/// story:run-one-component, acceptance 6 (D4): with every variable `deploy` sets for an instance in
+/// its environment (`SPINDLE_INSTANCE_ID`, `SPINDLE_COMPONENT`, `SPINDLE_LISTEN`,
+/// `SPINDLE_TELEMETRY`, `SPINDLE_PEER_<COMPONENT>`, `SPINDLE_LISTEN_FD`, `SPINDLE_INGRESS_FD`, the
+/// settings `ingress` and `ingress_token`, and placement settings such as `link_within` and
+/// `console`), `run` is not refused by the command line, links and answers.
+#[test]
+fn run_component_accepts_the_launcher_environment() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let socket = relative_to_the_crate(dir.path()).join("telemetry.sock");
+    let _collector = UnixListener::bind(&socket).expect("the collector listens");
+    let (pad_link, pad_address) = bound();
+    let (ingress, ingress_address) = bound();
+    let (shelf_link, shelf_address) = bound();
+    let mut launcher = ProcessLauncher::new(dir.path().join("consoles"))
+        .with_telemetry(&socket)
+        .expect("the endpoint fits");
+    let placed = [
+        ("link_within".to_owned(), "20".to_owned()),
+        ("console".to_owned(), "off".to_owned()),
+    ];
+    let mut pad_plan = plan(NOTES, "pad", pad_address, &[("shelf", shelf_address)]);
+    pad_plan.settings = ingress_settings(ingress_address);
+    pad_plan.settings.extend(placed.iter().cloned());
+    let variables = spindle_target::launch_variables(&pad_plan, None).expect("the variables");
+    for variable in [
+        "SPINDLE_INSTANCE_ID",
+        "SPINDLE_COMPONENT",
+        "SPINDLE_LISTEN",
+        "SPINDLE_PEER_SHELF",
+        "SPINDLE_SETTING_INGRESS",
+        "SPINDLE_SETTING_INGRESS_TOKEN",
+        "SPINDLE_SETTING_LINK_WITHIN",
+        "SPINDLE_SETTING_CONSOLE",
+    ] {
+        assert!(
+            variables.contains_key(variable),
+            "the launcher sets {variable}"
+        );
+    }
+    launcher.hand(&pad_plan.instance_id, pad_link, Some(ingress));
+    let pad = launcher.launch(&pad_plan).expect("the pad starts");
+    let mut shelf_plan = plan(NOTES, "shelf", shelf_address, &[("pad", pad_address)]);
+    shelf_plan.settings = placed.to_vec();
+    launcher.hand(&shelf_plan.instance_id, shelf_link, None);
+    let shelf = launcher.launch(&shelf_plan).expect("the shelf starts");
+
+    let input = json!({"note_id": "n1", "text": "launched"});
+    let write = route(NOTES, "pad", "notes.pad.WriteNote", &input);
+    let (status, body) = call(ingress_address, &write, Some(&input), START_WITHIN);
+    let texts = format!(
+        "pad:\n{}\nshelf:\n{}",
+        console(pad.as_ref()),
+        console(shelf.as_ref())
+    );
+    assert!(
+        (200..300).contains(&status),
+        "WriteNote answered {status} {body:?}\n{texts}"
+    );
+    assert!(
+        !texts.contains("cannot be used with"),
+        "no variable was refused as a conflict:\n{texts}"
+    );
+    for (instance, address) in [("pad", pad_address), ("shelf", shelf_address)] {
+        assert!(
+            texts.contains(&format!("\"listening\":\"{address}\"")),
+            "{instance} listens at {address}:\n{texts}"
+        );
+    }
+}

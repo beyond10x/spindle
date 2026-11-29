@@ -66,6 +66,19 @@ are Spindle's releases.
   run's alone. `GET /__spindle/metrics/families` lists 28 families, and the
   `spindle.observe.MetricLabel` description counts 28. `FRAME_LIMIT`'s derivation counts 720
   histograms and 3,500 counters (`story:binding-external-timer-durations`).
+- `run --component <name>` (`SPINDLE_COMPONENT`) runs one component of any specification in its
+  own process, admitted on its own, its event bindings carried over `channel = tcp`, with the
+  launcher contract of `play --component`: `--listen` (`SPINDLE_LISTEN`), the peers at
+  `SPINDLE_PEER_<COMPONENT>`, `--link-within` (`SPINDLE_SETTING_LINK_WITHIN`), the listeners
+  handed at `SPINDLE_LISTEN_FD` and `SPINDLE_INGRESS_FD`, telemetry to `SPINDLE_TELEMETRY`, and a
+  component reached over the network serving its ingress at the setting `ingress` with
+  `ingress_token`; without that setting it exits 1 naming `SPINDLE_SETTING_INGRESS`. A request
+  waits until every link is up; no periodic binding fires; the store is a temporary directory.
+  `--state`, `--scenario`, `--stdin`, `--decisions`, `--answer-default`, `--drop-retries`,
+  `--clock`, `--mint-seed` and every flag only a served run reads but `--console` exit 2 with
+  `--component`. A link that closes exits 1 naming the peer; SIGINT or SIGTERM exits 130 or 143.
+  The set-up `play --component` and `run --component` share is one set of functions in
+  `component.rs` (`story:run-one-component`).
 
 ### Fixed
 

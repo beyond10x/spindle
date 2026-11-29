@@ -105,6 +105,7 @@ mod response_source;
 mod responses;
 mod route_precedence;
 mod run;
+mod run_component;
 mod scenario_reads;
 mod seed;
 mod served_decisions;

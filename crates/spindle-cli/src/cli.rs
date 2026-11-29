@@ -295,6 +295,30 @@ pub enum Command {
     /// running its command does not publish exits 1 before listening or reading stdin, naming the
     /// binding, the event and the component.
     ///
+    /// With `--component`, or `SPINDLE_COMPONENT` as the process launcher sets it, runs one
+    /// component of the specification in this process instead, admitted on its own, its event
+    /// bindings carried over TCP: the environment binds `channel` to `tcp`. It is started as
+    /// `play --component` is: it listens on `--listen` (`SPINDLE_LISTEN`) for the links its peers
+    /// open, connects to each component its events lead to at the address in
+    /// `SPINDLE_PEER_<COMPONENT>`, waiting for it to listen, and waits for a link from each
+    /// component whose events lead to it, one bound, `--link-within` (the setting
+    /// `link_within`), covering both; a peer not reached or not linked within it exits 1 naming
+    /// the peer. `SPINDLE_LISTEN_FD` and `SPINDLE_INGRESS_FD` name listeners its launcher handed it
+    /// already bound, served instead of binding the addresses, and with `SPINDLE_TELEMETRY` set
+    /// it sends its counters there as `spindle-telemetry/1` frames. A component reached over the
+    /// network serves its routes at the setting `ingress` (`SPINDLE_SETTING_INGRESS`), a
+    /// loopback address, refusing a request that does not carry the token in the setting
+    /// `ingress_token` or whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`. Before
+    /// anything listens, a peer without its variable exits 1 naming every such peer and variable,
+    /// and a component reached over the network without `ingress` exits 1 naming
+    /// `SPINDLE_SETTING_INGRESS`. It prints `{"component", "listening", "peers"}` once listening.
+    /// A request waits until every link is up; each command then runs with everything its events
+    /// lead to on every process before it is answered, and each command it runs is printed as
+    /// one JSON line, `{"ran", "cause", "outcome"}`. No periodic binding fires. Its state is kept
+    /// in a temporary directory removed when it ends, and an environment document with a `[seed]`
+    /// or a `[decisions]` table exits 1. A link that closes, or a peer that breaks the link
+    /// protocol, exits 1 naming the peer; SIGINT or SIGTERM exits 130 or 143.
+    ///
     /// Each durable store (the `--state` file, each component's file in a served `--state`
     /// directory, each component's PostgreSQL tables) records the specification it was last
     /// written under. Under another one, `run` starts only where every stored row stays readable:
@@ -700,6 +724,8 @@ pub enum Command {
         /// The `ess-scenario` document to replay.
         #[arg(long, conflicts_with_all = ["state", "answer_default"])]
         scenario: Option<PathBuf>,
+        #[command(flatten)]
+        split: Box<RunComponent>,
     },
     /// Play the rally example in this terminal: every component in one process, one tick per
     /// period of its periodic binding, the grid redrawn after each.
@@ -1156,4 +1182,64 @@ fn json_object(text: &str) -> Result<Map<String, Value>, String> {
         Ok(other) => Err(format!("not a JSON object: {other}")),
         Err(error) => Err(format!("not JSON: {error}")),
     }
+}
+
+/// The flags of `run --component` (`story:run-one-component`), flattened into `run` and boxed, so
+/// `Command` stays within the size clippy allows a variant.
+#[derive(Debug, clap::Args)]
+pub struct RunComponent {
+    /// Run only this component, its event bindings carried over TCP (see above). Given with
+    /// `--state`, `--scenario`, `--stdin`, `--decisions`, `--answer-default`,
+    /// `--drop-retries`, `--clock`, `--mint-seed` or a flag only a served run reads but
+    /// `--console`, exits 2 before anything is loaded.
+    #[arg(
+        long,
+        env = "SPINDLE_COMPONENT",
+        conflicts_with_all = [
+            "state",
+            "scenario",
+            "stdin",
+            "decisions",
+            "answer_default",
+            "drop_retries",
+            "clock",
+            "mint_seed",
+            "http",
+            "port",
+            "address",
+            "tls_cert",
+            "tls_key",
+            "tls_client_ca",
+            "fixed_actor",
+            "fixed_caller",
+            "trusted_caller_header",
+            "trusted_caller_secret",
+            "caller_token",
+            "observe",
+            "observe_requests",
+            "observe_series",
+            "seed",
+            "drain",
+            "max_connections",
+            "max_head_bytes",
+            "request_timeout",
+            "log_format",
+        ]
+    )]
+    pub component: Option<String>,
+    /// The address the component listens on for its peers' links; only with `--component`.
+    #[arg(long, env = "SPINDLE_LISTEN", requires = "component")]
+    pub listen: Option<std::net::SocketAddr>,
+    /// How many seconds, at least 1, the component waits in all for its peers to listen and
+    /// for their links, one bound for both; a bound too large for the clock sets none. Read
+    /// from the setting `SPINDLE_SETTING_LINK_WITHIN` where the flag is not given. Only with
+    /// `--component`; ignored otherwise.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        env = "SPINDLE_SETTING_LINK_WITHIN",
+        default_value_t = 30,
+        value_parser = clap::value_parser!(u64).range(1..)
+    )]
+    pub link_within: u64,
 }

@@ -227,6 +227,18 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Run {
             spec,
             environment,
+            split,
+            ..
+        } if split.component.is_some() => component::run(&component::Linking {
+            spec: &spec,
+            environment: &environment,
+            component: split.component.as_deref().unwrap_or_default(),
+            listen: split.listen,
+            link_within: Duration::from_secs(split.link_within),
+        }),
+        Command::Run {
+            spec,
+            environment,
             scenario: Some(scenario),
             decisions,
             clock,
@@ -270,6 +282,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             mint_seed,
             log_format,
             scenario: None,
+            split: _,
         } => execute(&Execute {
             spec: &spec,
             environment: &environment,
@@ -319,14 +332,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
             listen,
             link_within,
         } => component::play(&component::Playing {
-            spec: &spec,
-            environment: &environment,
+            linking: component::Linking {
+                spec: &spec,
+                environment: &environment,
+                component: &component,
+                listen,
+                link_within: Duration::from_secs(link_within),
+            },
             target_score,
             match_id: &match_id,
             speed,
-            component: &component,
-            listen,
-            link_within: Duration::from_secs(link_within),
         }),
         Command::Play {
             spec,

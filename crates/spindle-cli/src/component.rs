@@ -1,9 +1,11 @@
-//! `play --component`: one component of the rally example in this process, its bindings carried
-//! over TCP to the processes that play the others, as the process launcher starts it.
+//! `play --component` and `run --component`: one component of a specification in this process,
+//! its bindings carried over TCP to the processes that run the others, as the process launcher
+//! starts it. The set-up and the links are shared; `play` adds the rally match on top.
 
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::net::{SocketAddr, TcpListener};
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -13,7 +15,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 use spindle_capability::Environment;
-use spindle_host::{Cause, Clock, Host, HostError, Report, rally};
+use spindle_host::{Cause, Clock, Host, HostError, Report, SystemClock, rally};
 use spindle_target::{
     ENV_INGRESS_FD, ENV_LISTEN, ENV_LISTEN_FD, ENV_PEER_PREFIX, ENV_SETTING_PREFIX, env_name,
 };
@@ -28,17 +30,22 @@ const END_WITHIN: Duration = Duration::from_secs(5);
 /// How often the loop looks for arrivals, ticks and signals.
 const POLL: Duration = Duration::from_millis(1);
 
-/// The arguments of `play --component`.
-pub(crate) struct Playing<'a> {
+/// What `play --component` and `run --component` share: the component and how it links.
+pub(crate) struct Linking<'a> {
     pub spec: &'a Path,
     pub environment: &'a Path,
-    pub target_score: i64,
-    pub match_id: &'a str,
-    pub speed: u32,
     pub component: &'a str,
     pub listen: Option<SocketAddr>,
     /// How long the component waits, in all, for its peers to listen and to link to it.
     pub link_within: Duration,
+}
+
+/// The arguments of `play --component`.
+pub(crate) struct Playing<'a> {
+    pub linking: Linking<'a>,
+    pub target_score: i64,
+    pub match_id: &'a str,
+    pub speed: u32,
 }
 
 /// The exit status of a signal recorded in `signalled`, if one was.
@@ -51,19 +58,92 @@ fn signalled_status(signalled: &AtomicUsize) -> Option<u8> {
     }
 }
 
-/// Plays `playing.component` alone; see the `play` command's help.
-///
-/// Whatever ends the run once SIGINT or SIGTERM arrived, the exit status is the signal's: a
-/// peer that went down with the same signal is not this component's failure.
-pub(crate) fn play(playing: &Playing<'_>) -> Result<ExitCode> {
-    let signalled = signals()?;
-    let component = playing.component;
-    let listen = playing.listen.with_context(|| {
+/// A component admitted on its own, before it listens: its host, the store's temporary
+/// directory, where it listens and where each peer its events lead to listens.
+struct Admitted {
+    host: Host,
+    state: tempfile::TempDir,
+    listen: SocketAddr,
+    addresses: BTreeMap<String, SocketAddr>,
+}
+
+/// Admits `linking.component` on its own on `clock`, as `command` (`play --component`,
+/// `run --component`) names itself; `Break` with the exit status where admission refused it.
+/// The host gives up waiting once `signalled` is set. Refused before anything listens: no address
+/// to listen on, a `[seed]` or `[decisions]` table, and a peer without its address.
+fn admit(
+    linking: &Linking<'_>,
+    clock: Arc<dyn Clock>,
+    command: &str,
+    signalled: &Arc<AtomicUsize>,
+) -> Result<ControlFlow<ExitCode, Admitted>> {
+    let component = linking.component;
+    let listen = linking.listen.with_context(|| {
         format!("--component {component} needs the address to listen on: --listen or {ENV_LISTEN}")
     })?;
-    let loaded = spindle_spec::load(playing.spec)?;
-    let opener = loaded
-        .ir
+    let loaded = spindle_spec::load(linking.spec)?;
+    let text = std::fs::read_to_string(linking.environment)
+        .with_context(|| format!("reading {}", linking.environment.display()))?;
+    let parsed = Environment::parse(&text)
+        .with_context(|| format!("in {}", linking.environment.display()))?;
+    crate::refuse_seed(&parsed, linking.environment, command)?;
+    crate::refuse_decisions(&parsed, linking.environment, command)?;
+    let state = tempfile::tempdir().context("creating the state directory")?;
+    let mut host = match Host::component(loaded.ir, &parsed, clock, state.path(), component) {
+        Ok(host) => host,
+        Err(HostError::Refused(refusal)) => {
+            println!("{refusal}");
+            return Ok(ControlFlow::Break(ExitCode::from(REFUSED)));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let watched = Arc::clone(signalled);
+    host.stop_when(move || watched.load(Ordering::SeqCst) != 0);
+    let addresses = peer_addresses(&host, component)?;
+    Ok(ControlFlow::Continue(Admitted {
+        host,
+        state,
+        listen,
+        addresses,
+    }))
+}
+
+/// Runs `body` on `admitted`, then stops its host and removes its state. Whatever ends the run
+/// once SIGINT or SIGTERM arrived, the exit status is the signal's: a peer that went down with
+/// the same signal is not this component's failure.
+fn ending(
+    mut admitted: Admitted,
+    signalled: &AtomicUsize,
+    body: impl FnOnce(&mut Admitted) -> Result<ExitCode>,
+) -> Result<ExitCode> {
+    let result = body(&mut admitted);
+    admitted.host.stop();
+    let status = match (result, signalled_status(signalled)) {
+        (Ok(status), _) => Ok(status),
+        (Err(_), Some(status)) => Ok(ExitCode::from(status)),
+        (Err(error), None) => Err(error),
+    };
+    drop(admitted.state);
+    status
+}
+
+/// Plays `playing.linking.component` alone; see the `play` command's help.
+pub(crate) fn play(playing: &Playing<'_>) -> Result<ExitCode> {
+    let signalled = signals()?;
+    let clock = Scaled::new(playing.speed);
+    let mut admitted = match admit(
+        &playing.linking,
+        Arc::new(clock),
+        "play --component",
+        &signalled,
+    )? {
+        ControlFlow::Continue(admitted) => admitted,
+        ControlFlow::Break(status) => return Ok(status),
+    };
+    let component = playing.linking.component;
+    let opener = admitted
+        .host
+        .ir()
         .components()
         .values()
         .find(|declared| {
@@ -74,60 +154,86 @@ pub(crate) fn play(playing: &Playing<'_>) -> Result<ExitCode> {
         })
         .map(|declared| declared.name.as_str().to_owned());
     let opens = opener.as_deref() == Some(component);
-    let text = std::fs::read_to_string(playing.environment)
-        .with_context(|| format!("reading {}", playing.environment.display()))?;
-    let parsed = Environment::parse(&text)
-        .with_context(|| format!("in {}", playing.environment.display()))?;
-    crate::refuse_seed(&parsed, playing.environment, "play --component")?;
-    crate::refuse_decisions(&parsed, playing.environment, "play --component")?;
-    let state = tempfile::tempdir().context("creating the state directory")?;
-    let clock = Scaled::new(playing.speed);
-    let mut host =
-        match Host::component(loaded.ir, &parsed, Arc::new(clock), state.path(), component) {
-            Ok(host) => host,
-            Err(HostError::Refused(refusal)) => {
-                println!("{refusal}");
-                return Ok(ExitCode::from(REFUSED));
-            }
-            Err(error) => return Err(error.into()),
-        };
-    let watched = Arc::clone(&signalled);
-    host.stop_when(move || watched.load(Ordering::SeqCst) != 0);
     if let Some(opener) = opener.as_deref().filter(|opener| *opener != component) {
-        host.accept_end_from(opener);
+        admitted.host.accept_end_from(opener);
     }
-
-    let addresses = peer_addresses(&host, component)?;
-    let result = linked(
-        &mut host, playing, listen, opens, &clock, &addresses, &signalled,
-    );
-    host.stop();
-    let status = match (result, signalled_status(&signalled)) {
-        (Ok(status), _) => Ok(status),
-        (Err(_), Some(status)) => Ok(ExitCode::from(status)),
-        (Err(error), None) => Err(error),
-    };
-    drop(state);
-    status
+    ending(admitted, &signalled, |admitted| {
+        played(admitted, playing, opens, &clock, &signalled)
+    })
 }
 
-/// Links `host` to its peers and plays until the match ends, a link fails or a signal arrives.
-fn linked(
-    host: &mut Host,
-    playing: &Playing<'_>,
-    listen: SocketAddr,
-    opens: bool,
-    clock: &Scaled,
-    addresses: &BTreeMap<String, SocketAddr>,
+/// Runs `linking.component` alone until a link fails or a signal arrives; see the `run`
+/// command's help. No periodic binding fires (`story:periodic-bindings-in-run`).
+pub(crate) fn run(linking: &Linking<'_>) -> Result<ExitCode> {
+    let signalled = signals()?;
+    let admitted = match admit(
+        linking,
+        Arc::new(SystemClock),
+        "run --component",
+        &signalled,
+    )? {
+        ControlFlow::Continue(admitted) => admitted,
+        ControlFlow::Break(status) => return Ok(status),
+    };
+    let component = linking.component;
+    let variable = ingress_variable();
+    if crate::serve::networked(admitted.host.ir())
+        .iter()
+        .any(|networked| networked == component)
+        && std::env::var_os(&variable).is_none()
+    {
+        bail!(
+            "{component} is reached over the network (ingress.network) and has no ingress: \
+             {variable} is not set; give the setting {} a loopback address, with {}, as deploy \
+             does",
+            spindle_control::INGRESS_SETTING,
+            spindle_control::INGRESS_TOKEN_SETTING
+        );
+    }
+    ending(admitted, &signalled, |admitted| {
+        let linked = match link(admitted, component, linking.link_within, false, &signalled)? {
+            ControlFlow::Continue(linked) => linked,
+            ControlFlow::Break(status) => return Ok(status),
+        };
+        let stdout = std::io::stdout();
+        let mut out = stdout.lock();
+        loop {
+            if let Some(status) = signalled_status(&signalled) {
+                return Ok(ExitCode::from(status));
+            }
+            step(&mut admitted.host, &linked, &mut out)?;
+            std::thread::sleep(POLL);
+        }
+    })
+}
+
+/// What a linked component serves on: its link listener, its ingress, and its telemetry sender,
+/// which sends while it is held.
+struct Linked {
+    listener: TcpListener,
+    ingress: Option<spindle_ingress::Listener>,
+    _telemetry: Option<spindle_telemetry::Sender>,
+}
+
+/// Listens, prints `{"component", "listening", "peers"}`, connects to every peer and waits for a
+/// link from each component whose events lead here, all within `link_within`; `Break` with the
+/// signal's exit status where one arrived. Where `serving` holds, the ingress is answered while
+/// the links are awaited; otherwise a request waits for every link.
+fn link(
+    admitted: &mut Admitted,
+    component: &str,
+    link_within: Duration,
+    serving: bool,
     signalled: &AtomicUsize,
-) -> Result<ExitCode> {
-    let component = playing.component;
-    let _telemetry = match host.shared_counters(component) {
+) -> Result<ControlFlow<ExitCode, Linked>> {
+    let host = &mut admitted.host;
+    let telemetry = match host.shared_counters(component) {
         Some(counters) => {
             spindle_telemetry::Sender::from_env(counters).map_err(|error| anyhow!(error))?
         }
         None => None,
     };
+    let listen = admitted.listen;
     let listener = match inherited_listener(ENV_LISTEN_FD, listen)? {
         Some(listener) => listener,
         None => TcpListener::bind(listen).with_context(|| format!("listening on {listen}"))?,
@@ -141,19 +247,18 @@ fn linked(
         json!({
             "component": component,
             "listening": listener.local_addr()?.to_string(),
-            "peers": addresses.iter().map(|(peer, address)| (peer.clone(), json!(address.to_string()))).collect::<Map<_, _>>(),
+            "peers": admitted.addresses.iter().map(|(peer, address)| (peer.clone(), json!(address.to_string()))).collect::<Map<_, _>>(),
         })
     )?;
     out.flush()?;
 
-    let link_within = playing.link_within;
     // A bound too large for the clock sets none.
     let deadline = Instant::now().checked_add(link_within);
     let late = || deadline.is_some_and(|deadline| Instant::now() >= deadline);
-    for (peer, address) in addresses {
+    for (peer, address) in &admitted.addresses {
         loop {
             if let Some(status) = signalled_status(signalled) {
-                return Ok(ExitCode::from(status));
+                return Ok(ControlFlow::Break(ExitCode::from(status)));
             }
             match host.connect(peer, *address) {
                 Ok(()) => break,
@@ -172,7 +277,7 @@ fn linked(
             break;
         }
         if let Some(status) = signalled_status(signalled) {
-            return Ok(ExitCode::from(status));
+            return Ok(ControlFlow::Break(ExitCode::from(status)));
         }
         if late() {
             bail!(
@@ -181,10 +286,50 @@ fn linked(
             );
         }
         host.accept(&listener)?;
-        serve(ingress.as_ref(), host);
+        if serving {
+            serve(ingress.as_ref(), host);
+        }
         refused(host);
         std::thread::sleep(POLL);
     }
+    Ok(ControlFlow::Continue(Linked {
+        listener,
+        ingress,
+        _telemetry: telemetry,
+    }))
+}
+
+/// One turn of a linked component: takes the links that arrive, answers the requests waiting at
+/// its ingress and delivers what its peers sent, printing what ran.
+fn step(host: &mut Host, linked: &Linked, out: &mut impl Write) -> Result<()> {
+    host.accept(&linked.listener)?;
+    serve(linked.ingress.as_ref(), host);
+    refused(host);
+    let report = host.deliver()?;
+    print(out, &report)
+}
+
+/// Links `admitted` to its peers and plays until the match ends, a link fails or a signal arrives.
+fn played(
+    admitted: &mut Admitted,
+    playing: &Playing<'_>,
+    opens: bool,
+    clock: &Scaled,
+    signalled: &AtomicUsize,
+) -> Result<ExitCode> {
+    let linked = match link(
+        admitted,
+        playing.linking.component,
+        playing.linking.link_within,
+        true,
+        signalled,
+    )? {
+        ControlFlow::Continue(linked) => linked,
+        ControlFlow::Break(status) => return Ok(status),
+    };
+    let host = &mut admitted.host;
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
 
     if opens {
         let report = host.submit(
@@ -205,11 +350,7 @@ fn linked(
         if let Some(status) = signalled_status(signalled) {
             return Ok(ExitCode::from(status));
         }
-        host.accept(&listener)?;
-        serve(ingress.as_ref(), host);
-        refused(host);
-        let report = host.deliver()?;
-        print(&mut out, &report)?;
+        step(host, &linked, &mut out)?;
         if host.ended() {
             writeln!(out, "{}", json!({ "ended": "a peer ended the match" }))?;
             out.flush()?;
@@ -240,14 +381,19 @@ fn linked(
     }
 }
 
+/// `SPINDLE_SETTING_INGRESS`: the variable the setting `ingress` arrives in.
+fn ingress_variable() -> String {
+    format!(
+        "{ENV_SETTING_PREFIX}{}",
+        env_name(spindle_control::INGRESS_SETTING)
+    )
+}
+
 /// The component's ingress, when the control process gave it an address as the setting
 /// `ingress` (`SPINDLE_SETTING_INGRESS`): its routes served there as `run` serves them, every request
 /// refused unless it carries the token in `ingress_token` and names that address as its `Host`.
 fn ingress(host: &Host, component: &str) -> Result<Option<spindle_ingress::Listener>> {
-    let variable = format!(
-        "{ENV_SETTING_PREFIX}{}",
-        env_name(spindle_control::INGRESS_SETTING)
-    );
+    let variable = ingress_variable();
     let Ok(address) = std::env::var(&variable) else {
         return Ok(None);
     };

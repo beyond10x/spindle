@@ -63,7 +63,7 @@ admitted on microvm
 | Capability | Implementations the runtime runs today |
 |---|---|
 | `store.durable` | `memory`; `sqlite`; `postgres`, served by `run` ([below](#state-in-postgresql)); `indexeddb`, one IndexedDB database per component, in the Service Worker host; `memory` only, in the Node export ([below](#the-node-export)) |
-| `channel` | `in-process` in the one-process host (`play`, `run`); `tcp` between processes, one component each (`play --component`) |
+| `channel` | `in-process` in the one-process host (`play`, `run`); `tcp` between processes, one component each (`play --component`, `run --component`) |
 | `timer` | `tokio`, the name the shipped environments give `spindle-timer`'s schedule |
 | `clock` | `system` |
 | `identity.mint` | `uuid-v4` |
@@ -430,8 +430,8 @@ table: the environment's file is then not read, and `--decisions` answers every 
 
 An environment document with a `[decisions]` table is refused when it is read unless an
 `external.` key lists `decisions-file` first, the implementation admission binds. `play`,
-`play --component` and `deploy` stop with exit 1 on a document with a `[decisions]` table, naming
-the table and its file: they answer no external cause from a file.
+`play --component`, `run --component` and `deploy` stop with exit 1 on a document with a
+`[decisions]` table, naming the table and its file: they answer no external cause from a file.
 
 ## The Node export
 
