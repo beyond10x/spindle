@@ -16,6 +16,11 @@ are Spindle's releases.
   signal now waits for the open to finish, and the open never starts after the removal; 28 of
   50 runs of the reproduction left the directory before the fix
   (`story:stdin-sigterm-cleanup-steady`).
+- `run` reading stdin without `--state` removes its temporary state directory on SIGHUP too (its
+  terminal closed or its SSH session dropped) and exits 129. Before, SIGHUP ended the run by its
+  default action and left the directory holding the database file and its WAL and shared-memory
+  files, although the run prints that the state is removed when the run ends
+  (`story:stdin-sigterm-cleanup-steady`).
 
 ## [0.32.0] - 2026-11-29
 

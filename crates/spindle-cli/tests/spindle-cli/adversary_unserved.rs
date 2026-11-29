@@ -646,3 +646,144 @@ fn adversary_console_routes_answer_beside_501_routes() {
     assert_eq!(exchange(address, "POST", "/api/reset", None).0, 200);
     assert_eq!(exchange(address, "GET", "/api/reset", None).0, 405);
 }
+
+impl StdinRun {
+    /// Sends each of `signals` in turn, at once, and waits for the run to exit; its status and
+    /// every stderr line it wrote.
+    fn signalled(
+        &mut self,
+        signals: &[rustix::process::Signal],
+    ) -> (std::process::ExitStatus, Vec<String>) {
+        for signal in signals {
+            rustix::process::kill_process(rustix::process::Pid::from_child(&self.child), *signal)
+                .expect("the signal is sent");
+        }
+        let mut stderr = self.stderr.take().expect("signalled once");
+        let rest = std::thread::spawn(move || {
+            let mut rest = String::new();
+            let _ = stderr.read_to_string(&mut rest);
+            rest
+        });
+        let deadline = Instant::now() + ANSWER;
+        let status = loop {
+            if let Some(status) = self.child.try_wait().expect("waited on") {
+                break status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the run did not exit within {ANSWER:?} of {signals:?}: {:#?}",
+                self.seen
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        let mut lines = self.seen.clone();
+        lines.extend(
+            rest.join()
+                .expect("stderr is drained")
+                .lines()
+                .map(str::to_owned),
+        );
+        (status, lines)
+    }
+
+    /// Writes one `DeclareEnvironment` line and reads its answer: the store is open and wrote.
+    fn declared(&mut self) {
+        let stdin = self.stdin.as_mut().expect("stdin is piped");
+        writeln!(
+            stdin,
+            r#"{{"command": "spindle.deployment.DeclareEnvironment", "input": {{"environment_id": "laptop", "os": "linux", "arch": "x86_64", "provides": [{{"capability": "store.durable", "implementations": ["sqlite"]}}]}}}}"#
+        )
+        .expect("the line is written");
+        stdin.flush().expect("the line is sent");
+        let mut answer = String::new();
+        self.stdout
+            .read_line(&mut answer)
+            .expect("the answer is read");
+        let answer: Value = serde_json::from_str(&answer).expect("the answer is one JSON line");
+        assert_eq!(answer["outcome"], "declared", "{answer}");
+    }
+}
+
+/// `run --help` says the temporary state of a stdin run is "removed when the run ends", and the
+/// run prints the same; a run its terminal hangs up on (SIGHUP, the terminal closed or the SSH
+/// session dropped) removes that state too and exits 129.
+#[test]
+fn a_stdin_run_hung_up_on_removes_its_temporary_state() {
+    let mut run = StdinRun::start();
+    run.declared();
+    let (status, lines) = run.signalled(&[rustix::process::Signal::HUP]);
+    let left = run.left();
+    assert!(
+        left.is_none(),
+        "the temporary state {} is left behind holding {left:?} after SIGHUP ({status:?}): \
+         {lines:#?}",
+        run.directory.display()
+    );
+    assert_eq!(
+        status.code(),
+        Some(129),
+        "SIGHUP ends the run with 129: {lines:#?}"
+    );
+}
+
+/// The changelog says SIGINT is handled as SIGTERM: at each of [`SIGNAL_DELAYS_MICROS`] after
+/// the line naming its state, a SIGINT removes that state and the run exits 130.
+#[test]
+fn a_stdin_run_interrupted_while_its_store_opens_leaves_no_state() {
+    let mut failed = Vec::new();
+    for micros in SIGNAL_DELAYS_MICROS {
+        let mut run = StdinRun::start();
+        std::thread::sleep(Duration::from_micros(micros));
+        let (status, lines) = run.signalled(&[rustix::process::Signal::INT]);
+        let left = run.left();
+        if left.is_some() || status.code() != Some(130) {
+            failed.push(format!(
+                "interrupted {micros} µs after the line: {status:?}, left {left:?}: {lines:#?}"
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// SIGTERM and SIGINT sent back to back, at each of [`SIGNAL_DELAYS_MICROS`] after the line
+/// naming the state: the run removes it and exits 143 or 130, as for the one signal it handles.
+#[test]
+fn a_stdin_run_signalled_twice_while_its_store_opens_leaves_no_state() {
+    let mut failed = Vec::new();
+    for micros in SIGNAL_DELAYS_MICROS {
+        let mut run = StdinRun::start();
+        std::thread::sleep(Duration::from_micros(micros));
+        let (status, lines) =
+            run.signalled(&[rustix::process::Signal::TERM, rustix::process::Signal::INT]);
+        let left = run.left();
+        if left.is_some() || !matches!(status.code(), Some(130 | 143)) {
+            failed.push(format!(
+                "signalled twice {micros} µs after the line: {status:?}, left {left:?}: \
+                 {lines:#?}"
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// A SIGTERM that races the run's own end (stdin closed after one write) at each of
+/// [`SIGNAL_DELAYS_MICROS`]: the store closing and the directory removal on the main thread run
+/// beside the signal thread's removal, and the state is gone whichever ends the process.
+#[test]
+fn a_stdin_run_signalled_as_its_stdin_ends_leaves_no_state() {
+    let mut failed = Vec::new();
+    for micros in SIGNAL_DELAYS_MICROS {
+        let mut run = StdinRun::start();
+        run.declared();
+        drop(run.stdin.take());
+        std::thread::sleep(Duration::from_micros(micros));
+        let (status, lines) = run.signalled(&[rustix::process::Signal::TERM]);
+        let left = run.left();
+        if left.is_some() || !matches!(status.code(), Some(0 | 143)) {
+            failed.push(format!(
+                "signalled {micros} µs after stdin ended: {status:?}, left {left:?}: {lines:#?}"
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}

@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
-use signal_hook::consts::{SIGINT, SIGTERM};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use spindle_capability::{
     Admission, Binding, Capability, DECISIONS_FILE, Environment, Requirements,
 };
@@ -1180,8 +1180,9 @@ fn held_identities(
     Ok(held)
 }
 
-/// Removes `directory` and exits 130 or 143 on SIGINT or SIGTERM: `run` reading stdin blocks in a
-/// read a signal does not interrupt, so a thread of its own waits for the signal instead.
+/// Removes `directory` and exits 130, 143 or 129 on SIGINT, SIGTERM or SIGHUP: `run` reading stdin
+/// blocks in a read a signal does not interrupt, so a thread of its own waits for the signal
+/// instead. SIGHUP is the terminal closing or the SSH session dropping under an interactive run.
 ///
 /// The thread takes `opening` before it removes anything and exits holding it: the run holds it
 /// while its store opens, which creates the database file and SQLite's journal, WAL and
@@ -1189,8 +1190,8 @@ fn held_identities(
 /// never creates a file after the removal or beside a removal still running
 /// (`story:stdin-sigterm-cleanup-steady`).
 fn removed_on_signal(directory: &Path, opening: Arc<Mutex<()>>) -> Result<()> {
-    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM])
-        .context("handling SIGINT and SIGTERM")?;
+    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])
+        .context("handling SIGINT, SIGTERM and SIGHUP")?;
     let directory = directory.to_owned();
     std::thread::Builder::new()
         .name("spindle-signals".to_owned())
