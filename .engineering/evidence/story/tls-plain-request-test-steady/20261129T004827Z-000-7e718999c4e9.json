@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T00:48:27Z",
+  "actor": "human:operator",
+  "artifact": "story:tls-plain-request-test-steady",
+  "kind": "story",
+  "revision": 8,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46207023826 (PR 118 Gate, PostgreSQL, macOS green on 98e8cdc2; merged 67d78cd3)"
+  }
+}

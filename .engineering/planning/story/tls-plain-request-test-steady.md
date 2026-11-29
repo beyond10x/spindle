@@ -2,17 +2,18 @@
 format: aep.planning-md/3
 id: story:tls-plain-request-test-steady
 kind: story
-status: active
+status: implemented
 title: The plain-request-on-TLS test passes when the write meets a closed socket
 relations:
 - serves: vision:spindle
 scope:
 - confidence: cited
   path: crates/spindle-ingress/tests/spindle-ingress/adversary_w31_u3.rs
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T23:53:28Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":6}}}
 - {from: "proposed", to: "active", at: "2026-11-28T23:53:29Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":6}}}
+- {from: "active", to: "implemented", at: "2026-11-29T00:48:27Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"test_result":2,"review_outcome":7}}}
 ---
 ## Outcome
 

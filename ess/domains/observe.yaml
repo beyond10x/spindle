@@ -442,8 +442,9 @@ types:
         summary: >-
           Every command an event binding invoked while the request was answered that was refused
           on its last attempt: first those a refusing outcome refused, then those the kernel
-          rejected, each in the order the runtime reported them. Empty when every one ran. Each
-          is counted in `spindle_bound_refusals_total`. The list is complete when everything the
+          rejected, each in the order the runtime reported them. Empty when every one ran. An
+          entry marked `committed` `unknown` may have been written. Each is counted in
+          `spindle_bound_refusals_total`. The list is complete when everything the
           request led to has run. When it stopped because bindings kept triggering each other,
           only the kernel's rejections before that are listed; when it failed as `unmet` says,
           none is. A command a timer fired, and one refused in another process of a run split
@@ -884,10 +885,12 @@ types:
     kind: struct
     naming:
       summary: >-
-        One command an event binding invoked that was refused on its last attempt, so nothing it
-        would have written was written: refused by an outcome that declares an error, or rejected
-        by the kernel, which selected no outcome (an input, guard or invariant it could not
-        satisfy). The command that published the event stays committed, and the event log
+        One command an event binding invoked that was refused on its last attempt: refused by an
+        outcome that declares an error, or rejected by the kernel, which selected no outcome (an
+        input, guard or invariant it could not satisfy, or a store that failed its write). It
+        wrote nothing, except where its store could not say whether the last attempt's commit
+        landed: that entry is marked `committed` `unknown`, and the command may have been
+        written. The command that published the event stays committed, and the event log
         (`GET /api/events`) lists only the events the run committed. ESS defines no observable
         result for a refused bound command; this entry is Spindle's (`docs/design/spindle.md`
         § 11, refused bound command). It names the error and never a value of its fields.
@@ -922,6 +925,14 @@ types:
           labels it (`invalid_input`, `undecidable`, `undecided`, `no_value`, `invalid_value`,
           `broken_invariant`, `undeclared`, `unsupported`, `store`, `not_granted`,
           `unknown_command`); absent where an outcome refused it.
+      - name: committed
+        type: Optional<spindle.observe.DeadLetterCommitted>
+        summary: >-
+          `unknown` where the kernel rejected it as `store` because its store could not say
+          whether the last attempt's commit landed, as a PostgreSQL commit whose deadline fired
+          after COMMIT was sent: the command may have been written, so it was not retried, and
+          its dead letter, where one is kept, is marked the same. Absent for every other entry,
+          whose command wrote nothing.
       - name: attempts
         type: Integer
         summary: >-
@@ -935,9 +946,9 @@ types:
     kind: enum
     naming:
       summary: >-
-        Whether a dead letter's command may have been written. `unknown`: the store could not say
-        whether its last attempt's commit landed, as `{"committed": "unknown"}` answers a command
-        whose commit outcome is unknown.
+        Whether the command of a dead letter, or of a refused bound command, may have been
+        written. `unknown`: the store could not say whether its last attempt's commit landed, as
+        `{"committed": "unknown"}` answers a command whose commit outcome is unknown.
     variants: [unknown]
 
   - name: spindle.observe.DeadLetter

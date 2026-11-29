@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T01:30:26Z",
+  "actor": "human:operator",
+  "artifact": "story:metric-families-route",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w38-families-route at a48aa38d9: spindle-cli observe::the_families_route_lists_what_the_metrics_expose, observe::the_families_answer_reads_as_its_specified_type, observe::the_families_route_refuses_other_methods_with_405, the path in RESERVED_ROUTES; adversary_w38_u2 6 cases green, slowest 0.019 s; spindle-ingress 278 passed. wave/38 at cd4b1a554: task check exit 0, nextest 2316 passed in 34.9 s of 120 s; PostgreSQL lane pinned to 4 CPUs as on CI, 211 passed in 54.4 s of 100 s, slowest 12.2 s, each within 15 s; lane script 38 cases, lane adversary 21 cases."
+  }
+}

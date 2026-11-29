@@ -6,6 +6,22 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- A request record (`GET /__spindle/requests`, `run --observe`) marks a bound command whose store
+  could not say whether its commit landed (a PostgreSQL commit whose deadline fired after COMMIT
+  was sent) with `"committed": "unknown"` beside `kind: "store"` in its `refused_bound` entry, as
+  the dead-letter listing marks its dead letter where one is kept: that command may have been
+  written, and its events are listed in `GET /api/events` where its commit landed. Every other
+  entry has no `committed` key, the format stays `spindle-requests/1`, and `spindle_bound_refusals_total` still
+  counts it as `refusal="store"` (`story:refused-bound-marks-an-unknown-commit`).
+- With `--observe`, `GET /__spindle/metrics/families` answers a `spindle.observe.MetricFamilies`:
+  every family `GET /__spindle/metrics` exposes, with its kind, labels, level, unit and summary,
+  in the exposition's order, the same in both series modes; the query is ignored and any other
+  method answers `405` with `Allow: GET`. A reader builds its queries from it instead of from a
+  list of its own. Without `--observe` it answers `404`, like every reserved route
+  (`story:metric-families-route`).
+
 ## [0.31.0] - 2026-11-29
 
 ### Added

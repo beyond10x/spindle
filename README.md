@@ -134,7 +134,9 @@ why.
 Under `refused_bound`, a record lists each command an event binding invoked on the way that was
 refused. The entry gives the binding, the component, the command, the command whose event the
 binding carried (`caused_by`), the refusing outcome and its error or the kernel's error kind, and
-the attempts, never a value of the error's fields.
+the attempts, never a value of the error's fields. Where the store could not say whether the
+command's commit landed, the entry has `kind: "store"` and `"committed": "unknown"`: that command
+may have been written.
 
 `GET /__spindle/metrics` answers the run's metrics in the Prometheus text format
 (`text/plain; version=0.0.4`). The families are those of `ess/fixtures/observe/metrics/families.json`:
@@ -148,6 +150,11 @@ refusal that names a declared outcome, and sums the series that then match: the 
 not grow with the number of commands or outcomes, and `component` keeps one value per declared
 component. A scrape writes as many series for a specification of 300 commands as for one of 30;
 the default, `per-command`, writes each value as its own series.
+
+`GET /__spindle/metrics/families` answers those families as a `spindle.observe.MetricFamilies`:
+each family's name, kind, labels, level, unit and summary, in the order the metrics write them,
+the same in both series modes. A reader builds its queries from it instead of from a list of its
+own. Any other method answers `405`.
 
 `GET /__spindle/topology` answers the graph of what the run serves (`spindle-topology/1`), derived
 from the specification. It holds the ingress, the specification, its domains, their commands,

@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T01:30:26Z",
+  "actor": "human:operator",
+  "artifact": "story:refused-bound-marks-an-unknown-commit",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w38-refused-mark at de5963f16: unknown_commit.rs a_bound_command_whose_commit_is_unknown_is_marked_committed_unknown_in_its_request_record and a_refused_bound_command_has_no_committed_key; adversary_w38_u1 4 cases (2 rewritten to the corrected claims); spindle-ingress 278 passed; drift check, fixture schema check (5 valid), docs-check exit 0. wave/38 at cd4b1a554: task check exit 0, nextest 2316 passed in 34.9 s of 120 s; PostgreSQL lane pinned to 4 CPUs as on CI, 211 passed in 54.4 s of 100 s, slowest 12.2 s, each within 15 s; lane script 38 cases, lane adversary 21 cases."
+  }
+}

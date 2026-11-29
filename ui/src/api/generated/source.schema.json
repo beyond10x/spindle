@@ -320,7 +320,7 @@
       "x-ess-name": "spindle.observe.DeadLetter"
     },
     "spindle.observe.DeadLetterCommitted": {
-      "description": "Whether a dead letter's command may have been written. `unknown`: the store could not say whether its last attempt's commit landed, as `{\"committed\": \"unknown\"}` answers a command whose commit outcome is unknown.",
+      "description": "Whether the command of a dead letter, or of a refused bound command, may have been written. `unknown`: the store could not say whether its last attempt's commit landed, as `{\"committed\": \"unknown\"}` answers a command whose commit outcome is unknown.",
       "enum": [
         "unknown"
       ],
@@ -809,7 +809,7 @@
     },
     "spindle.observe.RefusedBound": {
       "additionalProperties": false,
-      "description": "One command an event binding invoked that was refused on its last attempt, so nothing it would have written was written: refused by an outcome that declares an error, or rejected by the kernel, which selected no outcome (an input, guard or invariant it could not satisfy). The command that published the event stays committed, and the event log (`GET /api/events`) lists only the events the run committed. ESS defines no observable result for a refused bound command; this entry is Spindle's (`docs/design/spindle.md` § 11, refused bound command). It names the error and never a value of its fields.",
+      "description": "One command an event binding invoked that was refused on its last attempt: refused by an outcome that declares an error, or rejected by the kernel, which selected no outcome (an input, guard or invariant it could not satisfy, or a store that failed its write). It wrote nothing, except where its store could not say whether the last attempt's commit landed: that entry is marked `committed` `unknown`, and the command may have been written. The command that published the event stays committed, and the event log (`GET /api/events`) lists only the events the run committed. ESS defines no observable result for a refused bound command; this entry is Spindle's (`docs/design/spindle.md` § 11, refused bound command). It names the error and never a value of its fields.",
       "properties": {
         "attempts": {
           "description": "How many times it was run, the last included: more than 1 only where the binding retries.",
@@ -828,6 +828,10 @@
         "command": {
           "description": "The qualified name of the refused command.",
           "type": "string"
+        },
+        "committed": {
+          "$ref": "#/$defs/spindle.observe.DeadLetterCommitted",
+          "description": "`unknown` where the kernel rejected it as `store` because its store could not say whether the last attempt's commit landed, as a PostgreSQL commit whose deadline fired after COMMIT was sent: the command may have been written, so it was not retried, and its dead letter, where one is kept, is marked the same. Absent for every other entry, whose command wrote nothing."
         },
         "component": {
           "description": "The component that accepts the command.",
@@ -990,7 +994,7 @@
           "type": "string"
         },
         "refused_bound": {
-          "description": "Every command an event binding invoked while the request was answered that was refused on its last attempt: first those a refusing outcome refused, then those the kernel rejected, each in the order the runtime reported them. Empty when every one ran. Each is counted in `spindle_bound_refusals_total`. The list is complete when everything the request led to has run. When it stopped because bindings kept triggering each other, only the kernel's rejections before that are listed; when it failed as `unmet` says, none is. A command a timer fired, and one refused in another process of a run split over processes, is in no record.",
+          "description": "Every command an event binding invoked while the request was answered that was refused on its last attempt: first those a refusing outcome refused, then those the kernel rejected, each in the order the runtime reported them. Empty when every one ran. An entry marked `committed` `unknown` may have been written. Each is counted in `spindle_bound_refusals_total`. The list is complete when everything the request led to has run. When it stopped because bindings kept triggering each other, only the kernel's rejections before that are listed; when it failed as `unmet` says, none is. A command a timer fired, and one refused in another process of a run split over processes, is in no record.",
           "items": {
             "$ref": "#/$defs/spindle.observe.RefusedBound"
           },
@@ -1639,8 +1643,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:43246f88e7ca626f5ad2cfd0c3e4d1cd39d6ac11582e2cbe4858ea2d19e1eb26",
-    "source_digest": "d1aa64ae4ffc32369512d94dba4cb6389596b48ae62d41ab4e3723c9643cf377",
+    "contract_digest": "slice-sha256/2:899727b06681699b6f52ce58e4b5e9269c10306811a0ce425ebcf421932f9ed2",
+    "source_digest": "2979ae4135090777fd104aad5ec2504d6ee44332f576020462f3ce731a39abfc",
     "specification_version": "v1",
     "system": "spindle"
   }

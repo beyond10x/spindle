@@ -10,6 +10,7 @@ export {
   BindingKind,
   CounterKind,
   CounterSource,
+  DeadLetterCommitted,
   DeliveryGuarantee,
   EdgeKind,
   MetricKind,

@@ -51,11 +51,9 @@ pub(crate) struct Family {
     pub(crate) labels: &'static [&'static str],
     pub(crate) summary: &'static str,
     /// Where in the run the family measures, a `spindle.observe.MetricLevel`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) level: &'static str,
     /// What one unit of its value is, a `spindle.observe.MetricUnit`; `none` where it counts
     /// things the other units do not name.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) unit: &'static str,
 }
 
@@ -232,6 +230,26 @@ pub(crate) const FAMILIES: [Family; 18] = [
                   then share their labels summed.",
     },
 ];
+
+/// What `GET /__spindle/metrics/families` answers: every family of [`FAMILIES`], in order, as a
+/// `spindle.observe.MetricFamilies`. It reads nothing of the run, so it is the same in every
+/// [`SeriesMode`].
+pub(crate) fn families() -> serde_json::Value {
+    let families = FAMILIES
+        .iter()
+        .map(|family| {
+            serde_json::json!({
+                "name": family.name,
+                "kind": family.kind,
+                "labels": family.labels,
+                "summary": family.summary,
+                "level": family.level,
+                "unit": family.unit,
+            })
+        })
+        .collect::<Vec<_>>();
+    serde_json::json!({ "families": families })
+}
 
 /// How a scrape writes the labels whose values come from the specification
 /// ([`SPECIFIED_LABELS`]): `run --observe-series`.
@@ -689,7 +707,7 @@ fn counted(samples: &mut Samples, component: &str, counters: &Counters) {
 mod tests {
     use serde_json::Value;
 
-    use super::{FAMILIES, seconds};
+    use super::{FAMILIES, families, seconds};
 
     /// The families the observe model specifies, read from its fixture.
     fn specified() -> Value {
@@ -701,22 +719,10 @@ mod tests {
             .expect("the families are JSON")
     }
 
+    /// story:metric-families-route: `GET /__spindle/metrics/families` answers the fixture.
     #[test]
     fn the_families_are_the_specified_families() {
-        let exposed = FAMILIES
-            .iter()
-            .map(|family| {
-                serde_json::json!({
-                    "name": family.name,
-                    "kind": family.kind,
-                    "labels": family.labels,
-                    "summary": family.summary,
-                    "level": family.level,
-                    "unit": family.unit,
-                })
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(Value::Array(exposed), specified()["families"]);
+        assert_eq!(families(), specified());
     }
 
     /// The type `name` of the observe model, read from its generated schema.

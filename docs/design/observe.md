@@ -265,13 +265,13 @@ counters under the board before any of the transport exists.
 `epic:runtime-observability`. `b10x-spindle run`, serving a specification over `http-loopback`,
 reserves the prefix `/__spindle/` on its own listener. With `--observe` it answers the routes
 below; without it every path under the prefix answers `404`. A specification route under the
-prefix is refused at start, flag or not. No server code answers them yet: the nouns come first,
-and later stories of the epic serve them.
+prefix is refused at start, flag or not. Each route answers `GET` only, any other method `405`.
 
 | route | answer | format | noun in `spindle.observe` |
 |---|---|---|---|
 | `GET /__spindle/requests` | the totals per class since start and the last N requests, newest first; `?class=` keeps only the classes it names | `spindle-requests/1` | `RequestLog` (`RequestTotals`, `RequestRecord`, `RequestClass`, `OperationKind`, `ExternalAnswer`, `AnswerSource`, `UnmetInput`) |
 | `GET /__spindle/metrics` | Prometheus text, `text/plain; version=0.0.4` | the exposition format | `MetricFamilies` (`MetricFamily`, `MetricKind`, `MetricLevel`, `MetricUnit`; the label vocabulary `MetricLabel`, `MetricLabelKind`): the families exposed, by name, type, labels, level and unit |
+| `GET /__spindle/metrics/families` | every family `GET /__spindle/metrics` exposes, in its order, the same in both series modes; the query is ignored | JSON | `MetricFamilies` |
 | `GET /__spindle/ui` | the observe panel: one HTML page, script and style inline, framable by any page; its `Content-Security-Policy` allows inline script and style and `connect-src 'self'` only; it reads `./requests` beside itself; `503` from a binary built without `ui/dist-panel/panel.html` | `text/html` | none: it renders `RequestLog` |
 | `GET /__spindle/topology` | the graph of the served specifications, with live numbers per edge | `spindle-topology/1` | `Topology` (`TopologyNode`, `NodeKind`, `TopologyEdge`, `EdgeKind`, `EdgeTraffic`, `StatusCount`, `SourceCount`) |
 

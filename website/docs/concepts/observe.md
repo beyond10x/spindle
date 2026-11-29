@@ -41,6 +41,9 @@ prints the table's non-zero counters under the grid
 
 `b10x-spindle run --observe` answers `GET /__spindle/metrics` in the Prometheus text format and
 `GET /__spindle/requests` with the last 256 request records, newest first.
+`GET /__spindle/metrics/families` lists the same families `GET /__spindle/metrics` exposes, as
+JSON, each with its kind, labels, level, unit and summary, so a reader can build its queries from
+it; the route answers `GET` only.
 [`--observe-requests`](../reference/cli.md#run--observe-requests) sets how many request records it
 keeps, from 1 to 10000.
 
@@ -92,12 +95,15 @@ The `reason` of each binding listed under `unmet` is bounded the same way: it gi
 the input and the type it expected, and not the value the event carried.
 
 Under `refused_bound`, a record lists each command an event binding invoked on the way that was
-refused, so nothing it would have written was written. An entry gives the binding, the component,
-the command, `caused_by` (the command whose event the binding carried), how many attempts ran, and
-why: the refusing `outcome` and the `error` it declares, or, where the kernel rejected the command,
-its error `kind` (`broken_invariant`, `invalid_input` and the rest). An entry holds no value of the
-error's fields. `GET /api/events` lists only the events the run committed, so a refused command
-shows there by its absence alone. `spindle_bound_refusals_total{binding, command, refusal}`
+refused. An entry gives the binding, the component, the command, `caused_by` (the command whose
+event the binding carried), how many attempts ran, and why: the refusing `outcome` and the `error`
+it declares, or, where the kernel rejected the command, its error `kind` (`broken_invariant`,
+`invalid_input` and the rest). An entry holds no value of the error's fields. A refused command
+wrote nothing, except one whose store could not say whether its commit landed: its entry has
+`kind: "store"` and `"committed": "unknown"`, and the command may have been written.
+`GET /api/events` lists only the events the run committed, so a refused command shows there by its
+absence alone, except one marked `"committed": "unknown"`, whose events are listed where its commit
+landed. `spindle_bound_refusals_total{binding, command, refusal}`
 counts the entries, `refusal` being the outcome or the kind. A command a timer fired, and one
 refused in another process of a run split over processes, is in no record.
 
