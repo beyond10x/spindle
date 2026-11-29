@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:stdin-sigterm-cleanup-steady
 kind: story
-status: active
+status: implemented
 title: A stdin run removes its temporary state on SIGTERM in every run
 relations:
 - serves: vision:spindle
@@ -13,10 +13,11 @@ scope:
   path: crates/spindle-cli/src/main.rs
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/adversary_unserved.rs
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T02:20:34Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-29T02:20:34Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "active", to: "implemented", at: "2026-11-29T04:21:09Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"test_result":2,"review_outcome":8}}}
 ---
 ## Outcome
 

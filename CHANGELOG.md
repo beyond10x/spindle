@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-11-29
+
 ### Added
 
 - `GET /__spindle/metrics` times the decision and the store apart from the whole command:
