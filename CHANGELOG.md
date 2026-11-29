@@ -6,17 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
-## [0.35.0] - 2026-11-29
-
 ### Added
 
-- `spindle_admission_duration_seconds`, a gauge at level `admission` labelled `component`: how
-  long each component's admission took when `run --observe` started, one sample per component, in
-  whole microseconds rounded up. It does not move after the start. `GET /__spindle/metrics/families`
-  lists it, and the `spindle.observe.MetricLabel` description counts 22 families. A host opened
-  through `Host::new`, `Host::supplied` or `Host::admitted` times no admission and writes no
-  sample; `spindle_host::Reader::admission_durations` reads the durations
-  (`story:admission-durations`).
 - Three metric families at level `view`, labelled `component`, `domain`, `kind` (`view`) and
   `name`: `spindle_view_reads_total`, the reads of each view by `result` (`answered`, or `refused`
   once the view was found); `spindle_view_read_duration_seconds`, how long each read took,
@@ -54,6 +45,21 @@ are Spindle's releases.
 - The cases that run `task check:vm` with a `cargo` stub stub `sh` for
   `scripts/firecracker-fetch.sh` too, so they fetch nothing over the network
   (`story:firecracker-vm-cases-measured`).
+
+## [0.35.0] - 2026-11-29
+
+### Added
+
+- `spindle_admission_duration_seconds`, a gauge at level `admission` labelled `component`: how
+  long each component's admission took when `run --observe` started, one sample per component, in
+  whole microseconds rounded up. It does not move after the start. `GET /__spindle/metrics/families`
+  lists it, and the `spindle.observe.MetricLabel` description counts 22 families. A host opened
+  through `Host::new`, `Host::supplied` or `Host::admitted` times no admission and writes no
+  sample; `spindle_host::Reader::admission_durations` reads the durations
+  (`story:admission-durations`).
+
+### Fixed
+
 - The QEMU case `a_console_byte_that_is_not_utf8_does_not_lose_the_exit_report` no longer
   compiles a guest helper with `rustc` in its body: its guest runs the new subcommand
   `spindle-qemu-probe rawbyte`, which writes `guest log: caf\xe9` and exits 0, from the probe that
