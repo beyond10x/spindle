@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:console-pages-specified
 kind: story
-status: draft
+status: active
 title: The observability console's sources and pages are specified in spindle.observe
 relations:
 - serves: vision:spindle
@@ -29,7 +29,10 @@ scope:
   path: ess/generated/jsonschema
 - confidence: cited
   path: ui/src/api/generated
-revision: 9
+revision: 12
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T15:49:26Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "proposed", to: "active", at: "2026-11-29T15:49:26Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":9}}}
 ---
 # The observability console's sources and pages are specified in spindle.observe
 
@@ -70,7 +73,9 @@ Lines are read at aeab6df53 (`wave/45`).
   view→`view`, external→`external`, store→`store`, request→`ingress`, event→`binding`. The
   system, domain and component pages hold one section per level, each with that level's rules
   (D4), filtered by nothing, by the `domain` label value or by the `component` label value; a
-  family without that label is left out of a domain or component section.
+  family without that label is left out of a domain or component section. A section exists only
+  for a level with at least one `histogram` family: `admission`, `queue` and `deployment` have
+  none and hold no section.
 - D4: a page's measures come from two rules, never from a family name:
   - `ConsoleLatencyRule {level, unit: seconds, labels}`: every `histogram` family at the level
     whose labels include the rule's labels. It picks one or more families; the page shows one
@@ -81,16 +86,19 @@ Lines are read at aeab6df53 (`wave/45`).
   - `ConsoleErrorRule {level, labels, label, values}`: the one `counter` family at the level whose
     labels include the rule's labels and `label`, counted where `label` takes one of `values`. A
     label is usable only when `spindle.observe` enumerates its values: `status_class`
-    (`StatusClass`, `observe.yaml:666-672`; `4xx`, `5xx` on the request page) and `result`, for
+    (`StatusClass`, `observe.yaml:666-672`), whose request-page `values` are `[4xx, 5xx]`, and
+    `result`, for
     which this story adds the enum `spindle.observe.ViewReadResult` (`answered`, `refused`, the
-    values `spindle_view_reads_total` writes, `families.json:188-194`) for the view page. Every
+    values `spindle_view_reads_total` writes, `families.json:188-194`), whose view-page `values` are
+    `[refused]`. Every
     other page kind carries no `errors` measure in this story; the fixture shows it absent.
   A node page selects its node's series by label values taken from its id: `domain`, `kind` and
   `name` where the family carries them, otherwise the one label that carries the node
   (`command` for `spindle_commands_total`, `families.json:28-33`). An event page reads the
   `binding` level through the bindings its event travels (the topology's `carries` edges,
   `observe.yaml:632-638`), selecting `kind` `binding` and `name` each binding; an event that no
-  binding carries has a page with no measures.
+  binding carries has a page with no measures. The request page selects by no label: it reads
+  every series of its level for its model.
 - D5: one store page per IR component when at least one store-level family carries the
   `component` label (`families.json:140-170`). Families give label names, not values
   (`observe.yaml:536-540`); filtering by live series is `story:console-model-pages`. Rally: 3.
@@ -132,7 +140,7 @@ Lines are read at aeab6df53 (`wave/45`).
 - `every_error_rule_picks_one_counter`: each error rule picks exactly one `counter` family at its
   level carrying its `label`, and each of its `values` is a variant of that label's enum
   (`StatusClass` for `status_class`, `ViewReadResult` for `result`); only the request and view
-  pages carry an error rule.
+  pages carry an error rule, with `values` `[4xx, 5xx]` and `[refused]`.
 - `each_node_page_reads_its_level`: every node page's rules name the level D3 gives its kind; the
   system, domain and component pages hold one section per level.
 - `every_node_page_selects_a_family`: every command, view, external, store and request page has a

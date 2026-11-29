@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:periodic-bindings-in-run
 kind: story
-status: draft
+status: active
 title: run and run --component fire the periodic bindings they host
 relations:
 - serves: vision:spindle
@@ -29,7 +29,10 @@ scope:
   path: website/docs/examples/rally.md
 - confidence: inferred
   path: website/docs/reference/cli.md
-revision: 10
+revision: 13
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T15:49:26Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "proposed", to: "active", at: "2026-11-29T15:49:26Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"review_outcome":9}}}
 ---
 # run and run --component fire the periodic bindings they host
 
@@ -61,33 +64,39 @@ switch would stop every periodic binding of a deployed run. Filed by the coordin
   (`crates/spindle-control/src/placement.rs:75`). An empty value counts as unset, as
   `database.rs:107` does. Each field's name and type come from the binding's host contract
   (`context_fields`, each with `name` and `type`; `crates/spindle-host/src/host.rs:1386-1393` reads
-  the names): a `String` field takes the value as given, any other
-  type parses it as JSON; a value that does not parse is treated as D2's missing field, its line
-  naming the parse error.
+  the names). A field's type resolves through newtypes and aliases to its base type, so rally's
+  `rally.table.MatchId` (`examples/rally/ess/components.yaml:66`), a newtype of `String`
+  (`examples/rally/ess/domains/table.yaml:12-14`), counts as `String`. A field whose base type is
+  `String` takes the value as given; any other base type parses it as JSON. A value that does not
+  parse is treated as D2's missing field, its line naming the parse error.
 - D2: a periodic binding with a field that has no setting is not started. One line on stderr
   names the binding, the field and the variable; the run goes on. So
   `rally_split_matches_one_process` (`crates/spindle-cli/tests/spindle-cli/run_component.rs:395-399`)
   stays true without the setting.
 - D3: one tick driver in a new `crates/spindle-cli/src/ticks.rs`, used by the three loops that
-  fire periodic bindings on the wall clock, so they cannot drift apart:
-  - `context_from_settings(host, lookup) -> Result<Context, Missing>` (D1, D2, the lookup injected
-    so it is testable without the environment);
-  - `start(host, context)` starts every periodic binding of the host whose fields the context has
-    (`Host::start`, `host.rs:2346`);
+  fire periodic bindings, so they cannot drift apart:
+  - `contexts(ir, lookup) -> Vec<(binding, Result<Context, Missing>)>`: per periodic binding of
+    the IR, its context (one JSON object of its fields) or what is missing (D1, D2); the IR and the
+    lookup are given, so it runs without a host or the environment;
+  - `start(host, binding, context)` starts one binding (`Host::start`, `host.rs:2346`); a run
+    starts each binding whose context is `Ok` and writes D2's line for each `Missing`;
   - `due(host, now) -> Result<Option<Report>>`: when `Host::next_deadline` (`:2376`) is at or
     before `now`, `Host::advance` (`:2390`) and its report; `None` otherwise. `now` comes from
     the clock the loop built its host with (`Scaled` in `play`, `component.rs:158`, `:415`; the
     wall clock in `run`), as `play --component`'s check does today (`:413-416`); `Host` exposes
     no clock, so `spindle-host` does not change;
   - `wait(host, now, poll) -> Duration`: the smaller of `poll` and the time from `now` to the
-    next deadline;
-  - `field_value(type, raw) -> Result<Value>`: D1's parse of one value by its field type.
-  `run --component` builds its context with `context_from_settings`; `play --component` keeps its
-  context from `--match-id` (`crates/spindle-cli/src/component.rs:396-399`), calls `start` after
-  `OpenMatch` (`:388-401`) and replaces its own due check (`:413-418`) with `due`, still printing
-  `MatchState` after a tick ran (`:417-425`). The served loop calls `due` once per turn and waits
-  `wait(host, now, SIGNAL_POLL)` (`crates/spindle-cli/src/serve.rs:711-717`, `main.rs:572`).
-  Single-process `play` (`main.rs:471-497`) does not change.
+    next deadline, for the wall-clock loops only (the served run and `run --component`, whose
+    `now` is `Instant::now()`, the wall clock their hosts are built with, `serve.rs:551`); `play`
+    keeps its `Scaled` clock and its own pacing;
+  - `field_value(ir, type, raw) -> Result<Value>`: D1's parse of one value by its field type,
+    resolved through the IR.
+  The served run and `run --component` build their contexts with `contexts`; `play --component`
+  keeps its context from `--match-id` (`crates/spindle-cli/src/component.rs:396-399`), calls
+  `start` after `OpenMatch` (`:388-401`) and replaces its own due check (`:413-418`) with `due`,
+  still printing `MatchState` after a tick ran (`:417-425`). The served loop calls `due` once per
+  turn and waits `wait(host, Instant::now(), SIGNAL_POLL)` (`crates/spindle-cli/src/serve.rs:711-717`,
+  `main.rs:572`). Single-process `play` (`main.rs:471-497`) does not change.
 - D4: `run --component` starts its bindings once every link is up (`component.rs:219-222`). The
   served run starts them once its host opens (`serve.rs:557`); a standby run opens its host only
   when it leads (`:524-555`), so only the leader ticks.
@@ -95,12 +104,13 @@ switch would stop every periodic binding of a deployed run. Filed by the coordin
   pure function of the run's mode (`ticks::starts_bindings`). While a run drains after a signal,
   the loop takes no new work and calls no `due` (`serve.rs:665-667`). A reset keeps the bindings
   (`host.rs:1921`).
-- D6: what a tick's report prints. `run --component` prints each tick as it prints any command,
-  one JSON line with `"cause":"tick"` (`component.rs:574`, `:594-602`), refused or not. The served
-  run prints nothing for an accepted tick (its effect shows in the views and metrics) and one
+- D6: what a tick's report prints. `run --component` prints a tick as it prints any command: a
+  tick that ran is one JSON line on stdout with `"cause":"tick"` (`component.rs:574`), a refused
+  one goes to stderr as every refusal does (`component.rs:594-602`, `host.rs:273-278`). The served
+  run prints nothing for a tick that ran (its effect shows in the views and metrics) and one
   stderr line for a refused one, naming the binding and the refusal. Rally ticks before any
   `OpenMatch` are refused `no-such-match` (`examples/rally/ess/domains/table.yaml:145-151`) and
-  printed so; they are not suppressed.
+  reach stderr so; they are not suppressed.
 - D7: the help of `run` loses the sentence "No periodic binding fires." of `--component`
   (`crates/spindle-cli/src/cli.rs:321`) and names the setting `host_context_<field>`; the
   sentences of `--stdin` (`:354`) and `--clock` (`:698-699`) that they fire no periodic binding
@@ -114,12 +124,14 @@ switch would stop every periodic binding of a deployed run. Filed by the coordin
 
 ## Acceptance
 
-- `ticks::a_context_is_read_from_settings` (pure): a lookup that gives
-  `SPINDLE_SETTING_HOST_CONTEXT_MATCH_ID=m1` yields `{"match_id":"m1"}`; an empty value or none
-  yields a `Missing` that names `tick`, `match_id` and the variable.
+- `ticks::a_context_is_read_from_settings` (pure, on rally's IR from `examples/rally`): a lookup
+  that gives `SPINDLE_SETTING_HOST_CONTEXT_MATCH_ID=m1` yields `tick` with `{"match_id":"m1"}`; an
+  empty value or none yields `tick` with a `Missing` that names `tick`, `match_id` and the
+  variable.
+- `ticks::a_newtype_of_string_takes_the_value_as_given` (pure, rally's IR): `field_value` on
+  `rally.table.MatchId` and `m1` gives `"m1"`.
 - `ticks::a_value_is_parsed_by_its_field_type` (pure, on `field_value`): `String` and `m1` give
-  `"m1"`; `Integer` and `3` give `3`; `Integer` and `three` give an error naming the parse; no
-  fixture is needed.
+  `"m1"`; `Integer` and `3` give `3`; `Integer` and `three` give an error naming the parse.
 - `ticks::the_wait_ends_at_the_next_deadline` (pure): `wait` is the smaller of the poll and the
   time to the next deadline, and 0 once the deadline has passed.
 - `ticks::only_a_wall_clock_run_starts_bindings` (pure): `starts_bindings` is true for a served
@@ -132,7 +144,7 @@ switch would stop every periodic binding of a deployed run. Filed by the coordin
   `OpenMatch` and no `Tick`: within 5 s `MatchState.state` is no longer `Serving`.
 - `run_component_ticks_rally`: three `run --component` processes with `laptop-processes.toml`, the
   setting given to the table only, sent one `OpenMatch` at the table's ingress: within 5 s the
-  table prints a line with `"cause":"tick"` and an accepted outcome after `OpenMatch`, and
+  table prints on stdout a line with `"cause":"tick"` (a tick that ran) after `OpenMatch`, and
   `MatchState` moves.
 - `a_missing_context_field_is_named`: a served run of rally without the setting writes one stderr
   line naming `tick`, `match_id` and the variable, and `MatchState` stays `Serving` 2.5 s after
@@ -170,7 +182,7 @@ the story or the tree) or **inferred**.
   read by the placement case in `crates/spindle-control/tests`,
   not changed — cited
 - Read, not changed: `Host::periodic` `host.rs:2229`, `Host::start` `:2346`,
-  `Host::next_deadline` `:2376`, `Host::advance` `:2393` — cited
+  `Host::next_deadline` `:2376`, `Host::advance` `:2390` — cited
 - Tests: `crates/spindle-cli/tests/spindle-cli/run_component.rs`, one new module under
   `tests/spindle-cli` — inferred
 - Documents: `website/docs/reference/cli.md` (generated), `website/docs/examples/rally.md:124-131`,
