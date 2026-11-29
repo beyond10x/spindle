@@ -218,6 +218,64 @@ awk '/^\[/{section=$0} /slow-timeout/{print section " " $0}' "$nextest_toml" >"$
 [ "$(cat "$work/timeouts")" = '[profile.default] slow-timeout = { period = "30s", terminate-after = 2 }' ] ||
     fail "nextest.toml's slow-timeout is not the default profile's 30 s x 2 alone: $(cat "$work/timeouts")"
 
+# --- check:vm, vm:firecracker and CI's Firecracker VM job (story:firecracker-vm-cases-measured) ---
+
+pins=${FIRECRACKER_PINS:-$root/scripts/firecracker-pins}
+workflows=${WORKFLOWS:-$root/.github/workflows}
+vm=$(awk '/^  check:vm:/{on=1; next} on && /^  [a-z]/{on=0} on' "$taskfile")
+fetch_task=$(awk '/^  vm:firecracker:/{on=1; next} on && /^  [a-z]/{on=0} on' "$taskfile")
+
+# vm:firecracker runs the fetch script on the one pin file into target/firecracker.
+cases=$((cases + 1))
+printf '%s\n' "$fetch_task" | grep -q -x -E ' *- sh scripts/firecracker-fetch.sh scripts/firecracker-pins target/firecracker' ||
+    fail "vm:firecracker does not run 'sh scripts/firecracker-fetch.sh scripts/firecracker-pins target/firecracker'"
+
+# check:vm runs vm:firecracker before its --no-run build.
+cases=$((cases + 1))
+printf '%s\n' "$vm" | awk '/- task: vm:firecracker$/{fetched=1} /--no-run/{if (fetched) ok=1} END{exit !ok}' ||
+    fail "check:vm does not run vm:firecracker before its --no-run build"
+
+# check:vm's test command sets both Firecracker variables to the fetched files, over the caller's.
+cases=$((cases + 1))
+run=$(printf '%s\n' "$vm" | grep 'sh scripts/within.sh' || true)
+for want in "SPINDLE_FIRECRACKER='{{.ROOT_DIR}}/target/firecracker/firecracker'" \
+    "SPINDLE_FIRECRACKER_KERNEL='{{.ROOT_DIR}}/target/firecracker/vmlinux'" \
+    "SPINDLE_GUEST_BIN_DIR='{{.ROOT_DIR}}/target/x86_64-unknown-linux-musl/release'"; do
+    printf '%s\n' "$run" | sed 's/ sh scripts\/within.sh.*//' | tr ' ' '\n' | sed 's/^ *- //' | grep -q -x -F -e "$want" ||
+        fail "check:vm's test command does not set $want before sh scripts/within.sh: $run"
+done
+
+# CI has a job named Firecracker VM on ubuntu-24.04 whose last step runs task check:vm.
+cases=$((cases + 1))
+job=$(awk '/^  [a-z_-]+:$/{name=$0; next} /^    name: Firecracker VM$/{print name}' "$workflows/ci.yml")
+[ "$(printf '%s\n' "$job" | grep -c .)" -eq 1 ] ||
+    fail "ci.yml has $(printf '%s\n' "$job" | grep -c .) job(s) named Firecracker VM, want one"
+key=$(printf '%s' "$job" | sed 's/^  //; s/:$//')
+body=$(awk -v key="  $key:" '$0 == key {on=1; next} on && /^  [^ #]/{on=0} on' "$workflows/ci.yml")
+cases=$((cases + 1))
+[ "$(printf '%s\n' "$body" | grep -E '^ *runs-on:')" = '    runs-on: ubuntu-24.04' ] ||
+    fail "ci.yml's Firecracker VM job does not run on ubuntu-24.04 alone: $(printf '%s\n' "$body" | grep -E '^ *runs-on:' | tr '\n' ';')"
+cases=$((cases + 1))
+last_step=$(printf '%s\n' "$body" | awk '/^      - /{step=""} {step = step $0 "\n"} END{printf "%s", step}' |
+    grep -E '^ +(- )?run:' | sed -E 's/^ +(- )?run: *//')
+[ "$last_step" = 'task check:vm' ] ||
+    fail "ci.yml's Firecracker VM job's last step does not run task check:vm alone: $last_step"
+cases=$((cases + 1))
+[ "$(printf '%s\n' "$body" | grep -c 'task ')" -eq 1 ] ||
+    fail "ci.yml's Firecracker VM job runs a task other than check:vm: $(printf '%s\n' "$body" | grep 'task ' | tr '\n' ';')"
+
+# The pins live only in the pin file: no workflow names a pinned digest or a Firecracker variable.
+cases=$((cases + 1))
+for sum in $(awk '{ print $3 }' "$pins"); do
+    if grep -r -n -F -e "$sum" "$workflows" >/dev/null; then
+        fail "a workflow names the pinned digest $sum, which belongs only in $pins"
+    fi
+done
+cases=$((cases + 1))
+if grep -r -n 'SPINDLE_FIRECRACKER' "$workflows" >/dev/null; then
+    fail "a workflow names SPINDLE_FIRECRACKER: check:vm sets it from the pin file's fetch"
+fi
+
 rm -rf "$work"
 if [ "$failures" -ne 0 ]; then
     echo "gate-scripts-adversary: $failures of $cases case(s) failed" >&2

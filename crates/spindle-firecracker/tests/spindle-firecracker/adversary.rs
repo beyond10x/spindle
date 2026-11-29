@@ -547,7 +547,11 @@ fn a_dropped_vm_in_a_deep_state_path_leaves_no_process_and_no_api_socket() {
         !pids.is_empty(),
         "firecracker runs in its instance directory"
     );
-    let net = std::fs::read_link(format!("/proc/{}/ns/net", pids[0])).expect("its namespace");
+    let net_path = format!("/proc/{}/ns/net", pids[0]);
+    let net = std::fs::read_link(&net_path).expect("its namespace");
+    // Held open, the namespace is not freed, so its inode number is not given to a namespace
+    // another test makes while this one waits: a process found under `net` is in this one.
+    let _held = std::fs::File::open(&net_path).expect("its namespace opens");
     drop(vm);
     drop(launcher);
     std::thread::sleep(Duration::from_millis(500));
@@ -557,9 +561,21 @@ fn a_dropped_vm_in_a_deep_state_path_leaves_no_process_and_no_api_socket() {
         .filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok())
         .filter(|pid| std::fs::read_link(format!("/proc/{pid}/ns/net")).is_ok_and(|n| n == net))
         .collect();
+    let named: Vec<String> = in_namespace
+        .iter()
+        .map(|pid| {
+            let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+            format!(
+                "{pid}: {}",
+                String::from_utf8_lossy(&cmdline)
+                    .replace('\0', " ")
+                    .trim_end()
+            )
+        })
+        .collect();
     assert!(
         in_namespace.is_empty(),
-        "processes {in_namespace:?} are still in the launcher's namespace"
+        "processes are still in the launcher's namespace: {named:?}"
     );
     assert!(
         !instance.join("api.sock").exists(),

@@ -125,5 +125,6 @@ The processes print one JSON line per command they run. SIGINT or SIGTERM exits 
 
 Each component also runs in its own microVM, one `b10x-spindle play` per VM in its per-component
 mode. The three are joined by TCP channels across the VM network and play a match to a winner. One
-placement, `examples/rally/placement.toml`, runs on QEMU and on Firecracker. Its tests run on a
-host with `/dev/kvm` (`task check:vm`), not in CI. See [status](/docs/status).
+placement, `examples/rally/placement.toml`, runs on QEMU and on Firecracker. Its tests run with
+`task check:vm` on a host with `/dev/kvm`, and in CI's `Firecracker VM` job, which runs
+`task check:vm` and is not a required check. See [status](/docs/status).

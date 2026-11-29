@@ -302,6 +302,7 @@ fn two_firecracker_instances_reach_each_other_over_tcp() {
 #[test]
 #[ignore = "boots Firecracker: needs /dev/kvm, SPINDLE_FIRECRACKER, SPINDLE_FIRECRACKER_KERNEL and the musl guest binaries"]
 fn a_rally_component_placed_on_a_firecracker_target_runs_within_its_ceiling() {
+    const CEILING_MIB: u64 = 384;
     let host = host();
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
     let initramfs = guest_root(&host, directory.path(), "placed");
@@ -316,9 +317,12 @@ fn a_rally_component_placed_on_a_firecracker_target_runs_within_its_ceiling() {
         id: "firecracker-1".to_string(),
         kind: TargetKind::Firecracker,
         environment: environment.name.clone(),
+        // Above the 256 MiB the other cases request, so the guest's memory shows the ceiling was
+        // taken, and above what the guest root needs (`required_memory_mib`: 199 MiB for its
+        // 44.8 MiB on 2026-11-29, when 192 no longer fitted).
         ceiling: Resources {
             vcpus: 2,
-            memory_mib: 192,
+            memory_mib: CEILING_MIB,
             disk_mib: 0,
         },
         state: TargetState::Available,
@@ -348,8 +352,8 @@ fn a_rally_component_placed_on_a_firecracker_target_runs_within_its_ceiling() {
     assert!(text.contains(&rally_check_line()), "console:\n{text}");
     let memory = memory_mib(&text, 2);
     assert!(
-        (150..=192).contains(&memory),
-        "the request left at zero runs with the ceiling's 192 MiB, not {memory}:\n{text}"
+        (CEILING_MIB - 42..=CEILING_MIB).contains(&memory),
+        "the request left at zero runs with the ceiling's {CEILING_MIB} MiB, not {memory}:\n{text}"
     );
 }
 
