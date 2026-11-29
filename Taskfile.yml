@@ -27,6 +27,7 @@ tasks:
       - task: check:the_generated_types_have_no_drift
       - task: check:every_fixture_answer_validates_against_its_schema
       - task: check:the_kpi_fixtures_refuse_what_they_must
+      - task: check:kpi-catalogue-adversary
       - task: check:ui
       - task: docs-check
       - task: check:conformance
@@ -433,3 +434,8 @@ tasks:
             echo "refused: $f at $pointer"
           done
           exit $failed
+
+  check:kpi-catalogue-adversary:
+    desc: The adversary's cases of story:kpi-catalogue-specified, on this tree and copies of its Taskfile.yml and ess/ - the story's table of 35 figures equals the lane enums and catalogues; the fixture check fails on a stub catalogue, a baseline that does not validate, a catalogue whose ids differ from its lane enum (an unknown id, a missing variant, an entry in another lane's file, a duplicate) and a fixture no pattern names; the refusal check fails on an invalid fixture that validates or is refused elsewhere; the drift check fails on a hand edit to spindle-kpi-api
+    cmds:
+      - sh scripts/kpi-catalogue.adversary-test.sh {{.TASK_EXE}}
