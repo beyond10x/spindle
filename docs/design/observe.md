@@ -436,9 +436,9 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   entity's rows are. In one process the host stages, flushes and acknowledges within one call, so
   between calls these gauges are mostly 0; what waits builds up across processes. A deployed run
   writes none of them: the control process writes only what a telemetry frame carries, and the
-  frame does not change (`story:deployed-queue-gauges`). No served run starts a periodic binding
-  yet, so `spindle_timer_pending_ticks` is written once `story:periodic-bindings-in-run` starts
-  them.
+  frame does not change (`story:deployed-queue-gauges`). A served run on the system clock starts
+  its periodic bindings (`story:periodic-bindings-in-run`), so `spindle_timer_pending_ticks` reads
+  1 between a deadline and the turn that runs its tick.
 - **The topology is derived, never authored**: from the loaded specifications and the routes the
   ingress serves. A `contains` edge carries no traffic. Node ids are unique within one
   specification's topology: `ingress`; the specification by its system identifier prefixed by
