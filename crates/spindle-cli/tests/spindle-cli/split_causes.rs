@@ -570,8 +570,9 @@ fn another_components_call_is_not_bound_here() {
 }
 
 /// D5: `run --help`, every run of whitespace collapsed to one space, names how long a call blocks
-/// the component and how long a peer waits, and no longer says `run --component` answers no
-/// external cause.
+/// the component and how long a peer waits, that a view read waits behind a call under
+/// `--component`, and that a signal gives up a call under way; and no longer says
+/// `run --component` answers no external cause.
 #[test]
 fn run_help_names_the_call_wait() {
     let output = spindle(&["run", "--help"], &[])
@@ -586,6 +587,10 @@ fn run_help_names_the_call_wait() {
     for named in [
         "A call blocks the component for up to its `timeout_ms`, at most 30 s",
         "a peer waits at most 10 s for what its command led to here",
+        "A view read waits behind a call too: the component answers reads on the thread that \
+         runs its commands",
+        "SIGINT or SIGTERM exits 130 or 143, a call under way given up at once, its command \
+         failing as undecided",
     ] {
         assert!(help.contains(named), "the help names {named:?}: {help}");
     }

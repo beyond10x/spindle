@@ -109,7 +109,9 @@ fn refuse_external_causes(ir: &spindle_spec::EssIr, component: &str, command: &s
 /// ([`crate::answering`], [`crate::decisions::deciding`], no recorder) over the bindings the
 /// component is admitted with on `environment`, read from `path`: a call another component's
 /// cause is bound to is neither checked nor its secret read here. `None` where nothing answers a
-/// cause, and where the component is not admitted, which [`Host::component`] then reports.
+/// cause, and where the component is not admitted, which [`Host::component`] then reports. A call
+/// under way is given up once `signalled` is set, its command failing as undecided, so the run
+/// exits on the signal within the launcher's grace.
 ///
 /// # Errors
 /// As [`crate::answering`] refuses.
@@ -120,6 +122,7 @@ fn answered(
     component: &str,
     decisions: Option<&Path>,
     answer_default: bool,
+    signalled: &Arc<AtomicUsize>,
 ) -> Result<Option<Box<dyn spindle_kernel::Decider + Send>>> {
     let Some(requirements) = spindle_capability::derive(ir, Some(component)) else {
         return Ok(None);
@@ -134,6 +137,8 @@ fn answered(
         calls,
         decides,
     } = crate::answering(ir, environment, path, &bindings, decisions, answer_default)?;
+    let watched = Arc::clone(signalled);
+    let calls = calls.giving_up_when(move || watched.load(Ordering::SeqCst) != 0);
     Ok(decides.then(|| crate::decisions::deciding(&answers.calling(calls), None, None).boxed()))
 }
 
@@ -176,6 +181,7 @@ fn admit(
             component,
             decisions,
             answer_default,
+            signalled,
         )?,
     };
     let state = tempfile::tempdir().context("creating the state directory")?;

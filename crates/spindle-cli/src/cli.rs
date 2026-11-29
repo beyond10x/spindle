@@ -331,7 +331,9 @@ pub enum Command {
     /// component's own causes are bound to are checked and their secrets read, and a cause
     /// nothing answers exits 1 before anything listens. A call blocks the component for up to its
     /// `timeout_ms`, at most 30 s, while a peer waits at most 10 s for what its command led to
-    /// here: a peer that waits longer fails its request, or on a tick exits 1. It prints
+    /// here: a peer that waits longer fails its request, or on a tick exits 1. A view read waits
+    /// behind a call too: the component answers reads on the thread that runs its commands,
+    /// where a served `run` answers them beside it. It prints
     /// `{"component", "listening", "peers"}` once listening. A request waits until every link is
     /// up, and `GET /__spindle/ready` answers `503` with `"linking": true` until then; each
     /// command then runs with everything its events lead to on every process before it is
@@ -343,7 +345,8 @@ pub enum Command {
     /// temporary directory removed when it ends, and an environment document with a `[seed]`
     /// table exits 1.
     /// A link that closes, or a peer that breaks the link protocol, exits 1 naming the peer;
-    /// SIGINT or SIGTERM exits 130 or 143. However it ends, a request still waiting, before or
+    /// SIGINT or SIGTERM exits 130 or 143, a call under way given up at once, its command failing
+    /// as undecided as on a failed call. However it ends, a request still waiting, before or
     /// after the links are up, is answered `503`.
     ///
     /// Each durable store (the `--state` file, each component's file in a served `--state`

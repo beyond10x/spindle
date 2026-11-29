@@ -11,7 +11,9 @@
 //! reply body is read up to [`REPLY_LIMIT`] bytes; a longer one is a failed call.
 //!
 //! A call blocks the thread that asks it, the one thread that runs every command of a served run,
-//! until its reply or its timeout, which the environment document bounds at 30 s.
+//! until its reply or its timeout, which the environment document bounds at 30 s. Under
+//! `run --component` a call is given up once SIGINT or SIGTERM arrives
+//! ([`Calls::giving_up_when`]), so the process exits within the launcher's grace.
 //!
 //! The secret is read from the environment variable `secret_env` names, once, when the run
 //! starts, and sent as `Authorization: Bearer <value>`; no document holds it and no message
@@ -53,7 +55,15 @@ pub(crate) struct Calls {
     bound: BTreeMap<String, Arc<Call>>,
     /// The runtime every call is sent on; `None` where nothing is bound.
     runtime: Option<Arc<tokio::runtime::Runtime>>,
+    /// Whether a call under way is given up ([`Calls::giving_up_when`]); `None`: never.
+    give_up: Option<GiveUp>,
 }
+
+/// What a call under way is given up on, as `run --component` gives up on SIGINT or SIGTERM.
+type GiveUp = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// How often a call under way looks whether it is given up.
+const GIVE_UP_POLL: Duration = Duration::from_millis(10);
 
 /// Each bound capability with the name of its call; never a URL or a secret.
 impl std::fmt::Debug for Calls {
@@ -135,7 +145,21 @@ impl Calls {
                     .context("starting the runtime HTTP calls are sent on")?,
             ))
         };
-        Ok(Self { bound, runtime })
+        Ok(Self {
+            bound,
+            runtime,
+            give_up: None,
+        })
+    }
+
+    /// These calls, each one under way given up within [`GIVE_UP_POLL`] once `give_up` holds:
+    /// its cause answered by no reply, so its command fails as undecided, as on a failed call.
+    /// `run --component` gives up on SIGINT or SIGTERM, which it then exits on.
+    pub(crate) fn giving_up_when(self, give_up: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self {
+            give_up: Some(Arc::new(give_up)),
+            ..self
+        }
     }
 
     /// Whether `bindings` bind at least one external cause, and each of them to a call.
@@ -152,7 +176,7 @@ impl Calls {
     pub(crate) fn answer(&self, question: &External<'_>) -> Option<Result<bool, String>> {
         let call = self.bound.get(&question.capability)?;
         let runtime = self.runtime.as_ref()?;
-        Some(call.ask(runtime, question))
+        Some(call.ask(runtime, self.give_up.as_ref(), question))
     }
 
     /// `decider`, with every cause bound to a call answered by that call first.
@@ -290,10 +314,12 @@ impl Call {
         })
     }
 
-    /// Sends `question` and reads whether the cause holds from the reply.
+    /// Sends `question` and reads whether the cause holds from the reply; gives it up, answering
+    /// no cause, once `give_up` holds.
     fn ask(
         &self,
         runtime: &tokio::runtime::Runtime,
+        give_up: Option<&GiveUp>,
         question: &External<'_>,
     ) -> Result<bool, String> {
         let body = serde_json::json!({
@@ -311,8 +337,23 @@ impl Call {
         );
         let (status, reply) = runtime
             .block_on(async {
-                tokio::time::timeout(self.timeout, self.send(body, Reply::Read)).await
+                let sent = tokio::time::timeout(self.timeout, self.send(body, Reply::Read));
+                let mut sent = std::pin::pin!(sent);
+                let mut looked = tokio::time::interval(GIVE_UP_POLL);
+                std::future::poll_fn(|context| {
+                    if let std::task::Poll::Ready(sent) = sent.as_mut().poll(context) {
+                        return std::task::Poll::Ready(Some(sent));
+                    }
+                    if give_up.is_some_and(|give_up| give_up()) {
+                        return std::task::Poll::Ready(None);
+                    }
+                    // Wakes this future again within one poll period.
+                    while looked.poll_tick(context).is_ready() {}
+                    std::task::Poll::Pending
+                })
+                .await
             })
+            .ok_or_else(|| format!("{called}, which was given up: the run is stopping"))?
             .map_err(|_| {
                 format!(
                     "{called}, which did not reply within {} ms",

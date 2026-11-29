@@ -155,7 +155,10 @@ A component run on its own process by `run --component` answers its external cau
 `[decisions]` table answer the others. Only the calls its own causes are bound to are checked and
 their secrets read. A cause nothing answers stops it with exit 1 before it listens. A call blocks
 the component for up to its `timeout_ms`, while a peer waits at most 10 s for what its command led
-to there: a peer that waits longer fails its request, or on a tick exits 1. `play --component`
+to there: a peer that waits longer fails its request, or on a tick exits 1. A view read waits
+behind a call too, since the component answers reads on the thread that runs its commands. On
+SIGINT or SIGTERM a call under way is given up, its command failing as undecided, and the
+process exits 130 or 143. `play --component`
 answers no external cause: it stops with exit 1 before listening on a component that has one,
 naming each cause.
 

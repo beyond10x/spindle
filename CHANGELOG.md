@@ -29,7 +29,10 @@ are Spindle's releases.
   answers exits 1 before listening, with the host's message, "this host answers no external
   cause". `play --component` still refuses every external cause and a `[decisions]` table. The
   `run` help says that a call blocks the component for up to its `timeout_ms`, at most 30 s, while
-  a peer waits at most 10 s for what its command led to there. `Host::component_deciding` opens a
+  a peer waits at most 10 s for what its command led to there, and that a view read waits behind
+  a call too. On SIGINT or SIGTERM a call under way is given up, its command failing as
+  undecided, and the process exits 130 or 143 within the launcher's 5 s grace instead of after
+  the call. `Host::component_deciding` opens a
   component with a decider (`story:run-component-answers-external-causes`).
 
 - CI's `macOS` job runs its test lanes with `task check:macos` under cargo-nextest instead of four
