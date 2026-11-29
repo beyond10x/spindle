@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T10:23:26Z",
+  "actor": "human:operator",
+  "artifact": "story:view-read-families",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46250590712 (PR 127 Gate, PostgreSQL, macOS green on 28ea45dae5223de9878fe365279da1dee4944409; merged 6e1e6bc6012d9573e5492bde4e8e0ba41056e922)"
+  }
+}

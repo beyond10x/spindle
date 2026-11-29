@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-11-29
+
 ### Added
 
 - Three metric families at level `view`, labelled `component`, `domain`, `kind` (`view`) and

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:firecracker-vm-cases-measured
 kind: story
-status: active
+status: implemented
 title: A CI job runs the Firecracker VM cases and measures them
 relations:
 - serves: vision:spindle
@@ -37,10 +37,11 @@ scope:
   path: website/docs/examples/rally.md
 - confidence: cited
   path: website/docs/status.md
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T08:20:30Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":6}}}
 - {from: "proposed", to: "active", at: "2026-11-29T08:20:30Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":6}}}
+- {from: "active", to: "implemented", at: "2026-11-29T10:23:26Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":2,"review_outcome":7}}}
 ---
 # A CI job runs the Firecracker VM cases and measures them
 
