@@ -66,6 +66,12 @@ are Spindle's releases.
 - The cases that run `task check:vm` with a `cargo` stub stub `sh` for
   `scripts/firecracker-fetch.sh` too, so they fetch nothing over the network
   (`story:firecracker-vm-cases-measured`).
+- The QEMU case `two_qemu_instances_reach_each_other_over_tcp` no longer fails when the calling
+  microVM powers off before the serving probe has the acknowledgement of its reply. The guest
+  test binary `spindle-qemu-probe call`, once it has the reply, reads to the server's end of
+  stream, sends its own and waits until the server acknowledges it (at most 5 s), then prints
+  `end of stream acknowledged` or the reason it was not, and ends OK either way; `serve` is
+  unchanged. No product crate changes (`story:qemu-pair-reply-acknowledged`).
 
 ## [0.35.0] - 2026-11-29
 
