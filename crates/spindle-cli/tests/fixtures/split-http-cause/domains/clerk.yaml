@@ -1,0 +1,30 @@
+domain: probe.clerk
+summary: Notes a clerk keeps without asking anyone outside the model.
+entities:
+  - name: probe.clerk.Entry
+    identity:
+      name: note_id
+      type: String
+    fields: []
+    lifecycle:
+      initial: Kept
+      states: [Kept]
+      terminal: [Kept]
+commands:
+  - name: probe.clerk.Note
+    input:
+      - name: note_id
+        type: String
+    outcomes:
+      - name: noted
+        creates: probe.clerk.Entry
+        instance: note_id
+        emits: [probe.clerk.Noted]
+        payload:
+          probe.clerk.Noted: {note_id: input.note_id}
+        summary: The note is kept.
+events:
+  - name: probe.clerk.Noted
+    fields:
+      - name: note_id
+        type: String
