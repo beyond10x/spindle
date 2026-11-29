@@ -13,7 +13,7 @@ scope:
   path: crates/spindle-cli/src/main.rs
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/adversary_unserved.rs
-revision: 4
+revision: 5
 ---
 ## Outcome
 
@@ -45,7 +45,8 @@ reproduction.
 
 - `adversary_unserved::a_stdin_run_signalled_while_its_store_opens_leaves_no_state` spawns the
   stdin run once per delay in a fixed list written in the test (no randomness), signals each that
-  long after the printed line, and asserts the directory is gone; it runs under 60 s.
+  long after the printed line, and asserts the directory is gone and the run exited 143; it runs
+  under 60 s.
 - Red first: against the unchanged `main.rs` that test fails in at least 1 of 50 runs through the
   pool, and the unit reports the count. If 0 of 50 fail, the unit takes D2 B: a test-only pause
   between the printed line and the open, read from an environment variable only under
@@ -61,7 +62,7 @@ reproduction.
 
 ## Accepted additions
 
-The coordinator accepted two changes the filed story did not ask for, in the same test file:
+The coordinator accepted three changes the filed story did not ask for:
 
 - `adversary_stdin_run_removes_its_temporary_state_on_sigterm` and
   `a_stdin_run_signalled_after_a_write_removes_its_state` assert exit status 143; an open that
@@ -69,6 +70,11 @@ The coordinator accepted two changes the filed story did not ask for, in the sam
 - The doc comment of `adversary_stdin_run_removes_its_temporary_state_on_sigterm`
   (`adversary_unserved.rs:349-350`) says the directory is removed when the run ends, as the run
   prints (`main.rs:1024`), instead of the old defect.
+- If the reproduction goes red in 0 of 50 runs, a test-only pause between the printed line and the
+  open makes the red deterministic: `main.rs` reads it from an environment variable only under
+  `cfg(debug_assertions)` (or an equivalent the unit names), and the test sets it. It replaces the
+  filed story's exit, "a written finding that none was found in 50 runs under load", which is
+  dropped.
 
 ## Scope
 

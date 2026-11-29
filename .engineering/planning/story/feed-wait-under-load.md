@@ -19,7 +19,7 @@ scope:
   path: crates/spindle-kernel/src/sqlite.rs
 - confidence: inferred
   path: crates/spindle-kernel/tests/spindle-kernel/postgres.rs
-revision: 6
+revision: 7
 ---
 ## Outcome
 
@@ -71,7 +71,8 @@ bounds it set), and whether an older transaction held it back.
   before the `postgres-heavy` group, and `task check:postgres` passes 10 runs in a row with that
   test under the lane's 15 s per-test limit in each.
 - The test still fails when the head reads an event of the long log: the `read == 0` assertions at
-  `crates/spindle-host/tests/spindle-host/events_range.rs:1046,1056,1071` are unchanged.
+  `crates/spindle-host/tests/spindle-host/events_range.rs:1049-1051`, `:1058-1060` and `:1074-1076`
+  are unchanged.
 - `CHANGELOG.md` `[Unreleased]` `### Fixed` says a PostgreSQL feed read keeps waiting, up to 120 s,
   while an older transaction holds its position back, instead of failing after 30 s.
 
