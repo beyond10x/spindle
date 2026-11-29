@@ -127,7 +127,13 @@ unprivileged user namespaces. `task check:vm` runs them on a host with `/dev/kvm
 `qemu-system-x86_64`, `unshare`, `nsenter`, `ip` and, for the QEMU telemetry case,
 `/dev/vhost-vsock`; the Firecracker cases also need
 `SPINDLE_FIRECRACKER` (the binary) and `SPINDLE_FIRECRACKER_KERNEL` (an uncompressed guest
-`vmlinux`).
+`vmlinux`). Before the tests, `task check:vm` builds the static guest binaries of both launchers
+once (`b10x-spindle`, `spindle-qemu-init`, `spindle-qemu-probe`, `spindle-guest-init`; release,
+stripped, `x86_64-unknown-linux-musl`) and sets `SPINDLE_GUEST_BIN_DIR` to where they are. A VM
+test never builds them: it reads them from `SPINDLE_GUEST_BIN_DIR` (default
+`target/x86_64-unknown-linux-musl/release`) and fails naming the missing path and `task
+check:vm`. The QEMU cases look them up before the host's VM prerequisites, so this holds on a
+host without KVM too; the QEMU adversary cases that are not ignored skip with that reason.
 
 PostgreSQL tests (`postgres::` in the kernel, host and CLI test binaries, `state_move::` in the kernel and CLI ones) that reach a database are
 `#[ignore]`d too. `task check:postgres` runs them against `SPINDLE_TEST_DATABASE_URL` (a loopback

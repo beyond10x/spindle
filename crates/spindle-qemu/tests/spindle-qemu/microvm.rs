@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use spindle_capability::{Environment, derive};
 use spindle_qemu::{
-    Artifact, BuildError, Exit, GUEST_OUTPUT, GuestImage, HostKernel, LaunchError, LaunchPlan,
-    Launcher, Network, Peer, QemuLauncher, ResourceKind, Resources, StaticBinaries, TargetKind,
+    Artifact, Exit, GUEST_OUTPUT, GuestImage, HostKernel, LaunchError, LaunchPlan, Launcher,
+    Network, Peer, QemuLauncher, ResourceKind, Resources, StaticBinaries, TargetKind,
 };
 use spindle_target::{EnvironmentAdmission, StartError, Target, TargetState};
 
@@ -40,14 +40,10 @@ fn work_dir() -> PathBuf {
 }
 
 fn prepare() -> Result<Host, String> {
+    let binaries = StaticBinaries::locate(&workspace()).map_err(|missing| missing.to_string())?;
     let (qemu, kernel) = spindle_qemu::vm_prerequisites()?;
     let work = work_dir();
     std::fs::create_dir_all(&work).map_err(|error| format!("{}: {error}", work.display()))?;
-    let binaries = match StaticBinaries::build(&workspace(), &work.join("musl-target")) {
-        Ok(binaries) => binaries,
-        Err(BuildError::TargetMissing(reason)) => return Err(reason),
-        Err(error) => return Err(format!("the static guest build failed: {error}")),
-    };
     Ok(Host {
         qemu,
         kernel,

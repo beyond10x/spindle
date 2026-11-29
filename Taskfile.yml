@@ -232,8 +232,11 @@ tasks:
       - sh scripts/postgres-lane.adversary-test.sh lane
 
   check:vm:
-    desc: The VM tests, on a host with KVM
+    desc: The VM tests, on a host with KVM, after one release build of the static musl guest binaries of both launchers, which the tests find through SPINDLE_GUEST_BIN_DIR
+    env:
+      SPINDLE_GUEST_BIN_DIR: '{{.ROOT_DIR}}/target/x86_64-unknown-linux-musl/release'
     cmds:
+      - cargo build --locked --release --target x86_64-unknown-linux-musl --config profile.release.strip=true -p spindle-cli --bin b10x-spindle -p spindle-qemu --bin spindle-qemu-init --bin spindle-qemu-probe -p spindle-firecracker --bin spindle-guest-init
       - cargo test --locked -p spindle-qemu -p spindle-firecracker -- --include-ignored
 
   check:ui:

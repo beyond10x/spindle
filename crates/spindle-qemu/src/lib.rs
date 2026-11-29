@@ -40,7 +40,7 @@ pub use spindle_target::{
     Artifact, Exit, LaunchError, LaunchPlan, Launcher, Peer, ResourceKind, ResourceSample,
     Resources, Running, TargetKind,
 };
-pub use static_build::{BuildError, GUEST_TARGET, StaticBinaries};
+pub use static_build::{GUEST_BIN_DIR, GUEST_TARGET, MissingBinaries, StaticBinaries};
 
 #[cfg(not(target_os = "linux"))]
 pub use namespace::LINUX_ONLY;

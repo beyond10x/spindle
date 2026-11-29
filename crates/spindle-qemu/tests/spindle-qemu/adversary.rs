@@ -13,8 +13,8 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use spindle_qemu::{
-    Artifact, BuildError, Exit, GUEST_TARGET, GuestImage, HostKernel, LaunchError, LaunchPlan,
-    Network, QemuLauncher, Resources, StaticBinaries, reported_exit,
+    Artifact, Exit, GUEST_TARGET, GuestImage, HostKernel, LaunchError, LaunchPlan, Network,
+    QemuLauncher, Resources, StaticBinaries, reported_exit,
 };
 
 const BOOT: Duration = Duration::from_secs(90);
@@ -38,16 +38,12 @@ fn work_dir() -> PathBuf {
 }
 
 fn prepare() -> Result<Host, String> {
+    let binaries = StaticBinaries::locate(&workspace()).map_err(|missing| missing.to_string())?;
     spindle_qemu::kvm_available()?;
     let qemu = spindle_qemu::find_qemu().ok_or("qemu-system-x86_64 is not on PATH")?;
     let kernel = HostKernel::discover().map_err(|missing| missing.to_string())?;
     let work = work_dir();
     std::fs::create_dir_all(&work).map_err(|error| format!("{}: {error}", work.display()))?;
-    let binaries = match StaticBinaries::build(&workspace(), &work.join("musl-target")) {
-        Ok(binaries) => binaries,
-        Err(BuildError::TargetMissing(reason)) => return Err(reason),
-        Err(error) => panic!("the static guest build failed: {error}"),
-    };
     Ok(Host {
         qemu,
         kernel,

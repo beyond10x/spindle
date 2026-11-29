@@ -2,10 +2,9 @@
 //!
 //! The VM tests are `#[ignore]`d: they need `/dev/kvm`, the Firecracker release binary
 //! (`SPINDLE_FIRECRACKER` or `PATH`), an uncompressed guest kernel (`SPINDLE_FIRECRACKER_KERNEL`)
-//! and the static guest binaries (`cargo build --release --config profile.release.strip=true
-//! --target x86_64-unknown-linux-musl -p spindle-cli -p spindle-firecracker`, or
-//! `SPINDLE_GUEST_BIN_DIR`; debug builds do not fit a 256 MiB guest). Run with `--ignored`, each
-//! fails naming what is missing.
+//! and the static guest binaries, which `task check:vm` builds before the tests (release,
+//! stripped, `x86_64-unknown-linux-musl`; debug builds do not fit a 256 MiB guest) and names in
+//! `SPINDLE_GUEST_BIN_DIR`. Run with `--ignored`, each fails naming what is missing.
 
 use std::io::BufReader;
 use std::net::SocketAddr;
@@ -71,9 +70,8 @@ fn requirements(
     for path in [&init, &spindle] {
         if !path.is_file() {
             missing.push(format!(
-                "{} is missing: build the guest binaries with `cargo build --release --config \
-                 profile.release.strip=true --target x86_64-unknown-linux-musl -p spindle-cli -p \
-                 spindle-firecracker` or set SPINDLE_GUEST_BIN_DIR",
+                "{} is missing: `task check:vm` builds the guest binaries (release, stripped, \
+                 x86_64-unknown-linux-musl) and sets SPINDLE_GUEST_BIN_DIR to where they are",
                 path.display()
             ));
         }
