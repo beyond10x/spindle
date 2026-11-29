@@ -64,7 +64,9 @@
 //! was given none; `GET /__spindle/metrics` answers the run's metrics as the Prometheus text
 //! format ([`METRICS_MEDIA`]): the requests counted, the host's counters per component, the rows
 //! each entity holds, the resets and the external causes answered, read through the host's reader
-//! beside its thread, or on it as an `Exchange` (`Exchange::metrics`). The run's decider notes
+//! beside its thread, or on it as an `Exchange` (`Exchange::metrics`);
+//! `GET /__spindle/metrics/families` answers the families it writes, in its order, as a
+//! `spindle.observe.MetricFamilies`, without reading the run. The run's decider notes
 //! each external cause it answers on the recorder ([`Recorder::answered`], an [`ExternalAnswer`]
 //! with its [`AnswerSource`]); the
 //! record of a request lists every one asked while it was answered, with the command that

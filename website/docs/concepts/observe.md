@@ -41,6 +41,9 @@ prints the table's non-zero counters under the grid
 
 `b10x-spindle run --observe` answers `GET /__spindle/metrics` in the Prometheus text format and
 `GET /__spindle/requests` with the last 256 request records, newest first.
+`GET /__spindle/metrics/families` lists the same families `GET /__spindle/metrics` exposes, as
+JSON, each with its kind, labels, level, unit and summary, so a reader can build its queries from
+it; the route answers `GET` only.
 [`--observe-requests`](../reference/cli.md#run--observe-requests) sets how many request records it
 keeps, from 1 to 10000.
 
