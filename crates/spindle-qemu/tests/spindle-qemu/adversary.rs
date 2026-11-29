@@ -289,6 +289,14 @@ fn a_console_byte_that_is_not_utf8_does_not_lose_the_exit_report() {
     if exit.is_none() {
         let _ = vm.stop();
     }
+    // This case is not ignored, so `task check` on a KVM host runs it against whatever probe an
+    // earlier build left in the guest binary directory.
+    assert!(
+        !text.contains("unrecognized subcommand 'rawbyte'"),
+        "the guest's spindle-qemu-probe ({}) has no `rawbyte` subcommand: it is older than this \
+         tree; run `task vm:guest-binaries` first, or `task check:vm`:\n{text}",
+        host.binaries.probe.display()
+    );
     assert!(
         text.contains("spindle-init: exit code=0"),
         "the guest did not report:\n{text}"

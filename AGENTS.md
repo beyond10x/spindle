@@ -135,10 +135,14 @@ on the test command, over any value of the caller. It runs the tests of both cra
 `cargo nextest run --run-ignored all` on the default profile: `.config/nextest.toml` kills a test
 at 60 s and counts it as failed, every test runs whatever fails before it (`fail-fast = false`),
 the run after its `--no-run` build ends within 120 s (`scripts/within.sh`), and the ten slowest
-tests are printed. A VM test's waits, added up in the order it runs them, stay within 55 s: a test
-that waits for several microVMs or matches in turn gives them one deadline (`BOOT` and
-`BOOT_TIMEOUT` 45 s, the rally's `MATCH_WITHIN` 45 s). A VM test never builds the guest
-binaries: it reads them from
+tests are printed. A VM test's own waits, added up in the order it runs them, stay within 55 s: a
+test that waits for several microVMs or matches in turn gives them one deadline (`BOOT` and
+`BOOT_TIMEOUT` 45 s, the rally's `MATCH_WITHIN` 45 s). The launchers' own waits come on top of
+them: the QEMU launcher waits up to 10 s for its namespace on its first launch
+(`crates/spindle-qemu/src/namespace.rs`); the Firecracker launcher up to 10 s for its namespace on
+its first launch (`crates/spindle-firecracker/src/namespace.rs`) and, on each launch, 10 s for
+Firecracker's API socket (`lib.rs`) and up to 10 s for each read and each write of its API
+requests (`api.rs`). So a test's own waits do not bound it; the runner's 60 s kill does. A VM test never builds the guest binaries: it reads them from
 `SPINDLE_GUEST_BIN_DIR` (default `target/x86_64-unknown-linux-musl/release`) and fails naming
 the missing path and `task check:vm`. The QEMU cases look them up before the host's VM
 prerequisites, so this holds on a host without KVM too; the QEMU adversary cases that are not

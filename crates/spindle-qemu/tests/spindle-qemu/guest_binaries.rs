@@ -1,9 +1,11 @@
 //! The guest binaries of the VM tests are built once by `task check:vm`, before the tests, and
 //! found through `SPINDLE_GUEST_BIN_DIR`. A VM test never builds them itself.
 //!
-//! The case here runs this crate's test binary on a VM case the way `task check:vm` does
-//! (`--include-ignored`, output captured by the test harness), with no guest binaries and a `cargo`
-//! stub that leaves a marker when it runs. It boots no VM and needs no KVM.
+//! The cases here run this crate's test binary on VM cases with the ignored ones included
+//! (`--include-ignored`, output captured by the test harness, as `cargo nextest run --run-ignored
+//! all` in `task check:vm` runs each case), with no guest binaries and a `cargo` stub that leaves a
+//! marker when it runs; others run `task check:vm` with a `cargo` stub and read its test step. They
+//! boot no VM and need no KVM.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
