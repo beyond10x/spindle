@@ -82,10 +82,12 @@ pub(crate) const FAMILIES: [Family; 21] = [
         kind: "histogram",
         level: "ingress",
         unit: "seconds",
-        labels: &["method", "route"],
+        labels: &["method", "route", "domain", "kind", "name"],
         summary: "From a request's head read to its answer handed back, on the listener thread, \
-                  for every request counted by spindle_http_requests_total, by method and route \
-                  template; an unrouted request has an empty route.",
+                  for every request counted by spindle_http_requests_total, by method, route \
+                  template and the domain, kind and name of the command or view it routed to; \
+                  an unrouted request has an empty route, domain, kind and name, and a request \
+                  to the console an empty domain and name.",
     },
     Family {
         name: "spindle_commands_total",
@@ -891,8 +893,8 @@ mod tests {
         );
         for line in [
             r#"spindle_http_requests_total{method="method-value",route="",operation="",kind="kind-value",class="class-value",status_class="status_class-value"} 4"#,
-            r#"spindle_http_request_duration_seconds_count{method="method-value",route=""} 26"#,
-            r#"spindle_http_request_duration_seconds_sum{method="method-value",route=""} 0.00001"#,
+            r#"spindle_http_request_duration_seconds_count{method="method-value",route="",domain="",kind="kind-value",name=""} 26"#,
+            r#"spindle_http_request_duration_seconds_sum{method="method-value",route="",domain="",kind="kind-value",name=""} 0.00001"#,
             r#"spindle_commands_total{command="",outcome=""} 4"#,
             r#"spindle_command_failures_total{command="",failure="failure-value"} 4"#,
             r#"spindle_command_duration_seconds_count{command=""} 26"#,

@@ -507,6 +507,9 @@ pub(crate) struct Target<'a> {
 pub(crate) struct Note {
     pub(crate) route: Option<String>,
     pub(crate) operation: Option<String>,
+    /// The domain that declares the command or view the request routed to; `None` for a request
+    /// to the console and for one no route was found for, which name nothing of the model.
+    pub(crate) domain: Option<String>,
     pub(crate) kind: Option<&'static str>,
     pub(crate) answered: Answered,
 }
@@ -517,6 +520,7 @@ impl Note {
         Self {
             route: None,
             operation: None,
+            domain: None,
             kind: None,
             answered: Answered {
                 by,
@@ -610,8 +614,8 @@ struct Ring {
     records: VecDeque<Record>,
     /// Every request recorded, by its labels ([`Series`]).
     requests: BTreeMap<Series, u64>,
-    /// The durations of every request recorded, by method and route template ([`Timed`]).
-    durations: BTreeMap<[String; 2], Timed>,
+    /// The durations of every request recorded, by their labels ([`Timing`], [`Timed`]).
+    durations: BTreeMap<Timing, Timed>,
     /// How long the last metrics scrape took, in microseconds; `None` before the first.
     scraped_us: Option<u64>,
     /// Every entity a scrape found holding a row: its row count is written from then on.
@@ -641,7 +645,12 @@ struct Ring {
 /// class (`2xx`), the route, operation and kind empty for an unrouted request.
 pub(crate) type Series = [String; 6];
 
-/// The durations of the requests of one method and route template: one count per bucket of
+/// The labels a request's duration is counted by: method, route template, and the domain, kind
+/// and name of the command or view it routed to. An unrouted request has all but its method
+/// empty; a request to the console has its route and kind `console`, its domain and name empty.
+pub(crate) type Timing = [String; 5];
+
+/// The durations of the requests of one [`Timing`]: one count per bucket of
 /// [`DURATION_BOUNDS_US`] and one above the last, each counting only its own bucket, and their
 /// sum in microseconds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -661,8 +670,8 @@ const METHODS: [&str; 9] = [
 pub(crate) struct Traffic {
     /// Every request, by its labels, in label order.
     pub(crate) requests: Vec<(Series, u64)>,
-    /// The durations of every request, by method and route template, in label order.
-    pub(crate) durations: Vec<([String; 2], Timed)>,
+    /// The durations of every request, by their labels, in label order.
+    pub(crate) durations: Vec<(Timing, Timed)>,
     /// How long the last metrics scrape took, in microseconds; `None` before the first.
     pub(crate) scraped_us: Option<u64>,
     /// Resets of the run's stores.
@@ -758,7 +767,7 @@ impl Recorder {
     /// the answer ([`Class::of`]); its reason is the answer's `refused` text with every value in
     /// it elided and cut to [`REASON_MOST`] bytes ([`reason`]), for every class but
     /// [`Class::Served`]. The oldest record is dropped beyond the capacity; the request stays
-    /// counted by its labels and its duration, by method and route template.
+    /// counted by its labels and its duration by its [`Timing`].
     pub(crate) fn record(
         &self,
         at: SystemTime,
@@ -780,7 +789,15 @@ impl Recorder {
         } else {
             "other"
         };
-        let timed = [counted.to_owned(), note.route.clone().unwrap_or_default()];
+        // A request names the operation it routed to only where the specification declares it.
+        let named = note.domain.as_ref().and(note.operation.as_ref());
+        let timed: Timing = [
+            counted.to_owned(),
+            note.route.clone().unwrap_or_default(),
+            note.domain.clone().unwrap_or_default(),
+            note.kind.unwrap_or_default().to_owned(),
+            named.cloned().unwrap_or_default(),
+        ];
         let series: Series = [
             counted.to_owned(),
             note.route.clone().unwrap_or_default(),
@@ -1868,6 +1885,7 @@ mod tests {
             Note {
                 route: Some("/till/commands/Post".to_owned()),
                 operation: Some("ledger.till.Post".to_owned()),
+                domain: Some("ledger.till".to_owned()),
                 kind: Some("command"),
                 answered: Answered {
                     refused_bound: vec![entry],

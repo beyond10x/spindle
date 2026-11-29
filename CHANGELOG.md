@@ -6,6 +6,18 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Changed
+
+- `spindle_http_request_duration_seconds` is labelled `method`, `route`, `domain`, `kind` and
+  `name`: beside the method and route template, the domain, kind (`command` or `view`) and
+  qualified name of the operation a request routed to, so ingress time splits by command or view.
+  An unrouted request has an empty `route`, `domain`, `kind` and `name`; a request to the console has the `kind`
+  `console` and an empty `domain` and `name`. `--observe-series aggregated` writes `domain` and
+  `name` empty, as for every family. Queries on `{method, route}` still match; summing over the
+  new labels gives the series of before. The `spindle.observe.MetricLabel` description counts
+  the 21 families now specified with the vocabulary
+  (`story:request-histogram-operation-labels`).
+
 ## [0.33.0] - 2026-11-29
 
 ### Added

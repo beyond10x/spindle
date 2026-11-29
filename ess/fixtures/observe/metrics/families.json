@@ -11,8 +11,8 @@
     {
       "name": "spindle_http_request_duration_seconds",
       "kind": "histogram",
-      "labels": ["method", "route"],
-      "summary": "From a request's head read to its answer handed back, on the listener thread, for every request counted by spindle_http_requests_total, by method and route template; an unrouted request has an empty route.",
+      "labels": ["method", "route", "domain", "kind", "name"],
+      "summary": "From a request's head read to its answer handed back, on the listener thread, for every request counted by spindle_http_requests_total, by method, route template and the domain, kind and name of the command or view it routed to; an unrouted request has an empty route, domain, kind and name, and a request to the console an empty domain and name.",
       "level": "ingress",
       "unit": "seconds"
     },
