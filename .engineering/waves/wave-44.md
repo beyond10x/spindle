@@ -4,7 +4,8 @@
 (wave scope from accepted epics, budget fixes first) and the operator's order that spindle keeps
 being developed. Both stories serve vision:spindle.
 
-Integration branch `wave/44`, forked from `wave/43` once wave 43's gate is green. The scoping pass
+Integration branch `wave/44`, forked from `wave/43` at 77d4de07a, before wave 43 took two test-fix
+stories (U2 and U3 of wave 43); it merges main after wave 43's release. The scoping pass
 read 77d4de07a (`wave/43` with `story:control-process-metrics` merged); every line number in the
 stories is read there. Release 0.38.0 follows this wave: it changes the product.
 
