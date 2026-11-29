@@ -6,13 +6,30 @@ status: draft
 title: A CI job runs the Firecracker VM cases and measures them
 relations:
 - serves: vision:spindle
-revision: 1
+scope:
+- confidence: cited
+  path: .github/workflows/ci.yml
+- confidence: cited
+  path: AGENTS.md
+- confidence: inferred
+  path: CHANGELOG.md
+- confidence: cited
+  path: Taskfile.yml
+- confidence: inferred
+  path: crates/spindle-firecracker/tests
+- confidence: cited
+  path: website/docs/status.md
+revision: 4
 ---
+# A CI job runs the Firecracker VM cases and measures them
+
 ## Outcome
 
-The Firecracker VM cases of `spindle-firecracker` run in a CI job on a runner with `/dev/kvm` and a
-Firecracker binary, under `task check:vm`'s runner, and the job reports each case's time. The
-45 s waits wave 41 set for them are measured there.
+A CI job named `Firecracker VM`, on `ubuntu-24.04`, runs `task check:vm` with a pinned Firecracker
+binary and a pinned guest kernel, and reports every VM case's time. It is not a required check. A
+Taskfile task fetches both inputs and checks their sha256, so the local `check:vm` and the job run
+the same Firecracker and the same kernel. The 45 s waits wave 41 set for the Firecracker cases are
+measured in that job.
 
 ## Why
 
@@ -20,14 +37,72 @@ Found by wave 41's U1 adversary. CI runs only `off_linux::` of both VM crates, o
 (`.github/workflows/ci.yml:271-272`), and the Linux gate skips ignored tests, so no CI job runs a
 Firecracker VM case. Wave 41 cut the Firecracker waits from 90 s and 180 s to 45 s
 (`crates/spindle-firecracker/tests/spindle-firecracker/firecracker.rs`, `adversary.rs`,
-`rally.rs:166`, where the mixed rally now plays both matches under one 45 s deadline) without a
-host that could run them. The Firecracker launcher's own waits (namespace 10 s, API socket 10 s,
-each API request up to 10 s) come before a case's 45 s wait.
+`rally.rs:166`, where the mixed rally plays both matches under one 45 s deadline) without a host
+that could run them. The launcher's own waits (namespace 10 s, API socket 10 s, each API request up
+to 10 s) come before a case's 45 s wait. The tree fetches neither the Firecracker binary nor a
+guest kernel anywhere.
+
+Decided when planned (wave 42):
+
+- D1: the job runs all of `task check:vm`, the QEMU cases included (the mixed rally needs QEMU
+  anyway): `qemu-system-x86`, a readable `/boot/vmlinuz-*`, `vhost_vsock`.
+- D2: the guest kernel is the `vmlinux` from Firecracker's CI artefacts, with a sha256 pinned in
+  the repository. Firecracker releases ship no kernel.
+- D3: the Firecracker binary is the newest Firecracker release at implementation time, from its
+  release tgz, with its sha256 pinned, the way `ci.yml:43-50` pins wasm-bindgen.
+- The job is not a required check (main requires `common / Security and privacy`, `Gate`, `macOS`
+  and `Build documentation`), so this changes no ruleset. A red `Firecracker VM` job blocks no
+  merge.
+- The runner needs `/dev/kvm` open to the runner user (a udev rule) and unprivileged user
+  namespaces (`sysctl kernel.apparmor_restrict_unprivileged_userns=0`). If the runner cannot run
+  Firecracker (no nested KVM, or the namespace refused), the story records that as a measured
+  finding with the job's output, and the job stays, running what it can.
 
 ## Acceptance
 
-- A CI job runs `task check:vm` (or its test step) with `SPINDLE_FIRECRACKER` and
-  `SPINDLE_FIRECRACKER_KERNEL` set, and every Firecracker case passes or is reported with its
-  cause.
-- The job prints the ten slowest tests, and each Firecracker case's time is in the story's report.
-- The step ends within 120 s and no test runs over 60 s.
+Shown on this host (QEMU, no Firecracker installed):
+
+- `task vm:firecracker` (the new task) downloads the pinned Firecracker release and `vmlinux` into
+  `target/firecracker/`, checks both with `sha256sum --check`, and exits 0. With one digest
+  changed, it exits non-zero naming the file (shown once, then reverted). A second run with both
+  files present downloads nothing.
+- `task check:vm` with `SPINDLE_FIRECRACKER` and `SPINDLE_FIRECRACKER_KERNEL` pointing at those
+  files runs the Firecracker cases on this host. Every case passes, or its failure is reported with
+  its cause; each case's time is in the report. The step after the build ends within 120 s and no
+  test runs over 60 s.
+- `scripts/check-postgres-options.sh` and `task check` exit 0 with the new job in `ci.yml`.
+
+Shown by the PR's own run of the new job:
+
+- The `Firecracker VM` job runs `task vm:guest-binaries`, `task vm:firecracker` and `task check:vm`
+  on `ubuntu-24.04`, prints the ten slowest tests, and its log holds every Firecracker case's
+  result. If a case cannot run there, the report quotes the job's line that says why.
+- The job is not listed among main's required checks.
+
+Documents: `AGENTS.md:125-131` and `website/docs/status.md:40` no longer say the VM tests are not in
+CI, and name the job and the task.
+
+## Scope
+
+Derived 2026-11-29 by `story-scoper` at 104f6ce49. Every line is **cited** (read from the story or
+the tree) or **inferred** (a reading that could be wrong).
+
+- **Primary surface:** `.github/workflows/ci.yml`, a new job beside `check` (`:19`), `postgres`
+  (`:137`) and `macos` (`:231`) — cited
+- **Files:** `.github/workflows/ci.yml:271-272` (the `off_linux::`-only lines) — cited, read only
+- **Files:** `Taskfile.yml` — a new task `vm:firecracker` beside `vm:guest-binaries` (`:241-244`);
+  `check:vm` (`:246-252`) run as written — cited
+- **Files:** `.config/nextest.toml:2-4` (8 threads, kill at 60 s) — cited, read only
+- **Symbols:** `SPINDLE_FIRECRACKER` (`crates/spindle-firecracker/src/lib.rs:45`,
+  `Firecracker::locate` `:169`), `SPINDLE_FIRECRACKER_KERNEL`
+  (`tests/spindle-firecracker/firecracker.rs:102`, `adversary.rs:203`, `rally.rs:44`) — cited
+- **Also likely:** `crates/spindle-firecracker/tests/spindle-firecracker/*.rs`, only if a case fails
+  and the fix is in the same change — inferred
+- **Documents:** `AGENTS.md:125-131`, `website/docs/status.md:40`, `CHANGELOG.md` — cited
+- **Would collide with:** any unit editing `ci.yml`, `check:vm`/`vm:guest-binaries`, or the VM
+  section of `AGENTS.md`
+- **Safety fact:** the new job must not contain `check:postgres`, `SPINDLE_TEST_DATABASE_` or
+  `postgres:<tag>`/`postgres@`, which `scripts/check-postgres-options.sh:126-131` scans for in every
+  workflow line outside the postgres job — step 2, unproven
+- **Unknown until one run:** nested KVM for Firecracker on the runner, `Kernel::discover` on the
+  runner's kernel, `musl-tools` for `ring` and `libsqlite3-sys` in the musl build

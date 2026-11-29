@@ -12,51 +12,167 @@ relations:
 - depends_on: story:store-and-kernel-durations
 - depends_on: story:view-paging
 scope:
+- confidence: inferred
+  path: CHANGELOG.md
+- confidence: inferred
+  path: README.md
+- confidence: inferred
+  path: crates/spindle-cli/tests/spindle-cli/observe.rs
 - confidence: cited
   path: crates/spindle-host/src/host.rs
 - confidence: cited
-  path: crates/spindle-host/src/view.rs
+  path: crates/spindle-host/src/host/reader.rs
+- confidence: cited
+  path: crates/spindle-host/tests/fixtures/views/board.yaml
+- confidence: inferred
+  path: crates/spindle-host/tests/spindle-host/telemetry.rs
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/views.rs
 - confidence: cited
   path: crates/spindle-ingress/src/observe/metrics.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w35_u2.rs
+- confidence: inferred
+  path: crates/spindle-observe-api
 - confidence: cited
   path: crates/spindle-telemetry/src/catalogue.rs
 - confidence: cited
   path: crates/spindle-telemetry/src/counters.rs
+- confidence: inferred
+  path: crates/spindle-telemetry/src/frame.rs
+- confidence: inferred
+  path: crates/spindle-telemetry/src/lib.rs
 - confidence: cited
   path: crates/spindle-telemetry/src/port.rs
 - confidence: cited
+  path: crates/spindle-telemetry/tests/spindle-telemetry/catalogue.rs
+- confidence: inferred
+  path: crates/spindle-telemetry/tests/spindle-telemetry/record.rs
+- confidence: inferred
+  path: docs/design/observe.md
+- confidence: cited
+  path: ess/domains/observe.yaml
+- confidence: cited
   path: ess/fixtures/observe/metrics/families.json
-revision: 3
+- confidence: inferred
+  path: ess/generated/jsonschema
+- confidence: inferred
+  path: ui/src/api/generated
+- confidence: inferred
+  path: website/docs/concepts/observe.md
+revision: 7
 ---
 # An observed run counts and times every view read, with the rows it returned
 
 ## Outcome
 
-Three families per view, labelled with the vocabulary of `story:observe-label-vocabulary`: reads
-by result (answered, refused), the evaluation duration as a histogram, and the rows returned as a
-histogram. A one-row read and a list read both count, through `Host::view`, `Host::list` and
-`Host::list_with`. Each evaluation is also emitted as a telemetry `Record` with its start instant.
+Three families per view, at level `view`, labelled with the vocabulary of
+`story:observe-label-vocabulary`:
+
+- `spindle_view_reads_total`, a counter of reads by `result` (`answered`, `refused`), labelled
+  `component`, `domain`, `kind`, `name` and `result`;
+- `spindle_view_read_duration_seconds`, a histogram of each read's evaluation time on the existing
+  duration bounds (`DURATION_BOUNDS_US`), answered and refused reads alike;
+- `spindle_view_rows_returned_total`, a counter, unit `rows`: the sum of the rows each answered read
+  returned (the rows of the answered page, `Listed.rows.len()`, not its `total`; a one-row read adds
+  1 when found and 0 when absent).
+
+A read counts through the three entry points every view read passes: `Host::view`,
+`Host::listed_with` and `Reader::listed_with`. `Host::list`, `Host::list_with`, `Reader::list` and
+`Reader::list_with` go through `listed_with`, so no read counts twice, and the `Reader`'s position
+retries (`reader.rs:401`) record once per call. A read is `refused` when the view is found and the
+read then fails (`HostError::Parameters`, `Unsupported`, `Store`, `ReadStopped`); a read of a view
+the host does not have (`NoView`) is not counted. Each read is emitted as a telemetry
+`Record::Viewed` with its start instant.
+
+## Why
+
+The next step of `epic:runtime-observability-depth` after `story:admission-durations`.
+
+Decided when planned (wave 42): the rows are a counter, not a histogram. Every histogram path in
+the tree (`Counters`, the metrics text writer, the frame's `HistogramValue.sum_us`, the UI's latency
+section) holds microseconds; a rows histogram would change what `sum_us` means on the wire. A
+counter of rows is new data in the same `spindle-telemetry/1` frame format, so nothing on the wire
+changes. The new `result` label holds values Spindle defines; `ess/domains/observe.yaml:597-598`
+gains it in its list of such labels, a description change regenerated into the `MetricLabel`
+schema, with no change to any type.
 
 ## Acceptance
 
-- `view_reads_are_counted_by_view`: after reading `MatchState` three times and a list view twice
-  on the rally example, the reads family has those counts under each view's `name`.
-- `rows_returned_follow_the_answer`: the rows histogram's `_sum` equals the total number of rows
-  the scripted list reads answered.
-- `a_refused_view_read_is_counted_as_refused`: a read with a required parameter left out counts
-  under `refused`.
-- `a_refused_view_read_adds_no_rows`: that read adds no sample to the rows histogram.
-- `/__spindle/metrics/families` lists the three families at level `view`.
+- `view_reads_are_counted_by_view` (`crates/spindle-host/tests/spindle-host/telemetry.rs`, the
+  rally host): after three `Host::view` reads of `MatchState` and two `Host::list` reads of a list
+  view, `spindle_view_reads_total` has those counts under each view's `name` with
+  `result="answered"`. It fails before the change (no such counter).
+- `a_read_beside_the_host_is_counted_once` (same file): one `Host::reader().listed_with` read adds
+  exactly 1 to the same series, and nothing else.
+- `rows_returned_follow_the_answer` (same file): `spindle_view_rows_returned_total` equals the total
+  number of rows the scripted reads answered.
+- `a_refused_view_read_is_counted_as_refused`
+  (`crates/spindle-host/tests/spindle-host/views.rs`, the fixture
+  `crates/spindle-host/tests/fixtures/views/board.yaml`, `tasks.board.TasksTitled` without its
+  required `wanted`): the read counts under `result="refused"`. Rally declares no view with a
+  parameter.
+- `a_refused_view_read_adds_no_rows` (same file): that read leaves
+  `spindle_view_rows_returned_total` unchanged while the `refused` series rises by 1.
+- `every_view_read_is_timed` (`telemetry.rs`): the duration histogram's `_count` equals
+  `spindle_view_reads_total` summed over both results, and its bucket bounds are
+  `DURATION_BOUNDS_US`.
+- `/__spindle/metrics/families` lists the three families at level `view`, with kinds and units
+  counter/`none`, histogram/`seconds`, counter/`rows`; `ess/fixtures/observe/metrics/families.json`
+  and `FAMILIES` hold 25 families; `ess/domains/observe.yaml` says 25 and names `result` among the
+  labels whose values Spindle defines;
+  `adversary_w35_u2.rs:77` reads `Some(25)` and
+  `the_rules_exception_names_every_label_whose_values_spindle_defines` (`:346`) passes.
+- `task check:the_generated_types_have_no_drift` exits 0; every new test runs under 5 s.
 
 ## Scope
 
-- `crates/spindle-host/src/host.rs` (`view` line 1217, `list` line 1253, `list_with` line 1288),
-  `crates/spindle-host/src/view.rs`.
-- `crates/spindle-telemetry/src/catalogue.rs`, `src/counters.rs`, `src/port.rs` (`Record`).
-- `crates/spindle-ingress/src/observe/metrics.rs`, `ess/fixtures/observe/metrics/families.json`.
+Derived 2026-11-29 by `story-scoper` at wave/41 `104f6ce49`. Every line is **cited** (read from
+the story or the tree) or **inferred** (a reading that could be wrong).
 
-## Shared files
-
-`story:store-and-kernel-durations` edits `crates/spindle-host/src/host.rs`,
-`crates/spindle-telemetry/src/catalogue.rs`, `metrics.rs` and `families.json` too; this story runs
-after it.
+- **Primary surface:** `crates/spindle-host` (the read paths) and `crates/spindle-telemetry`
+  (catalogue, counters, record) — cited
+- **Files (host):** `crates/spindle-host/src/host.rs` — `Host::view` :2398, `Host::list` :2453,
+  `Host::list_with` :2525, `Host::listed_with` :2539, `readable` :3468, `Listed` :3651, `listing`
+  :3675, `Component.counters` :914, `Host::reader` :1830 (clones the same `Arc<Counters>` at
+  :1843) — cited
+- **Files (host):** `crates/spindle-host/src/host/reader.rs` — `Reader::list_with` :357,
+  `Reader::listed_with` :370 (the position loop at :401 records once per call), `Read.counters`
+  :53 — cited
+- **Files (telemetry):** `crates/spindle-telemetry/src/catalogue.rs` — `Source` :48 (add `View`;
+  `spindle.observe.CounterSource` already has `view`, `ess/domains/observe.yaml:151`), `Key` :61,
+  `catalogue()` :166 (views of each entity the component owns, after :304), `describe` :312 — cited
+- **Files (telemetry):** `crates/spindle-telemetry/src/counters.rs` — `Index` :42, `Index::insert`
+  :204, `Counters::record` :290; `observe` :256 and `DURATION_BOUNDS_US` :15 unchanged — cited
+- **Files (telemetry):** `crates/spindle-telemetry/src/port.rs` — `Record` :26
+  (`Record::Viewed` with `started`), a `Sink` helper beside `decided` :340 — cited
+- **Files (ingress):** `crates/spindle-ingress/src/observe/metrics.rs` — `FAMILIES` :65
+  (`[Family; 22]` becomes 25), `counted` :715 (the `Key` match at :736-776 is exhaustive), test
+  `KEPT_LABELS` :845 (add `result`) — cited
+- **Files (spec):** `ess/fixtures/observe/metrics/families.json` (22 families; 3 added in `FAMILIES`
+  order); `ess/domains/observe.yaml:593-598` (the family count and the labels Spindle defines);
+  `ess/generated/jsonschema/schema/types/spindle.observe.MetricLabel.schema.json`, regenerated by
+  `task generate:observe`, with `crates/spindle-observe-api` and `ui/src/api/generated` — cited
+- **Tests:** `crates/spindle-host/tests/spindle-host/telemetry.rs`,
+  `crates/spindle-host/tests/spindle-host/views.rs:234` and
+  `crates/spindle-host/tests/fixtures/views/board.yaml`,
+  `crates/spindle-telemetry/tests/spindle-telemetry/catalogue.rs:37-91`,
+  `crates/spindle-telemetry/tests/spindle-telemetry/record.rs:216`,
+  `crates/spindle-ingress/tests/spindle-ingress/adversary_w35_u2.rs` (:77, :346),
+  `crates/spindle-cli/tests/spindle-cli/observe.rs` — cited for the first five, inferred for the rest
+- **Also likely:** `crates/spindle-telemetry/src/frame.rs:26-41` (the frame-size note counts
+  histograms per command, event and entity; one per view is added), `crates/spindle-telemetry/src/lib.rs:74-87`
+  (export the result enum) — inferred
+- **Not touched:** `crates/spindle-host/src/view.rs` — inferred
+- **Documents:** `README.md:145-150`, `CHANGELOG.md`, `website/docs/concepts/observe.md:52-90`,
+  `docs/design/observe.md:307-330` — inferred
+- **Would collide with:** `story:control-process-metrics` (`metrics.rs` `FAMILIES`, `counted`,
+  `KEPT_LABELS`; `observe.yaml:593-598`; the generated observe files;
+  `adversary_w35_u2.rs:346`); any unit on `spindle-telemetry`'s `Key`, `Record` or catalogue
+- **Safety fact:** a frame carries counters and histograms by name as generic `CounterValue` and
+  `HistogramValue` (`counters.rs:76-96`, `frame.rs:77`), so new catalogue entries are new data in
+  the same `spindle-telemetry/1` format, and the duration histogram keeps its microsecond meaning —
+  step 2, unproven
+- **Open:** the catalogue's rule for which component owns a view must match `owner_of`
+  (`host.rs:3575`), or reads are recorded as uncatalogued. The implementor shows both agree on
+  rally and on the views fixture.
