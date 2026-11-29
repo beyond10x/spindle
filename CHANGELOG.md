@@ -44,6 +44,19 @@ are Spindle's releases.
   bind as before. `control::a_taken_ingress_address_fails_naming_the_exit_and_the_bind` becomes
   `control::a_taken_ingress_address_still_answers` (`story:control-binds-instance-listeners`).
 
+- The VM launchers read the exit the guest init reported when the guest kernel writes a message
+  onto the serial console inside init's report line (`spindle-init: exit code=0[    6.041287]
+  net eth0: …`), which read as a guest that reported nothing. The new module
+  `spindle_target::console` removes the kernel's records (`[`, spaces, digits, `.`, six digits,
+  `]`, through the first line end after it in the console as written; a record prefix inside a
+  record is part of it) in one pass linear in the console's length, and maps each kept byte back
+  to the console as written. `spindle_qemu::reported_exit` takes the last report of the console
+  without them and looks for `Kernel panic` in the console as written from the report on; the
+  Firecracker launcher reads its status lines as before and, where they give none, the lines
+  without kernel records (`spindle_firecracker::guest_status_on`). The QEMU cases read the
+  guest's lines without kernel records too. The guest init writers are unchanged
+  (`story:qemu-exit-report-interleaved`).
+
 ## [0.37.0] - 2026-11-29
 
 ### Added

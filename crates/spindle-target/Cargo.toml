@@ -1,6 +1,6 @@
 [package]
 name = "spindle-target"
-description = "The deployment target contract: the Launcher port, placement within a target's ceiling, and the process launcher."
+description = "The deployment target contract: the Launcher port, placement within a target's ceiling, the process launcher, and console, a guest console without the kernel's records."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
