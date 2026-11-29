@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:qemu-exit-report-interleaved
 kind: story
-status: draft
+status: active
 title: The VM launchers read the guest's exit when a kernel message interleaves with it
 relations:
 - serves: vision:spindle
@@ -23,7 +23,10 @@ scope:
   path: crates/spindle-target/Cargo.toml
 - confidence: inferred
   path: crates/spindle-target/src
-revision: 7
+revision: 9
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T14:27:05Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":6}}}
+- {from: "proposed", to: "active", at: "2026-11-29T14:27:06Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":6}}}
 ---
 # The VM launchers read the guest's exit when a kernel message interleaves with it
 
