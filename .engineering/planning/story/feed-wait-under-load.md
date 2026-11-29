@@ -9,7 +9,7 @@ relations:
 scope:
 - confidence: inferred
   path: .config/nextest.toml
-- confidence: inferred
+- confidence: cited
   path: CHANGELOG.md
 - confidence: cited
   path: crates/spindle-host/tests/spindle-host/postgres.rs
@@ -17,9 +17,13 @@ scope:
   path: crates/spindle-kernel/src/postgres.rs
 - confidence: cited
   path: crates/spindle-kernel/src/sqlite.rs
+- confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/adversary_w39_u3_postgres.rs
+- confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/main.rs
 - confidence: inferred
   path: crates/spindle-kernel/tests/spindle-kernel/postgres.rs
-revision: 9
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T02:20:35Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-29T02:20:35Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":7}}}
@@ -129,3 +133,13 @@ the plan critics' round 1 where noted.
   `:22`).
 - D4 "the test still fails when the head reads an event" is covered by the existing `read == 0`
   assertions; nothing is added for it.
+
+## Delivered
+
+Wave 39, unit U3, merged into wave/39 at 398e1ff4c (unit 7ed6832e5, round 2 2b8aae61a, adversary ec218404c). Adversary round 1 found one blocker, two warnings and a note; round 2 fixed all four.
+
+Changed from the plan, during the wave:
+
+- The question whether an older write transaction holds the feed back is answered through the store's own pool: the store keeps the stream and version of its last committed write and reads that stream once after the bound. Round 1 asked through a connection of its own, which a hosted role at its connection limit refused (SQLSTATE 53300), and which broke the connection budget (components × pool + RESERVED). The `Server` connection and its 5 s statement limit are gone.
+- A stopped read leaves before it asks; the next ask comes one bound after the last answer; each error names the limit and the time waited.
+- Left for a backlog draft: the wait per turn (`TURN_WAIT`) is still 30 s.

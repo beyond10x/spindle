@@ -13,7 +13,7 @@ scope:
   path: crates/spindle-cli/src/main.rs
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/adversary_unserved.rs
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T02:20:34Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-29T02:20:34Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":7}}}
@@ -119,3 +119,13 @@ the plan critics' round 1 where noted.
 - D3 the existing test checks exit status 143 (an accepted addition).
 - D4 the stale doc comment at `adversary_unserved.rs:349-350` is rewritten in the same unit (an
   accepted addition).
+
+## Delivered
+
+Wave 39, unit U2, merged into wave/39 at 9695fb0eb (unit 3fc70649c, round 2 02b3b0fe4, adversary 622c893d8). Adversary round 1 confirmed the fix, added 4 cases and found one red: SIGHUP left the state behind. Round 2 fixed it.
+
+Changed from the plan, during the wave:
+
+- SIGHUP is handled like SIGTERM and SIGINT and exits 129, because the run prints and its help says that the state is removed when the run ends; a closed terminal or a dropped SSH session sends SIGHUP. The CHANGELOG has a second bullet for it.
+- The adversary's cases cover SIGINT at 16 delays, two signals back to back and a signal as stdin ends; the 7 signal cases ran 20 of 20 green.
+- The fixed-delay case goes red in about 56 % of runs with the gate removed (28 of 50 before the fix); the plan's decision accepts that and no debug pause was added.

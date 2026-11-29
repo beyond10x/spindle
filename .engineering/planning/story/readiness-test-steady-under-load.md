@@ -11,7 +11,7 @@ scope:
   path: crates/spindle-cli/src/seed.rs
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/seed/readiness.rs
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T02:20:36Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-29T02:20:36Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":7}}}
@@ -74,3 +74,7 @@ Each option below is the scoper's default A, taken by the coordinator on 2026-11
   close; the 20-run load proof is the one ceb90c3e4's message records, not run again.
 - D2 no new test pins publish-before-line; the 7 integration tests caught the old order.
 - D3 the Why is rewritten to cite `seed.rs:918-948` and ceb90c3e4.
+
+## Delivered
+
+Wave 39, close-out U5, no unit: the fix ceb90c3e4 (`seed.rs` publishes before it writes the end line) was already on main and is an ancestor of wave/39. The 7 `seed::readiness` tests ran in the wave's gate through the pool, recorded as test_result evidence.

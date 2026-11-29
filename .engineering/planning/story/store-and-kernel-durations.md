@@ -10,14 +10,20 @@ relations:
 - depends_on: story:observe-label-vocabulary
 - depends_on: story:metric-families-route
 scope:
-- confidence: inferred
+- confidence: cited
   path: CHANGELOG.md
-- confidence: inferred
+- confidence: cited
   path: README.md
+- confidence: cited
+  path: crates/spindle-cli/src/cli.rs
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/observe.rs
 - confidence: cited
   path: crates/spindle-host/src/host.rs
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/adversary_w39_u4.rs
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/main.rs
 - confidence: inferred
   path: crates/spindle-host/tests/spindle-host/supplied.rs
 - confidence: inferred
@@ -25,15 +31,27 @@ scope:
 - confidence: cited
   path: crates/spindle-ingress/src/observe/metrics.rs
 - confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w35_u2.rs
+- confidence: cited
   path: crates/spindle-telemetry/src/catalogue.rs
 - confidence: cited
   path: crates/spindle-telemetry/src/counters.rs
 - confidence: cited
+  path: crates/spindle-telemetry/src/frame.rs
+- confidence: cited
   path: crates/spindle-telemetry/src/kernel.rs
+- confidence: cited
+  path: crates/spindle-telemetry/src/lib.rs
 - confidence: cited
   path: crates/spindle-telemetry/src/port.rs
 - confidence: cited
+  path: crates/spindle-telemetry/tests/blocking.rs
+- confidence: cited
+  path: crates/spindle-telemetry/tests/spindle-telemetry/adversary_w39_u4.rs
+- confidence: cited
   path: crates/spindle-telemetry/tests/spindle-telemetry/catalogue.rs
+- confidence: cited
+  path: crates/spindle-telemetry/tests/spindle-telemetry/main.rs
 - confidence: inferred
   path: crates/spindle-telemetry/tests/spindle-telemetry/record.rs
 - confidence: inferred
@@ -42,7 +60,9 @@ scope:
   path: ess/fixtures/observe/metrics/families.json
 - confidence: inferred
   path: website/docs/concepts/observe.md
-revision: 13
+- confidence: cited
+  path: website/docs/reference/cli.md
+revision: 15
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T02:20:35Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-29T02:20:35Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"review_outcome":7}}}
@@ -176,3 +196,14 @@ the plan critics' round 1 where noted.
 story. `story:binding-external-timer-durations` also edits `catalogue.rs`, `metrics.rs` and
 `families.json`; it runs after this story. `story:request-histogram-operation-labels` and
 `story:admission-durations` edit `metrics.rs` and `families.json`; they run after this story.
+
+## Delivered
+
+Wave 39, unit U4, merged into wave/39 at e81283a44 (unit 77a86c55c, round 2 690f4dc4f, round 3 a2fe5adac merged at e581cd5d4, adversary 9608836f3). Adversary round 1 found two red cases, a blocker and a warning; round 2 fixed both and one of the two notes.
+
+Changed from the plan, during the wave:
+
+- `Record::StoreTime` carries the time of a store call that adds no histogram sample: a write the store refuses, a write of nothing, a count during a command (`Store::counts`), and a store call outside the component's catalogue (a reset scanning every entity). The decision leaves that time out, and none of it counts as uncatalogued.
+- Outside the planned files: the `cli.rs` help line and `website/docs/reference/cli.md`, the family count in `adversary_w35_u2.rs` (18 to 21), the frame doc in `frame.rs` and the README's family list follow from the new families.
+- Left for a backlog draft: the new histograms cut a telemetry frame's capacity to about a third of the commands, and a frame over the limit is dropped whole (`frame.rs:38`).
+- Round 3: the wave gate's wasm lane failed on the round 2 merge, because spindle-telemetry called `std::time::Instant::now`, which has no clock on wasm32-unknown-unknown. spindle-telemetry now names its `Instant` as spindle-timer does (std natively, web-time on wasm32).

@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T04:04:40Z",
+  "actor": "human:operator",
+  "artifact": "story:stdin-sigterm-cleanup-steady",
+  "kind": "story",
+  "revision": 8,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w39-sigterm at 02b3b0fe4: fixed-delay case 28 of 50 red before, 50 of 50 green after; SIGHUP case red then green (exit 129); the 7 signal cases 20 of 20 green; spindle-cli 809 passed; clippy, fmt, docs-check exit 0. wave/39 gate at e581cd5d4: task check exit 0, nextest 2345 passed (118.0 s on a loaded build node, summed test time 467 s), slowest 13.6 s; PostgreSQL lane 215 passed in 55.3 s, slowest 12.0 s; lane-script checks 38 and 21 cases passed."
+  }
+}

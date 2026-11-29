@@ -10,8 +10,12 @@ scope:
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/adversary_processes2.rs
 - confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w39_u1.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/main.rs
+- confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/processes.rs
-revision: 6
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T02:20:34Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-11-29T02:20:34Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":7}}}
@@ -111,3 +115,12 @@ Each option below is the scoper's default A, taken by the coordinator on 2026-11
   Accepted additions).
 - D5 the 20 runs go through `slot` (the cargo shim), `uptime` recorded before each; no load
   generator and no load threshold (critics round 1).
+
+## Delivered
+
+Wave 39, unit U1, merged into wave/39 at a42af87b7 (unit 112b17fed, adversary 353422f36). Adversary round 1 confirmed the unit with no red case and added 5 guard cases.
+
+Changed from the plan, during the wave:
+
+- The adversary's cases (`adversary_w39_u1.rs`) close three gaps the structural tests let through: a case that drops its ports early, a case behind a second test attribute, a case that launches its child through a helper.
+- 20 of 20 runs of the process tests through the pool were green; the slowest case took 1.46 s.
