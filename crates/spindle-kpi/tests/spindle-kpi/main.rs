@@ -3,6 +3,7 @@
 
 mod adversary;
 mod adversary_w51_u2;
+mod adversary_w52_u1;
 mod check;
 mod measure;
 mod record;
