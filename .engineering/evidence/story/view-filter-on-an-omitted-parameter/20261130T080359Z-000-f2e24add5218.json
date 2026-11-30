@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T08:03:59Z",
+  "actor": "human:operator",
+  "artifact": "story:view-filter-on-an-omitted-parameter",
+  "kind": "story",
+  "revision": 8,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w51-omitted at 2de9e63ed: the adversary's 2 red cases green after round 2, 11 adversary cases on memory, SQLite and PostgreSQL; check:conformance 84 of 84. Local gate on 819cf0c95: task check exit 0, nextest 2749 passed, test step 67.1 s of 120 s, check:kpi 17 figures 0 violations; check:postgres 228 passed in 58.4 s; check:vm 99 passed; lane scripts 38 and 21 cases passed."
+  }
+}

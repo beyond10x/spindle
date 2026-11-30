@@ -9,14 +9,22 @@ relations:
 - serves: vision:spindle
 - depends_on: story:kpi-ratchet-check
 scope:
+- confidence: cited
+  path: CHANGELOG.md
 - confidence: inferred
   path: Cargo.lock
 - confidence: cited
   path: Taskfile.yml
+- confidence: cited
+  path: crates/spindle-kpi/src/baseline.rs
+- confidence: cited
+  path: crates/spindle-kpi/src/lib.rs
 - confidence: inferred
   path: crates/spindle-kpi/src/main.rs
 - confidence: inferred
   path: crates/spindle-kpi/src/measure
+- confidence: cited
+  path: crates/spindle-kpi/src/measure.rs
 - confidence: inferred
   path: crates/spindle-kpi/tests
 - confidence: cited
@@ -24,8 +32,10 @@ scope:
 - confidence: cited
   path: kpi/baseline/test.json
 - confidence: cited
+  path: scripts/kpi-catalogue.adversary-test.sh
+- confidence: cited
   path: scripts/within.sh
-revision: 11
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T06:24:09Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":17}}}
 - {from: "proposed", to: "active", at: "2026-11-30T06:24:10Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":17}}}
@@ -176,3 +186,16 @@ Lines read at 49631a56b. Every line is **cited** or **inferred**.
   `kpi/baseline/test.json` and `Cargo.lock`; `story:kpi-catalogue-specified` on
   `ess/kpi/test.json` (ordered before); `story:kpi-docs-figures` reads `WITHIN_RECORD` (ordered
   after) — inferred
+
+## Delivered
+
+Wave 51, unit U2, merged into wave/51 at dec4bb3cc (unit 3ad80105c, adversary merge f74615aa5 of 225093f0f, round 2 49e9e65cc). The Gate's test step records the workspace test and skip counts from the nextest list, its own wall time through `scripts/within.sh` (`WITHIN_RECORD`) and the slowest test from the JUnit report (`spindle-kpi measure nextest-list`, `measure junit`); `check:postgres:run` records its run time and holds it with `check:kpi JOB=postgres LANES=test`. `kpi/baseline/test.json` holds the counts exactly and the three times in bands seeded from 20 CI runs (step 76299 ms, 27 %; slowest 13094 ms, 74 %; PostgreSQL run 69853 ms, 23 %).
+
+The adversary found four red cases: a test the list filters out for another reason than `ignored` was counted nowhere, a binary of status other than `listed` added no tests unrefused, a JUnit report cut after a whole case read as complete, and a first seed wider than the catalogue's band was written without a decision. Round 2 refuses each, and the step removes a leftover time record before `within.sh` runs.
+
+Changed from the plan, during the wave:
+
+- `seed` (`crates/spindle-kpi/src/baseline.rs`) now holds a first seed against the catalogue's band; the step band of 27 % is wider than the catalogue's placeholder of 25 % and is recorded under `approval-record:wave51-approval` (the 20 runs reach 26.4 % above the median).
+- The count was taken again after the wave's merges (D3): 2749 tests (819cf0c95). The skipped count moved from 255 to 260 under `approval-record:wave51-approval`: five PostgreSQL cases that the Gate skips without a database and the PostgreSQL job runs.
+- The seed took the 20 most recent `main` pushes whose log holds the test step's time line; three of them failed in another job.
+- `AGENTS.md` does not yet describe `measure` or `WITHIN_RECORD`; it is outside the story's scope.

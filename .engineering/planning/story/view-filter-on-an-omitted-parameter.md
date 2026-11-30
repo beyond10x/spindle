@@ -11,13 +11,19 @@ scope:
 - confidence: cited
   path: CHANGELOG.md
 - confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_view_list_parameter.rs
+- confidence: cited
   path: crates/spindle-docs/src/status.rs
 - confidence: cited
   path: crates/spindle-host/src/host.rs
 - confidence: cited
   path: crates/spindle-host/src/view.rs
+- confidence: cited
+  path: crates/spindle-host/tests/fixtures/adversary-w51-u1
 - confidence: inferred
   path: crates/spindle-host/tests/fixtures/omitted-parameter
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/adversary_w51_u1.rs
 - confidence: inferred
   path: crates/spindle-host/tests/spindle-host/main.rs
 - confidence: inferred
@@ -34,7 +40,7 @@ scope:
   path: website/data/status.json
 - confidence: cited
   path: website/docs/status.md
-revision: 6
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T06:24:09Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":12}}}
 - {from: "proposed", to: "active", at: "2026-11-30T06:24:09Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":12}}}
@@ -195,3 +201,15 @@ Derived 2026-11-30 at c9fd6c7ba (`wave/50`). Every line is **cited** (read from 
 - `kpi/baseline/runtime.json`: read by `task check:kpi`; written only if a runtime figure moves
   (acceptance, last bullet): inferred.
 
+## Delivered
+
+Wave 51, unit U1, merged into wave/51 at c3e22b89e (unit 060d9b7dc, adversary merge d73e30949 of e100db359, round 2 2de9e63ed). A view read that leaves out an `Optional` parameter its filter compares with is refused as a refusal of its parameters (`HostError::Parameters`, `400` over ingress) where a row's filter is unknown only through that parameter, naming it and the two guarded forms of the filter, on memory, SQLite and PostgreSQL; it answered `501`. A filter unknown for another reason keeps its `501` (D3).
+
+The adversary found two red cases: a quantifier over a row's absent `Optional` list whose body guards the parameter was answered `400` though sending the parameter leaves the read unknown, and a text parameter that ESS's interpreter excuses under `contains` was named and guarded beside an omitted compared one. Round 2 counts a parameter only where binding it decides the row, names no parameter that only a string operator reads, decides the class over every undecided row so that it no longer follows row order, and tells a read of one row (`Host::view`) to guard the filter rather than send a parameter it cannot carry.
+
+Changed from the plan, during the wave:
+
+- D2 is read narrowly: a parameter counts as left out only where binding it to a value of its type decides the row's filter. The check binds two sample values; a parameter whose type has no sample value (and an ordering against a `Duration`) keeps the read `501`.
+- The `501` class wins over the whole read: when any undecided row is unknown for another reason than the omitted parameters, the read is `501`; it is `400` only when every undecided row is unknown through them alone.
+- An older adversary case pinned `501` for a `forall` over an omitted list parameter (`adversary_view_list_parameter.rs`); it now asserts the `400` that names `tags` (8dc70aac6 on wave/51). ESS's interpreter refuses that read as well.
+- An aggregate's `where:` on an omitted parameter still answers `501`; the story covers view filters.
