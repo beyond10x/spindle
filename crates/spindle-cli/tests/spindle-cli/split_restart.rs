@@ -751,3 +751,5 @@ fn state_with_component_needs_sqlite() {
         pad.out()
     );
 }
+
+mod adversary_w54_u3;
