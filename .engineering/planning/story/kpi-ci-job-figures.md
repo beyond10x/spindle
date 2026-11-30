@@ -33,7 +33,7 @@ scope:
   path: scripts/kpi-catalogue.adversary-test.sh
 - confidence: cited
   path: scripts/kpi-ci-span.sh
-revision: 15
+revision: 16
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T10:27:36Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":23}}}
 - {from: "proposed", to: "active", at: "2026-11-30T10:27:36Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":23}}}
@@ -288,6 +288,6 @@ The adversary found five red cases: the baseline lacked two of the three figures
 Changed from the plan, during the wave:
 
 - Round 3: pull request 149's first runs failed every wall step with `unexpected EOF while looking for matching` quote. GitHub runs `run:` under `bash -e`, and the start-step guard held an apostrophe inside `${...:?}`, which bash reads as an opening quote. The cases ran the steps under `sh`, which accepted it. The guard's message has no quote now, the cases run every wall step under `bash -e` and `bash -n`, and a structural case refuses a quote inside `${...}`.
-- rust-cache at 6323deb reports `cache-hit` true only on an exact key match (`src/restore.ts:44-48`, `:62`); the key holds no branch, so a pull request that restores `main`'s entry reads `true`, and one that changes the lock, a manifest's dependencies or the toolchain reads `false` and is not held.
+- rust-cache at 6323deb reports `cache-hit` true only on an exact key match (`src/restore.ts:44-48`, `:62`); the key holds no branch, so a pull request that restores `main`'s entry reads `true`, and one that changes the lock, any line of a manifest other than its version, or the toolchain reads `false` and is not held: the key hashes each parsed manifest without its version, so pull request 149's change to `spindle-kpi`'s `description` missed the cache on all three jobs until it was reverted.
 - 14 of the 31 macOS seed runs predate the current macOS steps; their spans (173-343 s) overlap the newer ones (169-341 s).
 - `AGENTS.md` gained one sentence on the start and wall steps and the span helper.
