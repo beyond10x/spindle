@@ -2,11 +2,12 @@
   "figures": [
     {
       "id": "test.workspace.tests",
-      "value": 2729
+      "value": 2749
     },
     {
+      "authorized_by": "approval-record:wave51-approval",
       "id": "test.workspace.skipped",
-      "value": 255
+      "value": 260
     },
     {
       "authorized_by": "approval-record:wave51-approval",
