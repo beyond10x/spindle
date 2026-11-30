@@ -2,6 +2,7 @@
 //! `CARGO_TARGET_TMPDIR` holding a stub lane schema, catalogue and baseline; no network.
 
 mod adversary;
+mod adversary_w51_u2;
 mod check;
 mod measure;
 mod record;
