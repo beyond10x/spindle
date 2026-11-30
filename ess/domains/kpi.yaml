@@ -96,9 +96,10 @@ types:
     kind: struct
     naming:
       summary: >-
-        The runs a sampled figure's baseline value and band were set from: the value is the
-        median, and the band in percent is the smallest whole percent within which every run lies,
-        `ceil(100 * max(max - median, median - min) / median)`.
+        The runs a sampled figure's baseline value and band were set from, at least 20: the value
+        is the median, and the band in whole percent is one and a half times the runs' largest
+        deviation from it, `ceil(150 * max(max - median, median - min) / median)`, so the next run
+        of the same runners lies inside it.
     # UNMAPPED: `min <= median <= max` has no schema form; `spindle-kpi` refuses a baseline whose
     # spread breaks it (story:kpi-ratchet-check).
     fields:

@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T13:29:07Z",
+  "actor": "human:operator",
+  "artifact": "story:kpi-ci-job-figures",
+  "kind": "story",
+  "revision": 15,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w53-kpici at aa64764f3: the adversary's 5 red cases green after round 2; every wall step runs under bash -e and bash -n; gate-scripts adversary 194 cases. Local gate on a7926b891: task check rc=0 in 227 s, 2764 passed 260 skipped, test step 71.1 s of 120 s, kpi 0 violations over 19 figures; check:postgres 228 passed; check:vm 99 passed; gate-scripts 194 cases."
+  }
+}

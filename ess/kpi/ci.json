@@ -9,7 +9,7 @@
       "better": "lower",
       "kind": "sampled",
       "measured_by": "spindle-kpi record in the last step of the Gate job of .github/workflows/ci.yml (story:kpi-ci-job-figures)",
-      "tolerance": { "percent": 20 }
+      "tolerance": { "percent": 22 }
     },
     {
       "id": "ci.macos.wall_ms",
@@ -19,7 +19,7 @@
       "better": "lower",
       "kind": "sampled",
       "measured_by": "spindle-kpi record in the last step of the macOS job of .github/workflows/ci.yml (story:kpi-ci-job-figures)",
-      "tolerance": {}
+      "tolerance": { "percent": 59 }
     },
     {
       "id": "ci.docs.wall_ms",
@@ -28,8 +28,8 @@
       "unit": "ms",
       "better": "lower",
       "kind": "sampled",
-      "measured_by": "spindle-kpi record in the last step of the Build documentation job of .github/workflows/pages.yml (story:kpi-ci-job-figures)",
-      "tolerance": { "percent": 37 }
+      "measured_by": "spindle-kpi record in Hold the job's wall time, the step before the step Upload the exact built site, of the Build documentation job of .github/workflows/pages.yml (story:kpi-ci-job-figures)",
+      "tolerance": { "percent": 33 }
     }
   ]
 }

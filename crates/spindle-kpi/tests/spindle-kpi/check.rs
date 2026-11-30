@@ -514,3 +514,79 @@ fn every_loosening_against_the_compared_revision_needs_a_decision_of_this_change
     )
     .fails(&[("baseline-worse-without-decision", "t.p")]);
 }
+
+/// A file of the workspace root, two levels above this crate.
+fn workspace(rel: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// Lane `test` with the workspace's enum and this catalogue and baseline text, committed; the
+/// other figures of job `gate` recorded at their baseline values and `test.workspace.step_ms` at
+/// `step`; checked as on CI.
+fn hold_the_step(name: &str, catalogue: &str, baseline: &str, step: i64) -> crate::support::Run {
+    let schema = format!(
+        "{}/spindle.kpi_test.Figure.schema.json",
+        crate::support::SCHEMAS
+    );
+    let tree = Tree::new(name);
+    tree.write(&schema, &workspace(&schema));
+    tree.write("ess/kpi/test.json", catalogue);
+    tree.write("kpi/baseline/test.json", baseline);
+    tree.commit("lane test");
+    let catalogue = tree.json("ess/kpi/test.json");
+    let baseline = tree.json("kpi/baseline/test.json");
+    for kpi in catalogue["figures"].as_array().unwrap() {
+        if kpi["job"] != "gate" {
+            continue;
+        }
+        let id = kpi["id"].as_str().unwrap();
+        let value = if id == "test.workspace.step_ms" {
+            step
+        } else {
+            baseline["figures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["id"] == id)
+                .unwrap()["value"]
+                .as_i64()
+                .unwrap()
+        };
+        tree.record(id, value);
+    }
+    tree.kpi(
+        &[
+            "check",
+            "--job",
+            "gate",
+            "--lane",
+            "test",
+            "--against",
+            "none",
+        ],
+        &[("GITHUB_ACTIONS", "true")],
+    )
+}
+
+/// story:kpi-sampled-band-holds-runner-spread: the Gate of pull request 146 (run 46405613602)
+/// failed attempt 1 on 103033 against the band of 18336e24e (its two files copied into
+/// `tests/samples/kpi-18336e24e/`); the workspace's rebanded files hold it, up to their edge 106819.
+#[test]
+fn the_rebanded_step_holds_the_slow_runner_that_failed_pull_request_146() {
+    let old_catalogue = include_str!("../samples/kpi-18336e24e/ess-kpi-test.json");
+    let old_baseline = include_str!("../samples/kpi-18336e24e/kpi-baseline-test.json");
+    hold_the_step("step-18336e24e", old_catalogue, old_baseline, 103_033)
+        .fails(&[("worse", "test.workspace.step_ms")])
+        .says("kpi: worse test.workspace.step_ms: 103033 against the baseline 76299, lower is better, band 20601");
+
+    let catalogue = workspace("ess/kpi/test.json");
+    let baseline = workspace("kpi/baseline/test.json");
+    hold_the_step("step-now", &catalogue, &baseline, 103_033).ok();
+    hold_the_step("step-edge", &catalogue, &baseline, 106_819).ok();
+    hold_the_step("step-over", &catalogue, &baseline, 106_820)
+        .fails(&[("worse", "test.workspace.step_ms")])
+        .says("106820 against the baseline 76299, lower is better, band 30520");
+}

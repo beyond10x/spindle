@@ -1,20 +1,20 @@
 {
   "figures": [
     {
-      "authorized_by": "approval-record:wave52-approval",
+      "authorized_by": "approval-record:wave53-bands",
       "id": "docs.page_check_ms",
       "spread": {
-        "first_run": "46303995099",
-        "last_run": "46382346208",
-        "max": 185,
-        "median": 67,
-        "min": 49,
-        "runs": 15
+        "first_run": "46411284374/1",
+        "last_run": "46411284374/20",
+        "max": 377,
+        "median": 192,
+        "min": 158,
+        "runs": 20
       },
-      "value": 67
+      "value": 192
     },
     {
-      "authorized_by": "approval-record:wave52-approval",
+      "authorized_by": "approval-record:wave53-bands",
       "id": "docs.build_ms",
       "spread": {
         "first_run": "46239153843",

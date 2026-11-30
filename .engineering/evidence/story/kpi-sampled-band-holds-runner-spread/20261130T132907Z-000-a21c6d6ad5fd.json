@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T13:29:07Z",
+  "actor": "human:operator",
+  "artifact": "story:kpi-sampled-band-holds-runner-spread",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w53-band at e0a153ab1: the adversary's 2 red cases green after round 2; the factor of 150 asserted; PR 149's six Gate attempts inside the new step edge 106.8 s; 2763 tests. Local gate on a7926b891: task check rc=0 in 227 s, 2764 passed 260 skipped, test step 71.1 s of 120 s, kpi 0 violations over 19 figures; check:postgres 228 passed; check:vm 99 passed; gate-scripts 194 cases."
+  }
+}

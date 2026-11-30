@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:4bdca19e64fd31850b59a20a20051bce52b48f6f71b0c5412096d90a5ceb66d8",
+    "contract_digest": "slice-sha256/2:c20e35a3a772ed0205d8171bd3bd0dd8c554ec367f9c0b2c1753625eddd8ff75",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -46,7 +46,7 @@
     },
     "spindle.kpi.Spread": {
       "title": "Spread",
-      "description": "The runs a sampled figure's baseline value and band were set from: the value is the median, and the band in percent is the smallest whole percent within which every run lies, `ceil(100 * max(max - median, median - min) / median)`.",
+      "description": "The runs a sampled figure's baseline value and band were set from, at least 20: the value is the median, and the band in whole percent is one and a half times the runs' largest deviation from it, `ceil(150 * max(max - median, median - min) / median)`, so the next run of the same runners lies inside it.",
       "x-ess-name": "spindle.kpi.Spread",
       "x-ess-kind": "struct",
       "type": "object",
