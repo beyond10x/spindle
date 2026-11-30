@@ -1,0 +1,25 @@
+{
+  "figures": [
+    {
+      "id": "build.gate.test_build_ms",
+      "spread": {
+        "first_run": "46239153902",
+        "last_run": "46380809662",
+        "max": 170358,
+        "median": 122744,
+        "min": 109648,
+        "runs": 20
+      },
+      "value": 122744
+    },
+    {
+      "id": "build.lock.packages",
+      "value": 336
+    },
+    {
+      "id": "build.lock.duplicates",
+      "value": 14
+    }
+  ],
+  "lane": "build"
+}

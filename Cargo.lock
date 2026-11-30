@@ -2376,6 +2376,7 @@ dependencies = [
  "clap",
  "serde_json",
  "spindle-kpi-api",
+ "toml",
 ]
 
 [[package]]

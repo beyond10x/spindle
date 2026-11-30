@@ -41,6 +41,12 @@ are Spindle's releases.
   seeded from 20 `main` runs. `scripts/within.sh` writes its wall time in milliseconds into the
   file `WITHIN_RECORD` names, and `spindle-kpi measure nextest-list` and `measure junit` read a
   nextest list and a JUnit report (`story:kpi-test-figures`).
+- `task check:kpi` holds the build figures against `kpi/baseline/build.json`: the time of the
+  Gate's test build, timed within 600 s into a file of its own and compared on CI within the band
+  seeded from 20 `main` runs, and the packages of `Cargo.lock` and the names it holds with more than
+  one version, exactly (a dependency that adds a package or a second version fails the Gate).
+  `spindle-kpi measure lock` reads the lock, and `task kpi:measure:build` runs it in `task check`
+  (`story:kpi-build-figures`).
 
 ### Fixed
 

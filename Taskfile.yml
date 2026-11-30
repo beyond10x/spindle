@@ -42,6 +42,7 @@ tasks:
       - cargo fmt -- --check
       - cargo clippy --workspace --all-targets --locked -- -D warnings
       - task: check:the_kernel_builds_on_one_backend
+      - task: kpi:measure:build
       - task: check:the_tests_pass_within_the_budget
       - task: check:kpi
 
@@ -68,7 +69,7 @@ tasks:
       - sh scripts/release-linux-binary.adversary-test.sh
 
   check:within_fails_over_its_bound:
-    desc: scripts/within.sh, the timer of the test step and the wasm lanes, passes a command within its bound, fails one that runs over it and passes on a failing command's own status; with WITHIN_RECORD set it writes the wall time, one integer of milliseconds, into that file, and without it no file
+    desc: scripts/within.sh, the timer of the test step and the wasm lanes, passes a command within its bound, fails one that runs over it and passes on a failing command's own status; with WITHIN_RECORD set it writes the wall time, one integer of milliseconds, into that file, and without it no file; the test build line of check:the_tests_pass_within_the_budget, run with a stub cargo under the step's own WITHIN_RECORD, writes its time into target/kpi/within/build.gate.test_build_ms and not the step's file, the step records it, and a copy of Taskfile.yml whose build line has no WITHIN_RECORD of its own fails (story:kpi-build-figures)
     cmds:
       - sh scripts/within.sh 5 true
       - if sh scripts/within.sh 1 sleep 2; then echo "within.sh passed a 2-second sleep with a 1-second bound" >&2; exit 1; fi
@@ -84,6 +85,30 @@ tasks:
           (cd "$dir/without" && env -u WITHIN_RECORD sh "$root/scripts/within.sh" 5 true && WITHIN_RECORD= sh "$root/scripts/within.sh" 5 true)
           if [ -n "$(ls -A "$dir/without")" ]; then echo "within.sh without WITHIN_RECORD wrote: $(ls -A "$dir/without")" >&2; exit 1; fi
           rm -rf "$dir"
+      - cmd: |
+          dir=target/within-build-record
+          rm -rf "$dir" && mkdir -p "$dir/bin" "$dir/scripts"
+          cp scripts/within.sh "$dir/scripts/"
+          printf '#!/bin/sh\nexit 0\n' >"$dir/bin/cargo" && chmod +x "$dir/bin/cargo"
+          # The build line of the test step, run under the step's own WITHIN_RECORD with a cargo
+          # that only exits: it must write its time into the build's file and leave the step's.
+          faults() {
+            line=$(awk '$0 == "  check:the_tests_pass_within_the_budget:" {on=1; next} on && /^  [^ #]/ {on=0} on && /--no-run/ {sub(/^ *- */, ""); print}' "$1")
+            [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ] || { echo "$1: the test step has not one --no-run line: [$line]"; return; }
+            within=target/kpi/within
+            (cd "$dir" && rm -rf target && PATH="$(pwd)/bin:$PATH" WITHIN_RECORD=$within/test.workspace.step_ms sh -c "$line" >/dev/null) || { echo "$1: the --no-run line failed: $line"; return; }
+            grep -qx '[0-9][0-9]*' "$dir/$within/build.gate.test_build_ms" 2>/dev/null || echo "$1: the --no-run line writes no time into $within/build.gate.test_build_ms: $line"
+            [ ! -e "$dir/$within/test.workspace.step_ms" ] || echo "$1: the --no-run line writes its time into the test step's $within/test.workspace.step_ms: $line"
+            awk '$0 == "  check:the_tests_pass_within_the_budget:" {on=1; next} on && /^  [^ #]/ {on=0} on' "$1" |
+              grep -qF -- "spindle-kpi -- record build.gate.test_build_ms --from-file $within/build.gate.test_build_ms" ||
+              echo "$1: the test step does not record build.gate.test_build_ms from $within/build.gate.test_build_ms"
+          }
+          found=$(faults Taskfile.yml)
+          [ -z "$found" ] || { echo "$found" >&2; exit 1; }
+          sed 's#WITHIN_RECORD=target/kpi/within/build.gate.test_build_ms ##' Taskfile.yml >"$dir/Taskfile.no-override.yml"
+          if cmp -s Taskfile.yml "$dir/Taskfile.no-override.yml"; then echo "the copy without the build's WITHIN_RECORD changes nothing" >&2; exit 1; fi
+          [ -n "$(faults "$dir/Taskfile.no-override.yml")" ] || { echo "a --no-run line without its own WITHIN_RECORD passes" >&2; exit 1; }
+          rm -rf "$dir"
 
   check:each_test_within_fails_over_its_bound:
     desc: scripts/each-test-within.sh, the PostgreSQL lane's bound on each test, passes a JUnit report whose slowest test took the bound, fails one with a test over it naming that test and its time, reads a failing test's case, and fails a missing report, one that names no test and a bound that is not whole seconds
@@ -91,11 +116,12 @@ tasks:
       - sh scripts/each-test-within.test.sh
 
   check:the_tests_pass_within_the_budget:
-    desc: Every Rust test of the workspace under cargo-nextest, each killed at 60 s by .config/nextest.toml; the step after the build ends within 120 s and prints its ten slowest tests; spindle-kpi records the tests run and skipped of its nextest list, its wall time and its slowest test for task check:kpi (story:kpi-test-figures)
+    desc: Every Rust test of the workspace under cargo-nextest, each killed at 60 s by .config/nextest.toml; the test build is timed within 600 s into a file of its own and recorded as build.gate.test_build_ms (story:kpi-build-figures); the step after the build ends within 120 s and prints its ten slowest tests; spindle-kpi records the tests run and skipped of its nextest list, its wall time and its slowest test for task check:kpi (story:kpi-test-figures)
     env:
       WITHIN_RECORD: target/kpi/within/test.workspace.step_ms
     cmds:
-      - cargo nextest run --workspace --locked --no-run
+      - rm -f target/kpi/within/build.gate.test_build_ms && WITHIN_RECORD=target/kpi/within/build.gate.test_build_ms sh scripts/within.sh 600 cargo nextest run --workspace --locked --no-run
+      - cargo run -q --locked -p spindle-kpi -- record build.gate.test_build_ms --from-file target/kpi/within/build.gate.test_build_ms
       - mkdir -p target/kpi && cargo nextest list --workspace --locked --message-format json >target/kpi/nextest-list.json
       - cargo run -q --locked -p spindle-kpi -- measure nextest-list target/kpi/nextest-list.json --tests test.workspace.tests --skipped test.workspace.skipped
       - defer: { task: test:slowest }
@@ -533,6 +559,11 @@ tasks:
             else against=none; fi
           fi
           cargo run -q --locked -p spindle-kpi -- check --job {{.JOB}} --lane {{.LANES}} --against "$against" --measured {{.MEASURED}}{{if .COMMIT}} --commit {{.COMMIT}}{{end}}
+
+  kpi:measure:build:
+    desc: spindle-kpi measure lock records the [[package]] entries of Cargo.lock as build.lock.packages and the names it holds with more than one version as build.lock.duplicates, for task check:kpi (story:kpi-build-figures)
+    cmds:
+      - cargo run -q --locked -p spindle-kpi -- measure lock Cargo.lock --packages build.lock.packages --duplicates build.lock.duplicates
 
   kpi:take:
     desc: 'spindle-kpi take writes the measured exact values of LANES (default runtime,test,build; of the job JOB alone when given) from MEASURED (default target/kpi/measured) into kpi/baseline/<lane>.json, creating a lane''s file when absent; a better value replaces the old one, a worse one only with AUTHORIZED_BY=<decision id>, which it records; a stale measurement (not of COMMIT, default HEAD, or on CI of another run) is refused'

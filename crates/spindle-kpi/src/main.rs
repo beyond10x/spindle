@@ -111,6 +111,16 @@ enum Report {
         #[arg(long)]
         slowest: String,
     },
+    /// A Cargo.lock: its [[package]] entries and the names it holds more than once
+    Lock {
+        file: PathBuf,
+        /// The figure of the packages
+        #[arg(long)]
+        packages: String,
+        /// The figure of the names held with more than one version
+        #[arg(long)]
+        duplicates: String,
+    },
 }
 
 /// Reads a report and records its figures; nothing is recorded when it is refused.
@@ -141,6 +151,27 @@ fn measure(paths: &Paths, report: Report) -> Result<()> {
                 found.cases, case.time, case.classname, case.name
             );
             vec![(slowest, case.ms)]
+        }
+        Report::Lock {
+            file,
+            packages,
+            duplicates,
+        } => {
+            let what = file.display().to_string();
+            let counts = spindle_kpi::measure::lock::counts(&read(&file)?, &what)?;
+            let names = &counts.duplicates;
+            let listed = if names.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", names.join(" "))
+            };
+            println!(
+                "kpi: lock {what}: {} packages, {} names with more than one version{listed}",
+                counts.packages,
+                names.len()
+            );
+            let held = i64::try_from(names.len()).context("too many names")?;
+            vec![(packages, counts.packages), (duplicates, held)]
         }
     };
     for (id, _) in &recorded {

@@ -1,0 +1,9 @@
+# A Cargo.lock cut short in the middle of an entry: not TOML.
+version = 4
+
+[[package]]
+name = "alpha"
+version = "1.0.0"
+
+[[package]]
+name = "beta
