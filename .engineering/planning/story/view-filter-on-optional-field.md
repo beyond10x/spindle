@@ -12,12 +12,16 @@ scope:
 - confidence: cited
   path: crates/spindle-cli/tests/fixtures/view-field-filters/domains/tray.yaml
 - confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w49_u4.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/main.rs
+- confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/view_field_filters.rs
 - confidence: cited
   path: crates/spindle-host/src/view.rs
 - confidence: cited
   path: website/docs/concepts/specification.md
-revision: 11
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T20:40:20Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":10}}}
 - {from: "proposed", to: "active", at: "2026-11-29T20:40:20Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":10}}}
@@ -172,3 +176,14 @@ Shared files and merge order with the wave's other stories:
 - No file shared with `story:value-source-through-a-stored-reference`,
   `story:probes-answer-without-a-caller` or `story:run-reads-cloudspec-environment`: their scopes
   name no file this story touches (they share only `CHANGELOG.md`) — cited from their scopes.
+
+## Delivered
+
+Wave 49, unit U4, merged into wave/49 at ab108a5b4 (unit f38494151, adversary merge 34d06ae99 of 75e573c93, round 2 5b7940d08). The adversary's red cases: the hint named only the Optional fields the first refused row lacked, so following it on a filter whose rows lack different fields still left the read refused; the guarded form printed a text literal unquoted (`"1"` read back as a number, `"a, b"` split the flow sequence) and a field operand as `{fact: kind}`, so neither compiled when pasted back.
+
+Changed from the plan, during the wave:
+
+- The guard names every Optional field the filter's comparisons read (as the whole filter or as a top-level `all:` term), in reading order, skipping a field a top-level `defined(...)` already guards.
+- D2 said the refusal shows the filter "as the filter prints today"; the guarded form is written in ESS's document form (`Predicate::to_node`) as one-line YAML flow instead, a text left unquoted only where YAML reads it back unchanged.
+- A top-level term of another shape (`any:`, `not:`, a quantifier) contributes no field; a row left unknown by such a term keeps today's text, as D2 says.
+- Four unit cases for `guard` in `view.rs`, one of them failing when the several-fields branch is deleted.

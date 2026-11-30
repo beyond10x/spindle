@@ -22,6 +22,8 @@ scope:
   path: crates/spindle-cli/src/main.rs
 - confidence: cited
   path: crates/spindle-cli/src/serve.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w49_u2.rs
 - confidence: inferred
   path: crates/spindle-cli/tests/spindle-cli/cloudspec_environment.rs
 - confidence: inferred
@@ -32,10 +34,20 @@ scope:
   path: crates/spindle-ingress/src/listener.rs
 - confidence: cited
   path: crates/spindle-ingress/src/surface.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w49_u2.rs
 - confidence: inferred
   path: crates/spindle-ingress/tests/spindle-ingress/main.rs
 - confidence: inferred
   path: crates/spindle-ingress/tests/spindle-ingress/secret_header.rs
+- confidence: cited
+  path: crates/spindle-target/src/bin/spindle-target-fixture.rs
+- confidence: cited
+  path: crates/spindle-target/src/process.rs
+- confidence: cited
+  path: crates/spindle-target/tests/spindle-target/target.rs
+- confidence: cited
+  path: scripts/gate-scripts.adversary-test.sh
 - confidence: inferred
   path: website/data/status.json
 - confidence: inferred
@@ -44,7 +56,7 @@ scope:
   path: website/docs/reference/cli.md
 - confidence: inferred
   path: website/docs/status.md
-revision: 34
+revision: 36
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T20:40:19Z", actor: "human:operator", revision: 33, decided_on: {"recorded":{"review_outcome":10}}}
 - {from: "proposed", to: "active", at: "2026-11-29T20:40:19Z", actor: "human:operator", revision: 34, decided_on: {"recorded":{"review_outcome":10}}}
@@ -368,3 +380,17 @@ Collisions and merge order (wave 49):
 - Merge order of the five wave 49 stories: `story:probes-answer-without-a-caller`, this story,
   `story:value-source-through-a-stored-reference`, `story:view-filter-on-optional-field`,
   `story:command-input-decimal-text`.
+
+## Delivered
+
+Wave 49, unit U2, merged into wave/49 at e611684b3 (unit 5b0e46e6d, adversary merge ab0364c67 of d628635b1, round 2 b2fade290). The adversary's red cases: an empty caller header was refused naming the proxy's secret header; a caller header spelled the default named the default, not the configured, secret header; a secret header no proxy can carry (`Connection`, `Transfer-Encoding`, `Content-Length`, `Host`) let the run start.
+
+Changed from the plan, during the wave:
+
+- The deployment cases that run a command use `tests/fixtures/trusted-caller`: `examples/rally/ess` declares no actor, so no caller header proves a caller there and every command answers `403`. Rally is kept for the cases that run no command.
+- `--trusted-caller-secret` and `--trusted-caller-secret-header` sit in a flattened, boxed `cli::ProxySecret`, as `ListenerTls` does, to keep `Command` under clippy's `large_enum_variant` limit; argument ids and help order are unchanged.
+- `SurfaceError::Header` names whichever header is at fault (`Option<String>`, `None` for a surface proving no caller); a refusal names the configured secret header.
+- Both headers refuse `Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`, `Proxy-Authenticate`, `Proxy-Authorization`, `Content-Length`, `Content-Type`, `Host` and `Expect`.
+- The process launcher (`crates/spindle-target/src/process.rs`) strips inherited `CLOUDSPEC_ESS_*` as it strips `SPINDLE_*`, so an instance `deploy` launches inside a generated deployment does not exit 2 on a variable meant for its parent.
+- The token variable with `--stdin`, `--scenario` or `--component` exits 2 naming the variable, as `--trusted-caller-secret` does.
+- The PostgreSQL and macOS lanes unset the eight variables too; `scripts/gate-scripts.adversary-test.sh` pins those lines with the new prefix.

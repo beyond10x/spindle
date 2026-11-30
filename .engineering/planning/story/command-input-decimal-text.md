@@ -37,6 +37,8 @@ scope:
 - confidence: cited
   path: crates/spindle-ingress/tests/fixtures/locker/domains/cabinet.yaml
 - confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w49_u5.rs
+- confidence: cited
   path: crates/spindle-ingress/tests/spindle-ingress/binding_shapes.rs
 - confidence: inferred
   path: crates/spindle-ingress/tests/spindle-ingress/decimal_wire.rs
@@ -46,6 +48,14 @@ scope:
   path: crates/spindle-kernel/src/execute.rs
 - confidence: cited
   path: crates/spindle-kernel/src/typed.rs
+- confidence: cited
+  path: crates/spindle-kernel/tests/fixtures/decimal-text/domains/till.yaml
+- confidence: cited
+  path: crates/spindle-kernel/tests/fixtures/decimal-text/system.yaml
+- confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/adversary_expressions.rs
+- confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/adversary_w49_u5.rs
 - confidence: inferred
   path: crates/spindle-kernel/tests/spindle-kernel/decimal_text.rs
 - confidence: inferred
@@ -62,7 +72,7 @@ scope:
   path: website/docs/reference/cli.md
 - confidence: cited
   path: website/docs/status.md
-revision: 15
+revision: 17
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T20:40:20Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"review_outcome":10}}}
 - {from: "proposed", to: "active", at: "2026-11-29T20:40:21Z", actor: "human:operator", revision: 15, decided_on: {"recorded":{"review_outcome":10}}}
@@ -384,3 +394,16 @@ story.
 - Outside the wave: `story:wire-names-everywhere` (draft) would change the same payload writes
   (`answer.rs:806-811`, `console.rs:464`, `:508`) to wire names; whichever comes later routes them
   through both.
+
+## Delivered
+
+Wave 49, unit U5, merged into wave/49 at 34889277f (unit 866d012b1, fixes 7a46920f8, adversary merge 2853034c4 of c71544f81, round 2 91a71e548 and 70a2763ad). The adversary's red cases: one Decimal value answered two texts (`"100"` for an integral spelling, `"100.0"` for `1e2`); the text `100` read differently from the path and the body; a header read from a Decimal input echoed the spelling sent.
+
+Changed from the plan, during the wave:
+
+- D1 assumed serde_json's `arbitrary_precision`, so that the spelling sent would be kept. It is off in every build of the workspace (`spindle-observe-api` is used with `default-features = false`), and turning it on breaks the binary64 identity the kernel shares with ESS's interpreter (`"0.10"` and `1e-1` are one value). Decided instead: a Decimal on the wire is the text serde_json writes for its binary64, one text per value: `"12.50"` is answered `"12.5"`, an integral value carries `.0` (`"100"`, `100` and `1e2` are `"100.0"`; an aggregate of 13 is `"13.0"`), an integer no binary64 carries is the one it rounds to, and where that text would hold an exponent it is ESS's exact text (`1e20` is `"100000000000000000000"`), matching ESS's published decimal pattern.
+- A header read from an input goes through `wire::input`, so it carries the value's text.
+- `adversary_expressions::odd_inputs_compute_as_the_interpreter_computes_them` sends `"0.1x"`, which both refuse, where it sent `"0.10"`, which is now the stated departure.
+- `binding_shapes.rs` shares its helpers with `decimal_wire.rs`; the locker fixture gained `rent` in `LockerRented`, the `RentNegative` error and the `TotalRent` view.
+- `spindle-egress/2` is named in `README.md`, `docs/design/spindle.md` and `environment-and-admission.md`.
+- Not done: dead letters and replay pass command inputs through as they were sent.

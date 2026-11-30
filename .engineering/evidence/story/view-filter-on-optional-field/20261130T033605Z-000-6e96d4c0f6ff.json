@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T03:36:05Z",
+  "actor": "human:operator",
+  "artifact": "story:view-filter-on-optional-field",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w49-filter at 5b7940d08: the adversary's Optional-filter cases green after round 2. Local gate on cb27b347f (wave 49 with main after 0.42.0 merged): task check exit 0, nextest 2680 passed, test step 60.0 s of 120 s; task check:postgres 222 passed in 54.2 s; check:vm 99 passed; lane scripts 38 and 21 cases."
+  }
+}

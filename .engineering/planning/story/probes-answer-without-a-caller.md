@@ -13,14 +13,20 @@ scope:
   path: CHANGELOG.md
 - confidence: cited
   path: crates/spindle-cli/src/cli.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w49_u1.rs
 - confidence: inferred
   path: crates/spindle-cli/tests/spindle-cli/caller_token.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/main.rs
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/seed/adversary_w28_u4.rs
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/seed/readiness.rs
 - confidence: cited
   path: crates/spindle-docs/src/status.rs
+- confidence: cited
+  path: crates/spindle-ingress/src/lib.rs
 - confidence: cited
   path: crates/spindle-ingress/src/listener.rs
 - confidence: cited
@@ -30,7 +36,11 @@ scope:
 - confidence: cited
   path: crates/spindle-ingress/tests/spindle-ingress/adversary_w31_u3.rs
 - confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w49_u1.rs
+- confidence: cited
   path: crates/spindle-ingress/tests/spindle-ingress/health.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/main.rs
 - confidence: cited
   path: scripts/release-linux-binary.adversary-test.sh
 - confidence: cited
@@ -45,7 +55,7 @@ scope:
   path: website/docs/reference/cli.md
 - confidence: inferred
   path: website/docs/status.md
-revision: 21
+revision: 23
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T20:40:19Z", actor: "human:operator", revision: 20, decided_on: {"recorded":{"review_outcome":10}}}
 - {from: "proposed", to: "active", at: "2026-11-29T20:40:19Z", actor: "human:operator", revision: 21, decided_on: {"recorded":{"review_outcome":10}}}
@@ -265,3 +275,14 @@ Collisions and merge order (wave 49), revised after round 2 of the plan critics:
 - Merge order of the five wave 49 stories: this story, `story:run-reads-cloudspec-environment`,
   `story:value-source-through-a-stored-reference`, `story:view-filter-on-optional-field`,
   `story:command-input-decimal-text`.
+
+## Delivered
+
+Wave 49, unit U1, merged into wave/49 at b5b3c91f7 (unit 6e7e71d58, adversary merge e72c2174a of 1f7128fa5, round 2 fc1e98c3d). The adversary's red case: the help of `--observe`, `--drain` and `--max-connections` still described every request outside `/__spindle/` as recorded or answered `503` while draining, which no longer holds for `/livez` and `/readyz`.
+
+Changed from the plan, during the wave:
+
+- `run`'s help (`--observe`, `--drain`, `--max-connections`, the drain and standby texts) and the `spindle-ingress` row of `AGENTS.md` name `/livez` and `/readyz` as exceptions; the generated CLI reference follows.
+- The release check `image-answers` asks `/readyz` without the secret too, with refusal cases for a `/readyz` answering `404`, `403`, `503` or nothing.
+- The rustdoc of `Surface::requiring_secret` and `Surface::proving_callers` and the crate doc of `spindle-ingress` say the probes and their aliases answer without the proxy's secret: applied on the wave branch after U2 (6a4c642a4), which edits the same doc comments.
+- The case `the_run_help_names_the_probe_aliases` sits in `seed/readiness.rs`, the story naming no file for it.

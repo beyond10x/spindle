@@ -17,8 +17,14 @@ scope:
   path: crates/spindle-kernel/src/supported.rs
 - confidence: cited
   path: crates/spindle-kernel/src/values.rs
+- confidence: cited
+  path: crates/spindle-kernel/tests/fixtures/adversary-related-subject/domains/desk.yaml
+- confidence: cited
+  path: crates/spindle-kernel/tests/fixtures/adversary-related-subject/system.yaml
 - confidence: inferred
   path: crates/spindle-kernel/tests/fixtures/related-subject
+- confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/adversary_related_subject.rs
 - confidence: inferred
   path: crates/spindle-kernel/tests/spindle-kernel/main.rs
 - confidence: inferred
@@ -27,7 +33,7 @@ scope:
   path: website/data/status.json
 - confidence: cited
   path: website/docs/status.md
-revision: 10
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T20:40:20Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":10}}}
 - {from: "proposed", to: "active", at: "2026-11-29T20:40:20Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":10}}}
@@ -215,3 +221,14 @@ Shared files and merge order with the wave's other stories:
   `story:command-input-decimal-text`.
 - `CHANGELOG.md`: one entry, merged by the coordinator.
 - No file shared with `story:view-filter-on-optional-field` — cited from its scope.
+
+## Delivered
+
+Wave 49, unit U3, merged into wave/49 at 83b055b4e (unit f579cc9a7, adversary merge ca7f8c481 of 1a38cf2f7, round 2 cfcb58eab). The adversary's cases against ESS's interpreter, on memory and SQLite, were green for the subject read; two red cases showed a pre-existing defect (an update that writes the subject's identity leaves the row under the old identity), filed as a draft, and stay on `adv/w49-u3`.
+
+Changed from the plan, during the wave:
+
+- D3 and the acceptance case of a creating branch that does not fill the reference cannot be built: ESS's compiler (0.99.2) refuses a `creates:` branch that reads through a reference it does not fill from its input (`[conflicting_declaration] ... a creates: outcome has no row before it`). The case `a_creating_branch_that_does_not_fill_the_reference_reads_no_row` asserts that refusal instead.
+- `execute.rs` `sources()` also reads a reference that is the subject's own identity field (`addressed`), as ESS's `selected_subject` and `creation_input` do.
+- A status row may name several tests, each checked by the docs check; the row "Values read through two rows" names `related_subject_values.rs::related_subject_values_agree_with_the_interpreter` beside the chain test.
+- The module comment of `values.rs` lists the subject-rooted form.
