@@ -38,12 +38,16 @@ jobs:
           toolchain: '1.98.1'
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         if: steps.paths.outputs.class != 'planning'
-      - name: Check generated pages
+      - name: Build the page generator
         if: steps.paths.outputs.class != 'planning'
         timeout-minutes: 11
+        run: cargo build --locked -p spindle-docs
+      - name: Check generated pages
+        if: steps.paths.outputs.class != 'planning'
+        timeout-minutes: 1
         env:
           WITHIN_RECORD: ${{ runner.temp }}/kpi/docs.page_check_ms
-        run: sh scripts/within.sh 660 cargo run --locked -p spindle-docs -- generate --check
+        run: sh scripts/within.sh 60 cargo run --locked -p spindle-docs -- generate --check
       - name: Record the page check's time
         if: steps.paths.outputs.class != 'planning'
         run: cargo run -q --locked -p spindle-kpi -- record docs.page_check_ms --from-file "$RUNNER_TEMP/kpi/docs.page_check_ms"

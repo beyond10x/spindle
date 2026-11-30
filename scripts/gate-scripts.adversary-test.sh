@@ -647,15 +647,17 @@ printf '%s\n' "$vm" | awk '
 pages_yml=${PAGES_YML:-$root/.github/workflows/pages.yml}
 pages_ci=${CI_YML:-$root/.github/workflows/ci.yml}
 
-# The least bound of "Check generated pages": the cold step time measured on main (499 s, the
-# slowest of the last 20 runs) plus 25 %. A bound set from the warm time fails the required job on
-# every cache miss (a Cargo.lock or toolchain change).
+# The least time a cold compile of spindle-docs is given: the cold step time measured on main (499
+# s, the slowest of the last 20 runs) plus 25 %. A limit set from the warm time fails the required
+# job on every cache miss (a Cargo.lock or toolchain change). Since story:kpi-docs-figures (wave 52
+# round 2) the compile runs in the untimed step "Build the page generator", whose timeout-minutes
+# holds this floor; "Check generated pages" then times generation and a fresh cargo check only.
 pages_bound_floor=624
 
 # Prints one line per way the job named Build documentation in the workflow $1 departs from the
 # story, against the Swatinem/rust-cache pin of the workflow $2; prints nothing when it holds. Each
 # line starts with its tag: job, runs-on, cache, pin, order, toolchain, with, continue-on-error,
-# within, bound, timeout or planning.
+# within, bound, timeout, generator or planning.
 pages_departures() {
     key=$(awk '/^  [a-z_-]+:$/{name=$0; next} /^    name: Build documentation$/{print name}' "$1")
     if [ "$(printf '%s\n' "$key" | grep -c .)" -ne 1 ]; then
@@ -720,13 +722,23 @@ pages_departures() {
             if (job_coe != "")
                 print "continue-on-error: the job sets continue-on-error: " job_coe
             checks = 0
+            gens = 0
             for (s = 1; s <= step; s++) {
                 if (s in coe)
                     print "continue-on-error: step " s " (" name[s] ") sets continue-on-error: " coe[s]
                 if (rust[s] && cond[s] != want_if)
                     print "planning: step " s " (" name[s] ") is a Rust step whose if is [" cond[s] "], want [" want_if "]"
+                if (name[s] == "Build the page generator") {
+                    gens++
+                    gen_step = s
+                    if (run[s] != "cargo build --locked -p spindle-docs")
+                        print "generator: Build the page generator runs [" run[s] "], want cargo build --locked -p spindle-docs"
+                    if (step_timeout[s] * 60 < floor + 0)
+                        print "generator: Build the page generator has timeout-minutes [" step_timeout[s] "], under the cold time plus 25 % (" floor " s)"
+                }
                 if (name[s] != "Check generated pages") continue
                 checks++
+                check_step = s
                 r = run[s]
                 if (r !~ /^sh scripts\/within\.sh [0-9][0-9]* cargo run --locked -p spindle-docs -- generate --check$/) {
                     print "within: Check generated pages runs [" r "], want sh scripts/within.sh <bound> cargo run --locked -p spindle-docs -- generate --check"
@@ -735,8 +747,6 @@ pages_departures() {
                 bound = r
                 sub(/^sh scripts\/within\.sh /, "", bound)
                 sub(/ .*$/, "", bound)
-                if (bound + 0 < floor + 0)
-                    print "bound: " bound " s is under the cold time plus 25 % (" floor " s)"
                 if (timeout == "" || bound + 0 >= timeout * 60)
                     print "bound: " bound " s is not under the job timeout of " timeout " minute(s)"
                 if (step_timeout[s] + 0 != int((bound + 59) / 60))
@@ -744,6 +754,11 @@ pages_departures() {
             }
             if (checks != 1)
                 print "within: " checks " step(s) named Check generated pages, want one"
+            # A bound under the cold time holds only when spindle-docs is compiled before the timed step.
+            if (gens != 1)
+                print "generator: " gens " step(s) named Build the page generator, want one before Check generated pages"
+            else if (checks == 1 && gen_step > check_step)
+                print "generator: Build the page generator is step " gen_step ", after Check generated pages (step " check_step ")"
         }'
 }
 
@@ -789,7 +804,28 @@ expect_pages pin "ci.yml pinning two rust-cache commits" ci awk '
     { print }' "$pages_ci"
 expect_pages within "Check generated pages outside within.sh" pages \
     sed 's/run: sh scripts\/within\.sh [0-9]* cargo run --locked -p spindle-docs -- generate --check$/run: cargo run --locked -p spindle-docs -- generate --check/' "$pages_yml"
-expect_pages bound "a bound of 120 s, the warm time" pages sed 's/within\.sh [0-9]* cargo run/within.sh 120 cargo run/' "$pages_yml"
+# The warm bound of Check generated pages holds only behind the untimed compile (wave 52 round 2).
+expect_pages generator "no Build the page generator step" pages awk '
+    /^      - name: Build the page generator$/ { skip = 1; next }
+    skip && /^      - / { skip = 0 }
+    !skip { print }' "$pages_yml"
+expect_pages generator "Build the page generator after Check generated pages" pages awk '
+    /^      - name: Build the page generator$/ { held = $0; hold = 1; next }
+    hold && /^      - / { hold = 0 }
+    hold { held = held "\n" $0; next }
+    { print }
+    /^        run: sh scripts\/within\.sh [0-9]* cargo run --locked -p spindle-docs -- generate --check$/ { print held }' "$pages_yml"
+expect_pages generator "Build the page generator with a timeout of 8 minutes, under the cold time plus 25 %" pages awk '
+    /^      - / { on = 0 } /^      - name: Build the page generator$/ { on = 1 }
+    on && /^        timeout-minutes:/ { print "        timeout-minutes: 8"; next } { print }' "$pages_yml"
+expect_pages generator "Build the page generator without a timeout" pages awk '
+    /^      - / { on = 0 } /^      - name: Build the page generator$/ { on = 1 }
+    on && /^        timeout-minutes:/ { next } { print }' "$pages_yml"
+expect_pages generator "Build the page generator building another package" pages \
+    sed 's/^        run: cargo build --locked -p spindle-docs$/        run: cargo build --locked -p spindle-kpi/' "$pages_yml"
+expect_pages planning "Build the page generator without the planning condition" pages awk '
+    /^      - name: Build the page generator$/ { g = 1 }
+    g && /^        if: / { print "        if: always()"; g = 0; next } { print }' "$pages_yml"
 expect_pages bound "a bound of 900 s, the job timeout" pages sed 's/within\.sh [0-9]* cargo run/within.sh 900 cargo run/' "$pages_yml"
 expect_pages cache "no rust-cache step" pages awk '
     /^      - uses: Swatinem\/rust-cache@/ { skip = 1; next }

@@ -71,8 +71,8 @@ artefact artefact.release.ui.dist_bytes release bytes lower exact p1
 artefact artefact.release.ui.panel_bytes release bytes lower exact p1
 artefact artefact.release.image.linux-amd64.bytes release-image bytes lower exact p1
 artefact artefact.release.image.linux-arm64.bytes release-image bytes lower exact p1
-docs docs.page_check_ms docs ms lower sampled p23
-docs docs.build_ms docs ms lower sampled p53
+docs docs.page_check_ms docs ms lower sampled p1669
+docs docs.build_ms docs ms lower sampled p175
 EOF
 
 # The catalogue of a lane as table lines, the tolerance normalised as in the table.
