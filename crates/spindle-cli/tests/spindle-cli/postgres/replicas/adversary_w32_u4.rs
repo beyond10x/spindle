@@ -118,10 +118,11 @@ fn a_seed_left_part_done_resumes_after_a_component_sorting_first_was_added() {
 
     let next = Replica::start(grown_seeded(&environment, &schema, &whole));
     // `GET /__spindle/ready` answers `200` only once the seed has ended, so the end line of a
-    // seed that runs is printed by then.
+    // seed that runs is printed by then; the test reads it from the pipe a moment later.
     next.ready_by(Instant::now() + Duration::from_secs(10));
     assert!(
-        next.has_line("ended: 2 sent, 2 applied"),
+        next.line_by("ended: 2 sent, 2 applied", Instant::now() + super::ANSWER)
+            .is_some(),
         "entries 2 and 3 are sent after the count the record holds: {}",
         next.printed()
     );
@@ -158,7 +159,8 @@ fn a_seed_left_part_done_resumes_on_the_same_components() {
     let next = Replica::start(seeded(&environment, &schema, &whole));
     next.ready_by(Instant::now() + Duration::from_secs(10));
     assert!(
-        next.has_line("ended: 2 sent, 2 applied"),
+        next.line_by("ended: 2 sent, 2 applied", Instant::now() + super::ANSWER)
+            .is_some(),
         "entries 2 and 3 are sent after the count the record holds: {}",
         next.printed()
     );
