@@ -14,9 +14,9 @@ use spindle_kpi_api::{
 
 use crate::rules::{Rule, Violation, stale as stale_of};
 use crate::{
-    Paths, baseline_path, catalogue_path, entry, head, integer, job_name, lane_of, parse_catalogue,
-    parse_lane, read_baseline, read_catalogue, read_measured, tolerance, variants, worse_by,
-    write_atomically,
+    Paths, baseline_path, catalogue_path, entry, head, integer, job_name, lane_of,
+    no_figure_measured, parse_catalogue, parse_lane, read_baseline, read_catalogue, read_measured,
+    tolerance, variants, worse_by, write_atomically,
 };
 
 /// What `take` takes.
@@ -35,18 +35,26 @@ pub struct Take {
 
 /// Writes the measured exact values of the lanes into their baselines: a better value replaces the
 /// old one, a worse one only with `authorized_by`, which it records; a lane's baseline file is
-/// created when absent. Refuses, writing nothing, when a measurement to take is stale. Answers the
-/// lines it prints.
+/// created when absent. Refuses, writing nothing, when the directory holds no measurement of a
+/// catalogue figure of the lanes (of the job, when given), of either kind, and when a measurement
+/// to take is stale. Answers the lines it prints, the last naming the directory, the figures
+/// measured and the entries taken.
 pub fn take(paths: &Paths, take: &Take) -> Result<Vec<String>> {
     let measured = read_measured(&paths.measured)?;
     let mut lines = Vec::new();
     let mut plans = Vec::new();
     let mut stale = Vec::new();
     let mut commit = None;
+    // The figures of the lanes the directory holds a measurement of, of either kind.
+    let mut held = 0usize;
+    let mut written = 0usize;
     for lane in &take.lanes {
         let variants = variants(paths, lane)?;
         let catalogue = read_catalogue(paths, lane)?
             .ok_or_else(|| anyhow!("lane {lane} has no catalogue {}", catalogue_path(lane)))?;
+        // Every lane's baseline is read before any refusal, so one that does not parse keeps its
+        // own refusal.
+        let existing = read_baseline(paths, lane)?;
         let mut taken = Vec::new();
         for id in &variants {
             let Some(kpi) = catalogue.figures.iter().find(|k| &k.id.0 == id) else {
@@ -60,6 +68,7 @@ pub fn take(paths: &Paths, take: &Take) -> Result<Vec<String>> {
                 continue;
             }
             let Some(m) = measured.get(id) else { continue };
+            held += 1;
             if matches!(*kpi.kind, MeasurementKind::Sampled) {
                 lines.push(format!("kpi: take: {id} is sampled; task kpi:seed sets it"));
                 continue;
@@ -84,7 +93,14 @@ pub fn take(paths: &Paths, take: &Take) -> Result<Vec<String>> {
             }
             taken.push((id.clone(), integer(&m.value, id)?, (*kpi.better).clone()));
         }
-        plans.push((lane.clone(), variants, taken));
+        plans.push((lane.clone(), variants, existing, taken));
+    }
+    if held == 0 {
+        return Err(no_figure_measured(
+            paths,
+            &take.lanes,
+            take.job.as_ref().map(job_name),
+        ));
     }
     if !stale.is_empty() {
         let list: Vec<String> = stale.iter().map(ToString::to_string).collect();
@@ -93,11 +109,10 @@ pub fn take(paths: &Paths, take: &Take) -> Result<Vec<String>> {
             list.join("\n")
         );
     }
-    for (lane, variants, taken) in plans {
+    for (lane, variants, existing, taken) in plans {
         if taken.is_empty() {
             continue;
         }
-        let existing = read_baseline(paths, &lane)?;
         let created = existing.is_none();
         let mut baseline = existing.unwrap_or(KpiBaseline {
             figures: Vec::new(),
@@ -119,6 +134,7 @@ pub fn take(paths: &Paths, take: &Take) -> Result<Vec<String>> {
                     baseline.figures.push(fresh(EssPresence::Absent));
                     lines.push(format!("kpi: take: {id} {value}, a new entry"));
                     changed = true;
+                    written += 1;
                 }
                 Some(at) => {
                     let old = integer(&baseline.figures[at].value, &id)?;
@@ -129,6 +145,7 @@ pub fn take(paths: &Paths, take: &Take) -> Result<Vec<String>> {
                                 baseline.figures[at] = fresh(EssPresence::Present(decision.clone()));
                                 lines.push(format!("kpi: take: {id} {value}, worse than {old}, authorized by {decision}"));
                                 changed = true;
+                                written += 1;
                             }
                             None => lines.push(format!("kpi: take: {id} kept at {old}: {value} is worse; AUTHORIZED_BY=<decision id> takes it")),
                         }
@@ -136,6 +153,7 @@ pub fn take(paths: &Paths, take: &Take) -> Result<Vec<String>> {
                         baseline.figures[at] = fresh(EssPresence::Absent);
                         lines.push(format!("kpi: take: {id} {value}, better than {old}"));
                         changed = true;
+                        written += 1;
                     }
                 }
             }
@@ -146,6 +164,11 @@ pub fn take(paths: &Paths, take: &Take) -> Result<Vec<String>> {
             lines.push(format!("kpi: take: wrote {}", baseline_path(&lane)));
         }
     }
+    lines.push(format!(
+        "kpi: take: {}: {held} figures of lanes {} measured, {written} taken into the baseline",
+        paths.measured_shown(),
+        take.lanes.join(",")
+    ));
     Ok(lines)
 }
 

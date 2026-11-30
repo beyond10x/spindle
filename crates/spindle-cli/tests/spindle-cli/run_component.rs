@@ -1269,3 +1269,79 @@ fn run_component_accepts_the_launcher_environment() {
         );
     }
 }
+
+/// `story:test-step-headroom` (D2): `run --component` reads how long a peer waits for what its
+/// command led to elsewhere from the setting `settle_within` (`SPINDLE_SETTING_SETTLE_WITHIN`,
+/// whole seconds, at least 1); without it the bound is the host's `SETTLE_WITHIN`, 10 s. Two
+/// relay pairs run side by side (`adversary_w48_u1`), each `probe` asking a desk that holds its
+/// answer [`HELD`]: the `front` with the setting at 1 fails its `Kick` within 3 s, the `front`
+/// without it waits the answer out and answers it `2xx`. A setting that is not a whole number of
+/// seconds, at least 1, stops the run naming its variable.
+#[test]
+fn a_component_reads_its_settle_bound_from_the_setting() {
+    use super::adversary_w48_u1::{Desk, RELAY, TOKEN, document, kick, split_pair_with};
+    /// How long each desk holds its first answer: past a settle bound of 1 s, well inside 10 s.
+    const HELD: Duration = Duration::from_millis(1500);
+    const VARIABLE: &str = "SPINDLE_SETTING_SETTLE_WITHIN";
+    assert_eq!(spindle_host::SETTLE_WITHIN, Duration::from_secs(10));
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let short_desk = Desk::start(HELD, false);
+    let default_desk = Desk::start(HELD, false);
+    let short = document(&dir, "short.toml", "tcp", &short_desk.url(), 20_000);
+    let default = document(&dir, "default.toml", "tcp", &default_desk.url(), 20_000);
+    let pair = |environment: String, settings: &'static [(&'static str, &'static str)]| {
+        std::thread::spawn(move || {
+            let (front, probe, ingress) = split_pair_with(&environment, settings);
+            let asked = Instant::now();
+            let answered = kick(ingress, Some(TOKEN), "k1", START_WITHIN);
+            (answered, asked.elapsed(), front, probe)
+        })
+    };
+    let short = pair(short, &[(VARIABLE, "1")]);
+    let default = pair(default, &[]);
+    let refused = finished(
+        spindle(
+            &[
+                "run",
+                RELAY,
+                "--environment",
+                &document(&dir, "refused.toml", "tcp", &default_desk.url(), 1000),
+            ],
+            &[
+                ("SPINDLE_COMPONENT", "front".to_owned()),
+                ("SPINDLE_LISTEN", "127.0.0.1:0".to_owned()),
+                ("SPINDLE_PEER_PROBE", "127.0.0.1:9".to_owned()),
+                ("SPINDLE_SETTING_INGRESS", "127.0.0.1:9".to_owned()),
+                ("SPINDLE_SETTING_INGRESS_TOKEN", TOKEN.to_owned()),
+                (VARIABLE, "0".to_owned()),
+            ],
+        ),
+        START_WITHIN,
+    );
+    let ((status, body), waited, front, _probe) = short.join().expect("the pair with the setting");
+    assert_eq!(
+        status,
+        501,
+        "with {VARIABLE}=1 front fails the request it waited on past 1 s ({waited:?}): {body}; \
+         front:\n{}",
+        front.err()
+    );
+    assert!(
+        waited < Duration::from_secs(3),
+        "with {VARIABLE}=1 the Kick is failed within 3 s, not {waited:?}"
+    );
+    let ((status, body), waited, front, _probe) =
+        default.join().expect("the pair without the setting");
+    assert!(
+        (200..300).contains(&status),
+        "without {VARIABLE} front waits out a call of {HELD:?} ({waited:?}): {status} {body}; \
+         front:\n{}",
+        front.err()
+    );
+    let (code, _, stderr) = refused;
+    assert_eq!(code, Some(1), "{VARIABLE}=0: {stderr}");
+    assert!(
+        stderr.contains(VARIABLE) && stderr.contains("at least 1"),
+        "{VARIABLE}=0 is refused naming it: {stderr}"
+    );
+}

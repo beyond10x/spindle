@@ -8,6 +8,17 @@ are Spindle's releases.
 
 ### Added
 
+- Bounds that were fixed in code are read from where their owner already reads its settings, each
+  keeping its default: the ingress's body read time (`Limits::body_read`, 10 s); a component's
+  settle bound (`spindle_host::LinkSettings`, 10 s and the 5 s link write bound; the setting
+  `settle_within`, `SPINDLE_SETTING_SETTLE_WITHIN`, whole seconds, at least 1); an `[http.<name>]`
+  call's longest pause between two posts of one event (`backoff_cap_ms`, 5000, 1 to 60000); a
+  caller-token mapping's key-set fetch bound (`fetch_seconds`, 10, 1 to 60); and the qemu guest
+  probe's `--linger <SECONDS>` (5) on `serve` and `call`. The tests that waited out those bounds
+  name 1 s or less, and one case per bound holds its default. `ess/`'s conformance suite is
+  synthesised once per test run, not per test: the first test process builds it under an
+  exclusive file lock into `target/` and publishes it by `rename` under the digest of its sources,
+  and the conformance tests and `conform` cases on `ess/` read it (`story:test-step-headroom`).
 - `run --component` keeps the component's state across runs and delivers, after a restart, the
   events its store committed before a crash whose `at_least_once` envelopes were not
   acknowledged. `--state <dir>` is taken with `--component` where `store.durable` is bound to
@@ -42,6 +53,17 @@ are Spindle's releases.
   59 %, the docs build 175 to 258 %, the Gate's wall time 15 to 22 % and macOS's 40 to 59 %.
   The test step of pull request 146's Gate (103033 ms against the band 20601 ms of 76299 ms) now
   passes; the edge is 106819 ms (`story:kpi-sampled-band-holds-runner-spread`).
+
+### Changed
+
+- `spindle-kpi take` and `spindle-kpi check` (`task kpi:take`, `task check:kpi`) refuse with
+  exit 2 a measurement directory that does not exist or holds no measurement of a figure of their
+  lanes and job, of either kind; the refusal names the directory, the lanes and the job, and says
+  that a directory downloaded for a run on a build node sits in the tree, outside `target/` and
+  outside every path `.gitignore` names. A lane the call does not hold refuses nothing. `take`
+  ends with `kpi: take: <dir>: <n> figures of lanes <lanes> measured, <w> taken into the
+  baseline`, so a take that changes nothing still names what it read
+  (`story:kpi-take-refuses-an-empty-measurement`).
 
 ## [0.46.0] - 2026-11-30
 

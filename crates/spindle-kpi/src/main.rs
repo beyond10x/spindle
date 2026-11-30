@@ -3,7 +3,8 @@
 //! band again from its spread. Run from the workspace root. Exit 0 passes, 1 is a violation, 2 a
 //! refusal (a document that does not parse, an unknown id, a stale measurement to take, a worse
 //! value or a wider band without a decision, a seed of fewer than 20 runs, a report that names no
-//! test).
+//! test, a measurement directory of a check or take that does not exist or holds no measurement of
+//! a figure of its lanes and job).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -57,7 +58,10 @@ enum Command {
         /// The revision the baseline is compared with, or none
         #[arg(long)]
         against: String,
-        /// The directory of measurements
+        /// The directory of measurements; refused when it does not exist or holds no measurement
+        /// of a figure of the job in the lanes held. One downloaded for a run on a build node sits
+        /// in the tree, outside target/ and outside every path .gitignore names (for example
+        /// kpi-measured/): the build node receives neither
         #[arg(long, default_value = spindle_kpi::MEASURED)]
         measured: PathBuf,
         /// The commit the measurements must be of, instead of HEAD
@@ -72,6 +76,10 @@ enum Command {
         /// Only the figures of this job
         #[arg(long)]
         job: Option<String>,
+        /// The directory of measurements; refused when it does not exist or holds no measurement
+        /// of a figure of the lanes (of the job, when given). One downloaded for a run on a build
+        /// node sits in the tree, outside target/ and outside every path .gitignore names (for
+        /// example kpi-measured/): the build node receives neither
         #[arg(long, default_value = spindle_kpi::MEASURED)]
         measured: PathBuf,
         #[arg(long)]

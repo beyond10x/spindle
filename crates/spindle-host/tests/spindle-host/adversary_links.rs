@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use spindle_capability::Environment;
-use spindle_host::{Host, HostError, ManualClock};
+use spindle_host::{Host, HostError, LinkSettings, ManualClock};
 use tempfile::TempDir;
 
 const TABLE: &str = "rally-table";
@@ -410,9 +410,14 @@ fn a_settled_nobody_owes_does_not_settle_the_next_envelope() {
     );
 }
 
+/// The table's settle bound at 1 s, where a run keeps 10 s (`story:test-step-headroom`).
 #[test]
 fn the_settle_bound_names_the_one_peer_that_did_not_settle() {
     let mut linked = Linked::new();
+    linked.table.set_link_settings(LinkSettings {
+        settle_within: Duration::from_secs(1),
+        ..LinkSettings::DEFAULT
+    });
     let players = linked.players(Player::Settles, Player::Silent);
     let opened = linked.open();
     drop(linked);
@@ -544,7 +549,9 @@ fn a_busy_player_settles_the_tables_envelope_only_after_what_it_led_to_settles()
             ),
         );
         let mut early = None;
-        let window = Instant::now() + Duration::from_secs(2);
+        // How long the stand-in watches for an early `settled`: west answers within
+        // milliseconds, so 1 s (`story:test-step-headroom`; it was 2 s).
+        let window = Instant::now() + Duration::from_secs(1);
         while Instant::now() < window {
             if let Read1::Message(message) =
                 read_message(&mut west_to_table, Duration::from_millis(20))
@@ -562,13 +569,14 @@ fn a_busy_player_settles_the_tables_envelope_only_after_what_it_led_to_settles()
         for _ in 0..owed {
             send(&mut west_to_table, &json!({"settled": 1}));
         }
+        // Keep the link open until west settles the table's envelope, at most 3 s: west is
+        // dropped only once this thread ends, so waiting for it to close waited the 3 s out.
         let after = Instant::now() + Duration::from_secs(3);
         while Instant::now() < after {
-            if matches!(
-                read_message(&mut table_to_west, Duration::from_millis(50)),
-                Read1::Closed
-            ) {
-                break;
+            match read_message(&mut table_to_west, Duration::from_millis(50)) {
+                Read1::Closed => break,
+                Read1::Message(message) if message.get("settled").is_some() => break,
+                _ => {}
             }
         }
         early
@@ -785,4 +793,22 @@ fn adversary_w44_u2_instants_at_the_ends_of_u64_are_bounded() {
     expected[0] = 1;
     assert_eq!(buckets, expected, "a far-future instant records 0");
     assert_eq!(delivery_sum_us(&table), 0);
+}
+
+/// `story:test-step-headroom` (D2): the settle and write bounds are the host's link settings; a
+/// host given none settles within 10 s and writes each message within 5 s, as before.
+#[test]
+fn the_default_settle_and_write_bounds_are_ten_and_five_seconds() {
+    assert_eq!(spindle_host::SETTLE_WITHIN, Duration::from_secs(10));
+    assert_eq!(spindle_host::WRITE_WITHIN, Duration::from_secs(5));
+    assert_eq!(
+        LinkSettings::DEFAULT,
+        LinkSettings {
+            settle_within: spindle_host::SETTLE_WITHIN,
+            write_within: spindle_host::WRITE_WITHIN,
+        }
+    );
+    assert_eq!(LinkSettings::default(), LinkSettings::DEFAULT);
+    let (table, _listener, _state) = host_of(TABLE);
+    assert_eq!(table.link_settings(), LinkSettings::DEFAULT);
 }

@@ -5,14 +5,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 use ess_conformance::{
-    AdmittedSuite, ConformanceTarget, EventObservationRequest, ExternalOutcomeControl,
-    ImplementationIdentity, ObservedEvent, RedeliveryRequest, ScenarioContext,
-    SemanticCommandRequest, SemanticCommandResult, SemanticViewRequest, SemanticViewResult, Status,
-    TargetError,
+    ConformanceTarget, EventObservationRequest, ExternalOutcomeControl, ImplementationIdentity,
+    ObservedEvent, RedeliveryRequest, ScenarioContext, SemanticCommandRequest,
+    SemanticCommandResult, SemanticViewRequest, SemanticViewResult, Status, TargetError,
 };
 use ess_primitives::node::Node;
 use spindle_capability::Environment;
@@ -38,45 +36,18 @@ fn laptop() -> Environment {
 }
 
 /// The library's suite of `ess/` is the suite `task check:conformance` has ESS write, byte for
-/// byte (the claim of `spindle_conformance::synthesize`'s doc and the CHANGELOG).
+/// byte (the claim of `spindle_conformance::synthesize`'s doc and the CHANGELOG). The test run's
+/// fixture holds both, made once per run (`story:test-step-headroom`).
 #[test]
 fn the_library_suite_is_the_suite_ess_writes() {
-    let dir = scratch("suite");
-    let out = dir.join("suite.json");
-    let status = Command::new("ess")
-        .current_dir(root())
-        .args([
-            "conform",
-            "synthesize",
-            "--path",
-            "ess",
-            "--scenarios",
-            "ess",
-            "--out",
-        ])
-        .arg(&out)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    let fixture = crate::suite_fixture::ess();
     // The Gate lane installs `ess` and runs this comparison; a lane without it (macOS) has
     // nothing to compare against.
-    let status = match status {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("skipped: no `ess` on PATH to compare the library suite with");
-            return;
-        }
-        status => status.expect("ess runs"),
+    let Some(written) = fixture.ess_suite.as_deref() else {
+        eprintln!("skipped: no `ess` on PATH to compare the library suite with");
+        return;
     };
-    assert!(status.success(), "ess conform synthesize exits 0");
-    let written = std::fs::read_to_string(&out).expect("ess wrote the suite");
-
-    let loaded = spindle_spec::load(&root().join("ess")).expect("ess/ loads");
-    let synthesis = spindle_conformance::synthesize(&loaded).expect("the suite synthesises");
-    let library = synthesis
-        .suite
-        .to_canonical_json()
-        .expect("the suite serialises");
+    let library = fixture.suite.as_str();
 
     let ids = |text: &str| {
         let value: serde_json::Value = serde_json::from_str(text).expect("JSON");
@@ -85,7 +56,7 @@ fn the_library_suite_is_the_suite_ess_writes() {
             .map(|scenarios| scenarios.keys().cloned().collect::<Vec<_>>())
             .unwrap_or_default()
     };
-    assert_eq!(ids(&library), ids(&written), "the scenario ids differ");
+    assert_eq!(ids(library), ids(written), "the scenario ids differ");
     assert_eq!(
         library.trim_end(),
         written.trim_end(),
@@ -102,8 +73,8 @@ fn the_library_suite_is_the_suite_ess_writes() {
 fn the_scenario_the_changelog_says_passes_passes() {
     const DECLARED: &str = "spindle.placement.LaunchInstance/outcome/not-admitted";
     let loaded = spindle_spec::load(&root().join("ess")).expect("ess/ loads");
-    let synthesis = spindle_conformance::synthesize(&loaded).expect("the suite synthesises");
-    let suite = AdmittedSuite::from_suite(&synthesis.suite).expect("the suite is admitted");
+    let fixture = crate::suite_fixture::ess();
+    let suite = fixture.admitted();
     let run = spindle_conformance::execute(
         &suite,
         &HostTarget::new(loaded.ir.clone(), spindle_conformance::in_memory(&laptop())),
@@ -115,10 +86,10 @@ fn the_scenario_the_changelog_says_passes_passes() {
             .find(|result| result.scenario.to_string() == id)
             .map(|result| result.status)
     };
-    let refused = synthesis
+    let refused = fixture
         .refusals
         .iter()
-        .map(|refusal| refusal.to_string())
+        .map(|(_, refusal)| refusal.clone())
         .filter(|refusal| refusal.contains(DECLARED))
         .collect::<Vec<_>>();
     assert!(
@@ -283,8 +254,7 @@ impl ConformanceTarget for Unsupporting {
 #[test]
 fn a_scenario_that_stops_executing_fails_the_counts_gate() {
     let loaded = spindle_spec::load(&root().join("ess")).expect("ess/ loads");
-    let synthesis = spindle_conformance::synthesize(&loaded).expect("the suite synthesises");
-    let suite = AdmittedSuite::from_suite(&synthesis.suite).expect("the suite is admitted");
+    let suite = crate::suite_fixture::ess().admitted();
     let committed = || {
         Counts::committed(
             &std::fs::read_to_string(root().join("conformance.toml"))

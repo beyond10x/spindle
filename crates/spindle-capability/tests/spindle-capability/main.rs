@@ -5,6 +5,7 @@
 mod admission;
 mod adversary_generated;
 mod egress;
+mod environment;
 mod error_fields;
 mod generated;
 mod mint;

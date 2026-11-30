@@ -33,6 +33,7 @@ mod range;
 mod reader;
 mod rows;
 
+pub use component::{LinkSettings, SETTLE_WITHIN, WRITE_WITHIN};
 pub use queues::{Outboxed, PendingTick, Queues, Unacknowledged, queues};
 pub use range::{Cursor, History, HistoryCursor, Page, Revision};
 pub use reader::Reader;
