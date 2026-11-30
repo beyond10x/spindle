@@ -639,7 +639,7 @@ fn the_run_help_names_each_variable() {
         ),
         (
             "CLOUDSPEC_ESS_STATE_DIR",
-            "--state, where store.durable is bound to sqlite",
+            "--state, where store.durable is bound to sqlite; empty exits 2",
         ),
         (
             "CLOUDSPEC_ESS_EVENTS_URL",

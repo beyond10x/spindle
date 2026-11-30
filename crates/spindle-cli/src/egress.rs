@@ -141,11 +141,13 @@ pub(crate) fn plan(
         Err(refused) => return Ok(Some(Err(refused.to_string()))),
     };
     for consumer in consumers {
-        let events = match &consumer.events {
-            Events::Every => None,
-            Events::Named(events) => Some(events.as_slice()),
+        // A name beside `*` is resolved too, so a name no component publishes is refused.
+        let resolved = match &consumer.events {
+            Events::Every(beside) => Environment::egress_to(ir, Some(beside), &consumer.call)
+                .and_then(|_| Environment::egress_to(ir, None, &consumer.call)),
+            Events::Named(events) => Environment::egress_to(ir, Some(events), &consumer.call),
         };
-        match Environment::egress_to(ir, events, &consumer.call) {
+        match resolved {
             Ok(egresses) => bound.extend(
                 egresses
                     .into_iter()

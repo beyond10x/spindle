@@ -76,8 +76,9 @@ const MAX_NAME: usize = 63;
 /// The events a consumer is posted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Events {
-    /// `*`: every event a component of the specification publishes.
-    Every,
+    /// `*`: every event a component of the specification publishes. Each name given beside it is
+    /// still checked against the specification, as a [`Events::Named`] name is.
+    Every(Vec<String>),
     /// Each qualified event name, as given.
     Named(Vec<String>),
 }
@@ -123,7 +124,7 @@ pub(crate) struct Variables {
     state_dir: Option<PathBuf>,
     /// Each of the [`FIXED`] names that is set, in that order.
     fixed: Vec<&'static str>,
-    /// The consumers, or why the variables naming them are refused.
+    /// The consumers, or why the variables naming them, or an empty [`STATE_DIR`], are refused.
     consumers: std::result::Result<Vec<Consumer>, String>,
     /// Every other set `CLOUDSPEC_ESS_*` variable `run` does not act on, by name.
     unacted: BTreeSet<String>,
@@ -205,10 +206,16 @@ fn consumer(
              or *"
         ));
     }
-    let chosen = if names.contains(&"*") {
-        Events::Every
+    let every = names.contains(&"*");
+    let named = names
+        .into_iter()
+        .filter(|name| *name != "*")
+        .map(str::to_owned)
+        .collect();
+    let chosen = if every {
+        Events::Every(named)
     } else {
-        Events::Named(names.into_iter().map(str::to_owned).collect())
+        Events::Named(named)
     };
     let timeout_ms = match given_timeout {
         None => TIMEOUT_MS,
@@ -331,9 +338,20 @@ impl Variables {
             .into_iter()
             .filter(|name| set.contains_key(*name))
             .collect();
-        variables.state_dir = set.remove(STATE_DIR).map(PathBuf::from);
+        let state_dir = set.remove(STATE_DIR);
+        let empty_state_dir = state_dir.as_ref().is_some_and(|value| value.is_empty());
+        variables.state_dir = state_dir.map(PathBuf::from);
         let (consumers, read) = consumers(&set);
-        variables.consumers = consumers;
+        // An empty directory is refused as `--state ""` is: it would keep the state in the
+        // working directory.
+        variables.consumers = if empty_state_dir {
+            Err(format!(
+                "{STATE_DIR} is empty: it names the directory a served run keeps its state in, as \
+                 --state does, and an empty value names none"
+            ))
+        } else {
+            consumers
+        };
         for name in FIXED.iter().copied().chain(read.iter().map(String::as_str)) {
             set.remove(name);
         }
@@ -351,7 +369,8 @@ impl Variables {
     /// The consumers the variables name, none where none is set.
     ///
     /// # Errors
-    /// Why the variables naming them are refused, naming the variable and never its value.
+    /// Why the variables naming them, or an empty [`STATE_DIR`], are refused, naming the variable
+    /// and never its value.
     pub(crate) fn consumers(&self) -> std::result::Result<&[Consumer], &str> {
         self.consumers.as_deref().map_err(String::as_str)
     }
@@ -523,7 +542,16 @@ mod tests {
             (EVENTS_TIMEOUT_MS, "1500"),
         ]);
         assert_eq!(single[0].http().timeout_ms, 1500);
-        assert_eq!(single[0].events, Events::Every);
+        assert_eq!(single[0].events, Events::Every(Vec::new()));
+        // A name beside `*` is kept, so it is checked against the specification.
+        let single = taken(&[(EVENTS_URL, URL), (EVENTS, "*, tasks.board.Nothing")]);
+        assert_eq!(
+            single[0].events,
+            Events::Every(vec!["tasks.board.Nothing".to_owned()])
+        );
+        // An empty state directory is refused as `--state ""` is.
+        let refused = refusal(&[(STATE_DIR, "")]);
+        assert!(refused.contains(STATE_DIR), "{refused}");
 
         let listed = taken(&[
             (CONSUMERS, "audit,my-part"),

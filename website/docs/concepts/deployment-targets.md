@@ -58,9 +58,9 @@ flag, conflicts included: with `CLOUDSPEC_ESS_PORT` set, `run --stdin`, `--scena
 | `CLOUDSPEC_ESS_CALLER_HEADER` | `--trusted-caller-header`: the header carrying the caller's JSON |
 | `CLOUDSPEC_ESS_SECRET_HEADER` | `--trusted-caller-secret-header`: the header carrying the proxy's secret, `Spindle-Proxy-Secret` when unset |
 | `CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN` | the proxy's secret itself, in place of `--trusted-caller-secret <FILE>`, checked as the file is; the file given wins |
-| `CLOUDSPEC_ESS_STATE_DIR` | `--state` of a served run where `store.durable` is bound to `sqlite`: the lock and one `<component>.sqlite` per component are kept there; `--state` given wins; on `memory` or `postgres` named on stderr and ignored |
+| `CLOUDSPEC_ESS_STATE_DIR` | `--state` of a served run where `store.durable` is bound to `sqlite`: the lock and one `<component>.sqlite` per component are kept there; `--state` given wins; on `memory` or `postgres` named on stderr and ignored; an empty value exits 2, as `--state ""` is refused |
 | `CLOUDSPEC_ESS_EVENTS_URL` | the URL the single consumer's events are posted to, `POST`, no secret: the call `cloudspec-events` |
-| `CLOUDSPEC_ESS_EVENTS` | the single consumer's events: a comma list of qualified event names, or `*` for every event a component publishes |
+| `CLOUDSPEC_ESS_EVENTS` | the single consumer's events: a comma list of qualified event names, or `*` for every event a component publishes; a name given beside `*` is still checked, and one no component publishes exits 3 |
 | `CLOUDSPEC_ESS_EVENTS_TIMEOUT_MS` | the single consumer's `timeout_ms`, 1 to 30000; 2000 when unset |
 | `CLOUDSPEC_ESS_EVENTS_CONSUMERS` | several consumers, in place of the three above: a comma list of names, each `[a-z0-9]([a-z0-9-]*[a-z0-9])?`, at most 63 characters, none twice |
 | `CLOUDSPEC_ESS_EVENTS_<NAME>_URL`, `_EVENTS`, `_TIMEOUT_MS` | as the three single-form variables, for the listed consumer whose name, upper-cased with each `-` written `_`, is `<NAME>`: the call `cloudspec-events-<name>` |

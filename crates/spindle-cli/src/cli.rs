@@ -30,7 +30,7 @@ Kubernetes environment (cloudspec); a flag given wins over its variable:
   CLOUDSPEC_ESS_CALLER_HEADER             --trusted-caller-header
   CLOUDSPEC_ESS_SECRET_HEADER             --trusted-caller-secret-header
   CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN      the secret, in place of --trusted-caller-secret
-  CLOUDSPEC_ESS_STATE_DIR                 --state, where store.durable is bound to sqlite
+  CLOUDSPEC_ESS_STATE_DIR                 --state, where store.durable is bound to sqlite; empty exits 2
   CLOUDSPEC_ESS_EVENTS_URL                the URL the events are posted to, the call cloudspec-events
   CLOUDSPEC_ESS_EVENTS                    the events: qualified names, comma-separated, or *
   CLOUDSPEC_ESS_EVENTS_TIMEOUT_MS         the call's timeout_ms, 1 to 30000; 2000 when unset
