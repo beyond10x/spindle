@@ -369,12 +369,15 @@ fn a_2xx_answer_with_a_long_body_is_not_posted_again() {
     );
 }
 
-/// The backoff is capped at 5 s (D7 A). The unit's own test turns its webhook to `200` 5 s after
-/// the first post, before the doubling pause (0.1, 0.2, ... 3.2 s) ever reaches the cap, so it
-/// passes with no cap at all. Here the webhook answers `503` to the first seven posts: the gap
-/// before the eighth is the first one the cap bounds (5 s capped, 6.4 s uncapped).
+/// The backoff is capped (D7 A): at 5 s where the call names no `backoff_cap_ms`, here at the
+/// call's `backoff_cap_ms` of 300 ms (`story:test-step-headroom`). The unit's own test turns its
+/// webhook to `200` 5 s after the first post, before the doubling pause (0.1, 0.2, ... 3.2 s) ever
+/// reaches the cap, so it passes with no cap at all. Here the webhook answers `503` to the first
+/// seven posts: the gaps from the third on are bounded by the cap (0.3 s capped; 0.4, 0.8, 1.6,
+/// 3.2 and 6.4 s uncapped).
 #[test]
 fn the_pause_between_two_posts_of_one_event_is_at_most_five_seconds() {
+    const CAP: Duration = Duration::from_millis(300);
     let stub = Stub::start(|index, _| {
         if index < 7 {
             Reply::Status(503)
@@ -384,6 +387,9 @@ fn the_pause_between_two_posts_of_one_event_is_at_most_five_seconds() {
     });
     let directory = scratch();
     let environment = environment(directory.path(), &stub.url(), &[OPENED], "POST", 2000);
+    let mut text = std::fs::read_to_string(&environment).expect("the environment");
+    text.push_str(&format!("backoff_cap_ms = {}\n", CAP.as_millis()));
+    std::fs::write(&environment, text).expect("the cap is written");
     let served = tasks(&environment, &directory.path().join("state"));
     open(&served, "t1");
     let got = stub.wait("the eighth post", Duration::from_secs(25), |got| {
@@ -394,11 +400,13 @@ fn the_pause_between_two_posts_of_one_event_is_at_most_five_seconds() {
         .map(|pair| pair[1].at.duration_since(pair[0].at))
         .collect();
     assert!(
-        gaps.iter().all(|gap| *gap <= Duration::from_millis(5_500)),
-        "every pause is capped at 5 s: {gaps:?}"
+        gaps.iter()
+            .all(|gap| *gap <= CAP + Duration::from_millis(250)),
+        "every pause is capped at {CAP:?}: {gaps:?}"
     );
     assert!(
-        gaps.iter().any(|gap| *gap >= Duration::from_millis(4_500)),
+        gaps.iter()
+            .any(|gap| *gap >= CAP - Duration::from_millis(10)),
         "the cap was reached: {gaps:?}"
     );
     assert_eq!(named(&stub.accepted()), [pair(OPENED, "t1")], "{got:#?}");

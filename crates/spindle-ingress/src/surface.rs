@@ -1215,22 +1215,28 @@ pub struct Limits {
     pub request_time: Duration,
     /// How long a connection may take to send a request's head, the next one of a keep-alive
     /// connection included, and to complete its TLS handshake; how long a request's body may
-    /// pause between two of its pieces, refused `408` past it, as is a body that takes over the
-    /// listener's `BODY_READ` (10 s) in all; and how long a write of its answer may make no
-    /// progress, as to a client that never reads. A connection slower in any of them is closed or
-    /// refused, so an idle or stalled connection holds a place of [`Limits::connections`] for at
-    /// most this long.
+    /// pause between two of its pieces, refused `408` past it, as is a body that takes over
+    /// [`Limits::body_read`] in all; and how long a write of its answer may make no progress, as
+    /// to a client that never reads. A connection slower in any of them is closed or refused, so
+    /// an idle or stalled connection holds a place of [`Limits::connections`] for at most this
+    /// long.
     pub head_read: Duration,
+    /// How long a request's whole body may take to arrive once its head has; a slower one is
+    /// refused `408` (`story:test-step-headroom`). No flag of `run` sets it: a served run keeps
+    /// the default, the listener's `BODY_READ`.
+    pub body_read: Duration,
 }
 
 impl Limits {
-    /// 512 connections, a head of 64 KiB and 100 headers, 30 s per request and 10 s per head.
+    /// 512 connections, a head of 64 KiB and 100 headers, 30 s per request, 10 s per head and
+    /// 10 s per body.
     pub const DEFAULT: Self = Self {
         connections: 512,
         head_bytes: 64 * 1024,
         headers: 100,
         request_time: Duration::from_secs(30),
         head_read: Duration::from_secs(10),
+        body_read: Duration::from_secs(10),
     };
 }
 

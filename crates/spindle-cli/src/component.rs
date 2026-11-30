@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 use spindle_capability::Environment;
-use spindle_host::{Cause, Clock, Host, HostError, Report, SystemClock, rally};
+use spindle_host::{Cause, Clock, Host, HostError, LinkSettings, Report, SystemClock, rally};
 use spindle_target::{
     ENV_INGRESS_FD, ENV_LISTEN, ENV_LISTEN_FD, ENV_PEER_PREFIX, ENV_SETTING_PREFIX, env_name,
 };
@@ -38,6 +38,8 @@ pub(crate) struct Linking<'a> {
     pub listen: Option<SocketAddr>,
     /// How long the component waits, in all, for its peers to listen and to link to it.
     pub link_within: Duration,
+    /// How long a command waits for what it led to on the peers to settle ([`settle_within`]).
+    pub settle_within: Duration,
     /// Whether and from what the component's external causes are answered.
     pub causes: Causes<'a>,
 }
@@ -201,6 +203,10 @@ fn admit(
     };
     let watched = Arc::clone(signalled);
     host.stop_when(move || watched.load(Ordering::SeqCst) != 0);
+    host.set_link_settings(LinkSettings {
+        settle_within: linking.settle_within,
+        ..LinkSettings::DEFAULT
+    });
     let addresses = peer_addresses(&host, component)?;
     Ok(ControlFlow::Continue(Admitted {
         host,
@@ -516,6 +522,28 @@ fn played(
             }
         }
         std::thread::sleep(POLL);
+    }
+}
+
+/// The setting a component reads its settle bound from (`story:test-step-headroom`).
+const SETTLE_WITHIN_SETTING: &str = "settle_within";
+
+/// How long a command of this component waits for what it led to on its peers to settle, read
+/// from the setting `settle_within` (`SPINDLE_SETTING_SETTLE_WITHIN`) in whole seconds, at least
+/// 1, as the setting `ingress` is read; without it [`spindle_host::SETTLE_WITHIN`], 10 s. A
+/// command that waits longer fails, as a request answered `501` or a tick that ends the run.
+///
+/// # Errors
+/// A value that is not a whole number of seconds, at least 1, naming the variable.
+pub(crate) fn settle_within() -> Result<Duration> {
+    let variable = format!("{ENV_SETTING_PREFIX}{}", env_name(SETTLE_WITHIN_SETTING));
+    let Some(raw) = std::env::var_os(&variable) else {
+        return Ok(spindle_host::SETTLE_WITHIN);
+    };
+    let raw = raw.to_string_lossy();
+    match raw.parse::<u64>() {
+        Ok(seconds) if seconds >= 1 => Ok(Duration::from_secs(seconds)),
+        _ => bail!("{variable}={raw}: the settle bound is a whole number of seconds, at least 1"),
     }
 }
 

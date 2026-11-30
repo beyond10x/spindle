@@ -55,14 +55,43 @@ use crate::admission::{Placements, Refusal};
 const TCP: &str = "tcp";
 /// The largest message either end of a link sends or accepts.
 const MAX_MESSAGE: usize = 16 * 1024 * 1024;
-/// How long one message may take to write.
-const WRITE_WITHIN: Duration = Duration::from_secs(5);
+/// How long one message may take to write where the host is given no other bound: the default
+/// of [`LinkSettings::write_within`].
+pub const WRITE_WITHIN: Duration = Duration::from_secs(5);
 /// How long an accepted connection may take to say `hello`.
 const HELLO_WITHIN: Duration = Duration::from_secs(5);
-/// How long a call waits for what it led to elsewhere to settle.
-const SETTLE_WITHIN: Duration = Duration::from_secs(10);
+/// How long a call waits for what it led to elsewhere to settle where the host is given no other
+/// bound: the default of [`LinkSettings::settle_within`].
+pub const SETTLE_WITHIN: Duration = Duration::from_secs(10);
 /// How often a waiting call reads its links again.
 const SETTLE_POLL: Duration = Duration::from_micros(200);
+
+/// The bounds a one-component host holds its links to ([`Host::component`],
+/// [`Host::set_link_settings`]), each its product default unless given
+/// (`story:test-step-headroom`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkSettings {
+    /// How long a call waits for what it led to on the other components to settle; past it the
+    /// call fails naming each peer that has not settled. [`SETTLE_WITHIN`] by default.
+    pub settle_within: Duration,
+    /// How long one message may take to write to a peer; past it the link is broken.
+    /// [`WRITE_WITHIN`] by default.
+    pub write_within: Duration,
+}
+
+impl LinkSettings {
+    /// [`SETTLE_WITHIN`] and [`WRITE_WITHIN`].
+    pub const DEFAULT: Self = Self {
+        settle_within: SETTLE_WITHIN,
+        write_within: WRITE_WITHIN,
+    };
+}
+
+impl Default for LinkSettings {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
 
 /// Which end of the connection this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +119,8 @@ struct Link {
     ended: bool,
     closed: Option<String>,
     violated: bool,
+    /// How long one message may take to write ([`LinkSettings::write_within`]).
+    write_within: Duration,
 }
 
 impl Link {
@@ -98,6 +129,7 @@ impl Link {
         side: Side,
         peer: Option<String>,
         end_from: Option<String>,
+        write_within: Duration,
     ) -> std::io::Result<Self> {
         stream.set_nodelay(true)?;
         stream.set_nonblocking(true)?;
@@ -114,6 +146,7 @@ impl Link {
             ended: false,
             closed: None,
             violated: false,
+            write_within,
         })
     }
 
@@ -140,7 +173,7 @@ impl Link {
         let written = self
             .stream
             .set_nonblocking(false)
-            .and_then(|()| self.stream.set_write_timeout(Some(WRITE_WITHIN)))
+            .and_then(|()| self.stream.set_write_timeout(Some(self.write_within)))
             .and_then(|()| self.stream.write_all(&bytes));
         let restored = self.stream.set_nonblocking(true);
         if let Err(error) = written.and(restored) {
@@ -358,6 +391,7 @@ pub(super) struct Remote {
     refused: Vec<String>,
     ended: bool,
     stop: Option<Box<dyn Fn() -> bool + Send>>,
+    settings: LinkSettings,
 }
 
 impl Remote {
@@ -533,6 +567,7 @@ impl Host {
             refused: Vec::new(),
             ended: false,
             stop: None,
+            settings: LinkSettings::DEFAULT,
         });
         Ok(host)
     }
@@ -554,6 +589,34 @@ impl Host {
             }
         }
         peers
+    }
+
+    /// The bounds this host holds its links to: [`LinkSettings::DEFAULT`] until
+    /// [`Host::set_link_settings`] gives others, and on a host of every component, which has no
+    /// link.
+    pub fn link_settings(&self) -> LinkSettings {
+        self.remote
+            .as_ref()
+            .map_or(LinkSettings::DEFAULT, |remote| remote.settings)
+    }
+
+    /// Holds this host's links to `settings` from now on, the links already open included. On a
+    /// host of every component, which has no link, it does nothing.
+    pub fn set_link_settings(&mut self, settings: LinkSettings) {
+        let Some(remote) = &mut self.remote else {
+            return;
+        };
+        remote.settings = settings;
+        let links = remote
+            .outgoing
+            .values()
+            .chain(remote.incoming.values().map(|(link, _)| link));
+        for link in links {
+            held(link).write_within = settings.write_within;
+        }
+        for (link, _) in &mut remote.pending {
+            link.write_within = settings.write_within;
+        }
     }
 
     /// Makes a waiting call give up with [`HostError::Stopped`] once `stop` holds.
@@ -623,6 +686,7 @@ impl Host {
             Side::Opened,
             Some(peer.to_owned()),
             remote.end_from.clone(),
+            remote.settings.write_within,
         )
         .map_err(|error| failed(error.to_string()))?;
         link.write(&json!({ "hello": { "from": remote.me, "to": peer } }))
@@ -657,9 +721,13 @@ impl Host {
         loop {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    if let Ok(link) =
-                        Link::new(stream, Side::Accepted, None, remote.end_from.clone())
-                    {
+                    if let Ok(link) = Link::new(
+                        stream,
+                        Side::Accepted,
+                        None,
+                        remote.end_from.clone(),
+                        remote.settings.write_within,
+                    ) {
                         remote.pending.push((link, Instant::now()));
                     }
                 }
@@ -906,7 +974,8 @@ impl Host {
             if remote.stop.as_ref().is_some_and(|stop| stop()) {
                 return Err(HostError::Stopped);
             }
-            if started.elapsed() >= SETTLE_WITHIN {
+            let settle_within = remote.settings.settle_within;
+            if started.elapsed() >= settle_within {
                 let unsettled = target
                     .iter()
                     .filter(|(peer, place)| {
@@ -919,7 +988,7 @@ impl Host {
                     .collect::<Vec<_>>();
                 return Err(HostError::Peer {
                     peer: unsettled.join(", "),
-                    reason: format!("settled nothing it owes within {SETTLE_WITHIN:?}"),
+                    reason: format!("settled nothing it owes within {settle_within:?}"),
                 });
             }
             if !delivered {

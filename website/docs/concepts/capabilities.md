@@ -138,7 +138,7 @@ and expiry hold. A request without one, or with one that does not verify, answer
 anything of it is read and is neither recorded nor counted; one whose claims map to no caller of
 the model answers `403` "not granted". The key set is fetched before listening, and a run that
 cannot fetch it exits 1; it is fetched again every `refresh_seconds`, so a rotated key verifies
-without a restart. On such a run only `/__spindle/live`, `/__spindle/ready` and
+without a restart. One fetch may take `fetch_seconds`, 10 by default, 1 to 60. On such a run only `/__spindle/live`, `/__spindle/ready` and
 `/__spindle/seed`, and the aliases `/livez` and `/readyz`, answer without a token; every other
 route under `/__spindle/` needs a token
 whose claims map to a caller of the model and answers any other `403`. The console routes are

@@ -12,7 +12,6 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ess_compiler::EssIr;
@@ -55,16 +54,14 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// `ess/` compiled once per test process: a walk opens two or three targets per seed, and compiling
-/// the specification for each one was most of a walk's time.
+/// `ess/` compiled, once per case: the case hands it to every target it opens. A walk opens two
+/// or three targets per seed, and compiling the specification for each one was most of a walk's
+/// time. The case loads it itself, not an in-process global: under nextest each case is a
+/// process of its own (`story:test-step-headroom`).
 fn ir() -> EssIr {
-    static IR: OnceLock<EssIr> = OnceLock::new();
-    IR.get_or_init(|| {
-        spindle_spec::load(&root().join("ess"))
-            .expect("ess/ loads")
-            .ir
-    })
-    .clone()
+    spindle_spec::load(&root().join("ess"))
+        .expect("ess/ loads")
+        .ir
 }
 
 fn laptop() -> Environment {
@@ -494,8 +491,7 @@ struct Walked {
     reached: BTreeSet<String>,
 }
 
-fn explore(target: &dyn Fn() -> Box<dyn ConformanceTarget>) -> Walked {
-    let model = ir();
+fn explore(model: &EssIr, target: &dyn Fn() -> Box<dyn ConformanceTarget>) -> Walked {
     let mut reached = BTreeSet::new();
     for seed in 0..SEEDS {
         let steps = walk(seed);
@@ -519,8 +515,8 @@ fn explore(target: &dyn Fn() -> Box<dyn ConformanceTarget>) -> Walked {
             .zip(&once)
             .position(|(one, two)| one != two)
         {
-            let shrunk = shrink(&model, target, &steps, at);
-            let (index, expected, actual) = first_disagreement(&model, target, &shrunk)
+            let shrunk = shrink(model, target, &steps, at);
+            let (index, expected, actual) = first_disagreement(model, target, &shrunk)
                 .expect("the shrunk sequence still disagrees");
             return Walked {
                 disagreement: Some(format!(
@@ -545,8 +541,8 @@ fn explore(target: &dyn Fn() -> Box<dyn ConformanceTarget>) -> Walked {
 }
 
 /// Every outcome `ess/` declares, as `<command>/<outcome>`.
-fn declared() -> BTreeSet<String> {
-    let model = serde_json::to_value(ir()).expect("the IR is JSON");
+fn declared(model: &EssIr) -> BTreeSet<String> {
+    let model = serde_json::to_value(model).expect("the IR is JSON");
     model["commands"]
         .as_object()
         .expect("commands by name")
@@ -564,17 +560,18 @@ fn declared() -> BTreeSet<String> {
         .collect()
 }
 
-fn host() -> Box<dyn ConformanceTarget> {
-    Box::new(HostTarget::new(ir(), laptop()))
+fn host(model: &EssIr) -> Box<dyn ConformanceTarget> {
+    Box::new(HostTarget::new(model.clone(), laptop()))
 }
 
 #[test]
 fn a_seeded_walk_over_spindles_own_specification_agrees_with_ess_interpreter() {
-    let walked = explore(&host);
+    let model = ir();
+    let walked = explore(&model, &|| host(&model));
     if let Some(disagreement) = walked.disagreement {
         panic!("{disagreement}");
     }
-    let unreached = declared()
+    let unreached = declared(&model)
         .difference(&walked.reached)
         .cloned()
         .collect::<Vec<_>>();
@@ -631,7 +628,8 @@ fn no_op_breaks(target: &dyn Fn() -> Box<dyn ConformanceTarget>) -> (Option<Stri
 
 #[test]
 fn a_command_answered_already_ended_changes_nothing() {
-    let (broken, compared) = no_op_breaks(&host);
+    let model = ir();
+    let (broken, compared) = no_op_breaks(&|| host(&model));
     if let Some(broken) = broken {
         panic!("{broken}");
     }
@@ -664,10 +662,10 @@ struct Planted {
     odd: bool,
 }
 
-fn planted(defect: Defect) -> Box<dyn ConformanceTarget> {
+fn planted(model: &EssIr, defect: Defect) -> Box<dyn ConformanceTarget> {
     let odd = matches!(defect, Defect::Unstable) && OPENED.fetch_add(1, Ordering::Relaxed) % 2 == 1;
     Box::new(Planted {
-        target: HostTarget::new(ir(), laptop()),
+        target: HostTarget::new(model.clone(), laptop()),
         defect,
         after_no_op: Cell::new(false),
         odd,
@@ -741,7 +739,8 @@ impl ConformanceTarget for Planted {
 
 #[test]
 fn the_walk_catches_views_that_publish_one_row() {
-    let walked = explore(&|| planted(Defect::FirstRowOnly));
+    let model = ir();
+    let walked = explore(&model, &|| planted(&model, Defect::FirstRowOnly));
     let disagreement = walked
         .disagreement
         .expect("a target whose views publish one row disagrees with ESS's interpreter");
@@ -751,7 +750,8 @@ fn the_walk_catches_views_that_publish_one_row() {
 
 #[test]
 fn the_walk_catches_an_answer_that_depends_on_more_than_the_sequence() {
-    let walked = explore(&|| planted(Defect::Unstable));
+    let model = ir();
+    let walked = explore(&model, &|| planted(&model, Defect::Unstable));
     let disagreement = walked
         .disagreement
         .expect("a target that answers one sequence two ways is caught");
@@ -764,7 +764,8 @@ fn the_walk_catches_an_answer_that_depends_on_more_than_the_sequence() {
 
 #[test]
 fn the_relation_catches_a_no_op_that_leaves_a_trace() {
-    let (broken, _) = no_op_breaks(&|| planted(Defect::TraceOfNoOp));
+    let model = ir();
+    let (broken, _) = no_op_breaks(&|| planted(&model, Defect::TraceOfNoOp));
     let broken = broken.expect("a no-op that changes the next answer breaks the relation");
     assert!(broken.contains("seed "), "{broken}");
     println!("{}", broken.lines().next().unwrap_or_default());

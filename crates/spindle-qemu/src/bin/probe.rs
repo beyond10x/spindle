@@ -10,9 +10,6 @@ use clap::{Parser, Subcommand};
 /// How long one side of an exchange waits for the other before it fails.
 const EXCHANGE: Duration = Duration::from_secs(30);
 
-/// How long the serving side waits for the caller to acknowledge its reply.
-const LINGER: Duration = Duration::from_secs(5);
-
 #[derive(Debug, Parser)]
 #[command(name = "spindle-qemu-probe", about = "Probe a spindle microVM guest")]
 struct Cli {
@@ -26,6 +23,9 @@ enum Probe {
     Serve {
         /// The address to listen on.
         listen: SocketAddr,
+        /// How many seconds to wait for the caller to acknowledge the reply.
+        #[arg(long, value_name = "SECONDS", default_value_t = 5)]
+        linger: u64,
     },
     /// Connect (retrying), send a line, print `reply: <answer>`.
     Call {
@@ -36,6 +36,9 @@ enum Probe {
         /// Give up connecting after this many seconds.
         #[arg(long, default_value_t = 60)]
         within: u64,
+        /// How many seconds to wait for the server to acknowledge this side's end of stream.
+        #[arg(long, value_name = "SECONDS", default_value_t = 5)]
+        linger: u64,
     },
     /// Print `cpus=<n>`, `mem_total_kib=<n>` and the launch plan's `instance=<id>`.
     Facts,
@@ -60,12 +63,18 @@ enum Probe {
 
 fn main() -> ExitCode {
     match Cli::parse().command {
-        Probe::Serve { listen } => report(serve(listen)),
+        Probe::Serve { listen, linger } => report(serve(listen, Duration::from_secs(linger))),
         Probe::Call {
             address,
             message,
             within,
-        } => report(call(address, &message, Duration::from_secs(within))),
+            linger,
+        } => report(call(
+            address,
+            &message,
+            Duration::from_secs(within),
+            Duration::from_secs(linger),
+        )),
         Probe::Facts => report(facts()),
         Probe::Telemetry { frames, within } => {
             report(telemetry(frames, Duration::from_secs(within)))
@@ -92,7 +101,7 @@ fn report(result: Result<(), String>) -> ExitCode {
     }
 }
 
-fn serve(listen: SocketAddr) -> Result<(), String> {
+fn serve(listen: SocketAddr, linger: Duration) -> Result<(), String> {
     let listener = TcpListener::bind(listen).map_err(|error| format!("bind {listen}: {error}"))?;
     println!("listening {listen}");
     let (stream, peer) = listener
@@ -110,10 +119,10 @@ fn serve(listen: SocketAddr) -> Result<(), String> {
         .shutdown(Shutdown::Write)
         .map_err(|error| format!("shutdown: {error}"))?;
     // The guest powers off once this probe exits, so the reply must reach the caller first: wait
-    // until the caller has acknowledged every byte of it, at most `LINGER`, and fail naming the
+    // until the caller has acknowledged every byte of it, at most `linger`, and fail naming the
     // caller if it has not. Do not wait for the caller to close its own side: the caller's guest
     // powers off once it has the reply, and nothing sends that close again if it is lost.
-    let deadline = Instant::now() + LINGER;
+    let deadline = Instant::now() + linger;
     loop {
         let unacknowledged = unacknowledged(&stream)?;
         if unacknowledged == 0 {
@@ -121,7 +130,7 @@ fn serve(listen: SocketAddr) -> Result<(), String> {
         }
         if Instant::now() >= deadline {
             return Err(format!(
-                "{unacknowledged} bytes of the reply to {peer} not acknowledged within {LINGER:?}"
+                "{unacknowledged} bytes of the reply to {peer} not acknowledged within {linger:?}"
             ));
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -152,7 +161,12 @@ fn unacknowledged(_stream: &TcpStream) -> Result<usize, String> {
     Err("the unacknowledged bytes of a connection are read on Linux only".to_owned())
 }
 
-fn call(address: SocketAddr, message: &str, within: Duration) -> Result<(), String> {
+fn call(
+    address: SocketAddr,
+    message: &str,
+    within: Duration,
+    linger: Duration,
+) -> Result<(), String> {
     let deadline = Instant::now() + within;
     let stream = loop {
         match TcpStream::connect_timeout(&address, Duration::from_secs(1)) {
@@ -179,7 +193,7 @@ fn call(address: SocketAddr, message: &str, within: Duration) -> Result<(), Stri
     // to the server's end of stream, send this side's, and wait until the server acknowledges
     // it: that segment carries the acknowledgement of the reply. The reply is in hand, so how
     // the close ended is printed and the call ends OK either way.
-    match end_exchange(&stream, reader) {
+    match end_exchange(&stream, reader, linger) {
         Ok(()) => println!("end of stream acknowledged"),
         Err(reason) => println!("end of stream not acknowledged: {reason}"),
     }
@@ -187,8 +201,12 @@ fn call(address: SocketAddr, message: &str, within: Duration) -> Result<(), Stri
 }
 
 /// Reads `reader` to the server's end of stream, shuts down this side's write side and waits,
-/// at most `LINGER`, until the server has acknowledged this side's end of stream.
-fn end_exchange(stream: &TcpStream, mut reader: BufReader<&TcpStream>) -> Result<(), String> {
+/// at most `linger`, until the server has acknowledged this side's end of stream.
+fn end_exchange(
+    stream: &TcpStream,
+    mut reader: BufReader<&TcpStream>,
+    linger: Duration,
+) -> Result<(), String> {
     let deadline = Instant::now() + EXCHANGE;
     let late = || format!("the server's end of stream did not arrive within {EXCHANGE:?}");
     let mut buffer = [0; 512];
@@ -213,10 +231,10 @@ fn end_exchange(stream: &TcpStream, mut reader: BufReader<&TcpStream>) -> Result
     stream
         .shutdown(Shutdown::Write)
         .map_err(|error| format!("shutdown: {error}"))?;
-    match close_acknowledged(|| unacknowledged(stream), LINGER)? {
+    match close_acknowledged(|| unacknowledged(stream), linger)? {
         Wait::Acknowledged => Ok(()),
         Wait::Unacknowledged(bytes) => Err(format!(
-            "the acknowledgement did not arrive within {LINGER:?}, {bytes} bytes unacknowledged"
+            "the acknowledgement did not arrive within {linger:?}, {bytes} bytes unacknowledged"
         )),
     }
 }

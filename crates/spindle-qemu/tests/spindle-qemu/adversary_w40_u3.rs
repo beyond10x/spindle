@@ -44,11 +44,13 @@ impl Drop for Serving {
 }
 
 impl Serving {
-    fn start() -> Self {
+    /// A serving probe started with `flags` after its address.
+    fn start(flags: &[&str]) -> Self {
         let port = free_port();
         let address = format!("127.0.0.1:{port}");
         let mut child = Command::new(probe_binary())
             .args(["serve", &address])
+            .args(flags)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -142,12 +144,13 @@ fn send_line(stream: &TcpStream) -> usize {
 
 #[test]
 fn a_serving_probe_does_not_report_success_for_a_reply_never_acknowledged() {
-    let mut probe = Serving::start();
+    // A linger of 1 s, not the default 5 s, keeps the case short (`story:test-step-headroom`).
+    let mut probe = Serving::start(&["--linger", "1"]);
     let caller = caller_with_a_small_window(probe.port);
     let reply = send_line(&caller);
 
     // The caller reads nothing for longer than the probe lingers.
-    let status = probe.exit_within(Duration::from_secs(7));
+    let status = probe.exit_within(Duration::from_secs(3));
     let held = received(&caller);
     assert!(
         held < reply,
@@ -167,7 +170,7 @@ fn a_serving_probe_does_not_report_success_for_a_reply_never_acknowledged() {
 
 #[test]
 fn a_serving_probe_runs_until_its_reply_is_acknowledged() {
-    let mut probe = Serving::start();
+    let mut probe = Serving::start(&[]);
     let caller = caller_with_a_small_window(probe.port);
     let reply = send_line(&caller);
 

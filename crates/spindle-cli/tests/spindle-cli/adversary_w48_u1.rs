@@ -31,10 +31,10 @@ const _: () = assert!(
     "the slow case waits on the slow desk and at most three start bounds, below the kill"
 );
 
-const RELAY: &str = "crates/spindle-cli/tests/fixtures/adversary-w48-u1-relay";
+pub(super) const RELAY: &str = "crates/spindle-cli/tests/fixtures/adversary-w48-u1-relay";
 const PROCESSES: &str = "examples/environments/laptop-processes.toml";
 const CAPABILITY: &str = "external.relay.approval.Ask.approved";
-const TOKEN: &str = "adversary-w48-u1-token";
+pub(super) const TOKEN: &str = "adversary-w48-u1-token";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -45,13 +45,13 @@ fn root() -> PathBuf {
 
 /// A stub approval desk on `127.0.0.1:0`: each request's body is recorded, and it is answered
 /// `200 {"holds": true}`, the first one after `first_after`; with `silent`, never.
-struct Desk {
+pub(super) struct Desk {
     address: SocketAddr,
     received: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Desk {
-    fn start(first_after: Duration, silent: bool) -> Self {
+    pub(super) fn start(first_after: Duration, silent: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("the desk binds");
         let address = listener.local_addr().expect("the desk has an address");
         let received = Arc::new(Mutex::new(Vec::new()));
@@ -70,11 +70,11 @@ impl Desk {
         Self { address, received }
     }
 
-    fn url(&self) -> String {
+    pub(super) fn url(&self) -> String {
         format!("http://{}/decide", self.address)
     }
 
-    fn received(&self) -> Vec<Value> {
+    pub(super) fn received(&self) -> Vec<Value> {
         self.received.lock().expect("the desk's record").clone()
     }
 }
@@ -130,7 +130,12 @@ fn answer(stream: TcpStream, recorded: &Mutex<Vec<Value>>, delay: Option<Duratio
 
 /// `relay.front.Kick` with `kick_id` sent to `address` (`Host` its own address, the token where
 /// given): the status and the JSON body, or 0 and `null` where no answer came within `within`.
-fn kick(address: SocketAddr, token: Option<&str>, kick_id: &str, within: Duration) -> (u16, Value) {
+pub(super) fn kick(
+    address: SocketAddr,
+    token: Option<&str>,
+    kick_id: &str,
+    within: Duration,
+) -> (u16, Value) {
     let ir = spindle_spec::load(&root().join(RELAY))
         .expect("the fixture compiles")
         .ir;
@@ -181,7 +186,7 @@ fn kick(address: SocketAddr, token: Option<&str>, kick_id: &str, within: Duratio
 
 /// A running `b10x-spindle`, killed and reaped when dropped; its stdout lines arrive on `lines`,
 /// its stdout and stderr are collected by threads.
-struct Guard {
+pub(super) struct Guard {
     child: Child,
     lines: mpsc::Receiver<String>,
     stdout: Arc<Mutex<String>>,
@@ -197,7 +202,7 @@ impl Drop for Guard {
 
 impl Guard {
     /// The next stdout line, which must come within `within`.
-    fn line(&self, within: Duration) -> Value {
+    pub(super) fn line(&self, within: Duration) -> Value {
         let line = self.lines.recv_timeout(within).unwrap_or_else(|error| {
             panic!(
                 "no line within {within:?} ({error}); stdout:\n{}\nstderr:\n{}",
@@ -209,7 +214,7 @@ impl Guard {
     }
 
     /// Stdout lines until one whose `ran` is `command`, within `within`; that line.
-    fn ran(&self, command: &str, within: Duration) -> Value {
+    pub(super) fn ran(&self, command: &str, within: Duration) -> Value {
         let deadline = Instant::now() + within;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -220,14 +225,14 @@ impl Guard {
         }
     }
 
-    fn err(&self) -> String {
+    pub(super) fn err(&self) -> String {
         self.stderr
             .lock()
             .map(|text| text.clone())
             .unwrap_or_default()
     }
 
-    fn out(&self) -> String {
+    pub(super) fn out(&self) -> String {
         self.stdout
             .lock()
             .map(|text| text.clone())
@@ -235,7 +240,7 @@ impl Guard {
     }
 
     /// The exit code where the process has ended, `None` while it runs.
-    fn exited(&mut self) -> Option<Option<i32>> {
+    pub(super) fn exited(&mut self) -> Option<Option<i32>> {
         self.child
             .try_wait()
             .expect("observable")
@@ -310,7 +315,7 @@ fn free_port() -> SocketAddr {
 
 /// `laptop-processes.toml` with `channel` bound to `channel` and `probe`'s cause bound to the
 /// call at `url` with `timeout_ms`, written to `name` in `directory`; its path.
-fn document(
+pub(super) fn document(
     directory: &tempfile::TempDir,
     name: &str,
     channel: &str,
@@ -342,6 +347,15 @@ fn document(
 /// The split pair on `environment`: `probe` listening at a port of its own, and `front` linked
 /// to it, serving its ingress at the address returned; both have printed their `listening` line.
 fn split_pair(environment: &str) -> (Guard, Guard, SocketAddr) {
+    split_pair_with(environment, &[])
+}
+
+/// [`split_pair`], `front` started with `settings` (`SPINDLE_SETTING_<NAME>`, value) besides its
+/// own.
+pub(super) fn split_pair_with(
+    environment: &str,
+    settings: &[(&str, &str)],
+) -> (Guard, Guard, SocketAddr) {
     let probe_address = free_port();
     let ingress = free_port();
     let probe = start(spindle(
@@ -357,15 +371,21 @@ fn split_pair(environment: &str) -> (Guard, Guard, SocketAddr) {
         "probe listens: {line}; stderr:\n{}",
         probe.err()
     );
+    let mut variables = vec![
+        ("SPINDLE_COMPONENT", "front".to_owned()),
+        ("SPINDLE_LISTEN", "127.0.0.1:0".to_owned()),
+        ("SPINDLE_PEER_PROBE", probe_address.to_string()),
+        ("SPINDLE_SETTING_INGRESS", ingress.to_string()),
+        ("SPINDLE_SETTING_INGRESS_TOKEN", TOKEN.to_owned()),
+    ];
+    variables.extend(
+        settings
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned())),
+    );
     let front = start(spindle(
         &["run", RELAY, "--environment", environment],
-        &[
-            ("SPINDLE_COMPONENT", "front".to_owned()),
-            ("SPINDLE_LISTEN", "127.0.0.1:0".to_owned()),
-            ("SPINDLE_PEER_PROBE", probe_address.to_string()),
-            ("SPINDLE_SETTING_INGRESS", ingress.to_string()),
-            ("SPINDLE_SETTING_INGRESS_TOKEN", TOKEN.to_owned()),
-        ],
+        &variables,
     ));
     let line = front.line(START_WITHIN);
     assert!(
@@ -429,30 +449,41 @@ fn a_cause_reached_through_a_link_is_asked_of_its_call() {
     assert_eq!(received[0]["capability"], CAPABILITY, "{received:?}");
 }
 
+/// `front`'s settle bound in [`a_call_slower_than_a_peers_settle_fails_only_that_request`], the
+/// setting `settle_within` in seconds, where the product default is 10 s
+/// (`story:test-step-headroom`, D2).
+const SETTLE: Duration = Duration::from_secs(1);
+/// How long the slow desk holds its first answer there: past [`SETTLE`], below the call's
+/// `timeout_ms`.
+const SLOW_CALL: Duration = Duration::from_millis(1500);
+
 /// D5, as the `run` help words it: "a peer waits at most 10 s for what its command led to here:
-/// a peer that waits longer fails its request". The desk holds its first answer 12 s
-/// (`timeout_ms` 20000): `front`'s first `Kick` is answered `501` after about 10 s, while
-/// `probe` runs `Ask` `approved` once the desk answers. Failing one request is all it does: both
-/// processes still run, and a second `Kick`, the desk now prompt, is answered `2xx`.
+/// a peer that waits longer fails its request". `front` runs with the setting `settle_within`
+/// at [`SETTLE`], and the desk holds its first answer [`SLOW_CALL`], past it (`timeout_ms`
+/// 20000): `front`'s first `Kick` is answered `501` after about [`SETTLE`], while `probe` runs
+/// `Ask` `approved` once the desk answers. Failing one request is all it does: both processes
+/// still run, and a second `Kick`, the desk now prompt, is answered `2xx`.
 #[test]
 fn a_call_slower_than_a_peers_settle_fails_only_that_request() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
-    let desk = Desk::start(SLOW, false);
+    let desk = Desk::start(SLOW_CALL, false);
     let environment = document(&dir, "split.toml", "tcp", &desk.url(), 20_000);
-    let (mut front, mut probe, ingress) = split_pair(&environment);
+    let settle = SETTLE.as_secs().to_string();
+    let (mut front, mut probe, ingress) =
+        split_pair_with(&environment, &[("SPINDLE_SETTING_SETTLE_WITHIN", &settle)]);
     let asked = Instant::now();
-    let (status, body) = kick(ingress, Some(TOKEN), "k1", SLOW + START_WITHIN);
+    let (status, body) = kick(ingress, Some(TOKEN), "k1", SLOW_CALL + START_WITHIN);
     let waited = asked.elapsed();
     assert_eq!(
         status,
         501,
-        "front fails the request it waited on past 10 s ({waited:?}): {body}; front:\n{}",
+        "front fails the request it waited on past {SETTLE:?} ({waited:?}): {body}; front:\n{}",
         front.err()
     );
-    let ran = probe.ran("relay.approval.Ask", SLOW + START_WITHIN);
+    let ran = probe.ran("relay.approval.Ask", SLOW_CALL + START_WITHIN);
     assert_eq!(ran["outcome"], "approved", "{ran}; probe:\n{}", probe.err());
     // Let a late settlement reach front before asking again.
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(200));
     assert_eq!(
         (front.exited(), probe.exited()),
         (None, None),

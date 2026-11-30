@@ -17,11 +17,12 @@
 //! One lane per component and call reads the component's committed events through a reading
 //! handle of its own ([`spindle_kernel::Reading::events_placed_after`]), on a thread of its
 //! own, and posts those bound to its call in order. A post that fails, or that is answered
-//! anything but `2xx`, is sent again after a pause that doubles from [`FIRST_PAUSE`] up to
-//! [`BACKOFF_CAP`], without end, and the lane's later events wait for it. A stopped lane
-//! leaves after the post under way, at most the call's `timeout_ms`, and gives up a read that
-//! waits for the store's feed ([`spindle_kernel::Reading::events_placed_after_unless_stopped`]).
-//! Once every bound event of a write was answered `2xx`, the
+//! anything but `2xx`, is sent again after a pause that doubles from [`FIRST_PAUSE`] up to the
+//! call's `backoff_cap_ms` (5 s unless the table names one), without end, and the lane's later
+//! events wait for it. A stopped lane leaves after the post under way, at most the call's
+//! `timeout_ms`, and gives up a read that waits for the store's feed
+//! ([`spindle_kernel::Reading::events_placed_after_unless_stopped`]). Once every bound event of a
+//! write was answered `2xx`, the
 //! write's position is the lane's cursor: the lane hands it to the run's
 //! thread, which saves it in the component's own log ([`spindle_kernel::Store::egress_posted`],
 //! a reserved `spindle:log` stream that is no published event) between two exchanges, and once
@@ -60,9 +61,6 @@ pub(crate) const FORMAT: &str = "spindle-egress/2";
 
 /// The pause before a failed post is sent again the first time.
 const FIRST_PAUSE: Duration = Duration::from_millis(100);
-
-/// The longest pause between two posts of the same event.
-const BACKOFF_CAP: Duration = Duration::from_secs(5);
 
 /// How long a lane that read no new event waits before it reads again.
 const IDLE: Duration = Duration::from_millis(100);
@@ -595,7 +593,7 @@ impl Delivery {
             if !self.wait(pause) {
                 return false;
             }
-            pause = (pause * 2).min(BACKOFF_CAP);
+            pause = (pause * 2).min(self.sent.backoff_cap());
         }
     }
 

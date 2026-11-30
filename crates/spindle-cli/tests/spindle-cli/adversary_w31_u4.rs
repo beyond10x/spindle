@@ -771,8 +771,10 @@ fn a_key_set_too_large_too_slow_or_without_a_usable_key_stops_the_run() {
     );
     stopped.line_with(&[&unusable.url()]);
 
+    // The fetch bound at 1 s, where a mapping that names none keeps 10 s
+    // (`story:test-step-headroom`).
     let silent = Jwks::serving(Answering::Silent);
-    let mapping = Mapping::new(&silent.url(), PLAIN);
+    let mapping = Mapping::new(&silent.url(), &format!("{PLAIN}\nfetch_seconds = 1"));
     let started = Instant::now();
     let stopped = stops(&["--caller-token", &mapping.path]);
     assert_eq!(
@@ -780,7 +782,7 @@ fn a_key_set_too_large_too_slow_or_without_a_usable_key_stops_the_run() {
         Some(1),
         "a key set that never answers: {stopped:?}"
     );
-    stopped.line_with(&[&silent.url()]);
+    stopped.line_with(&[&silent.url(), "did not answer within 1 s"]);
     assert!(
         started.elapsed() < Duration::from_secs(40),
         "the fetch is bounded: {:?}",

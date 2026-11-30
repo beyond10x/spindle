@@ -756,14 +756,16 @@ fn a_body_arriving_steadily_is_not_refused_as_stalled() {
 /// A client still sending its body after its `408` does not hold its place: hyper gives up the
 /// rest of the body and closes the connection once the `408` is written. With a cap of 1, a head
 /// read time of 1 s and a client trickling 10 bytes every 50 ms into a body of 100,000 bytes,
-/// never pausing, the `408` comes at the whole-body bound of 10 s, and a second client is
-/// answered within 12.5 s.
+/// never pausing, the `408` comes at the whole-body bound, and a second client is answered
+/// within that bound and 1.5 s. The whole-body bound is 10 s in a served run; here it is
+/// [`Limits::body_read`] at 1 s (`story:test-step-headroom`).
 // Coordinator, round 3, decision 1: only a pause past head_read or 10 s in all refuses a body.
 #[test]
 fn a_client_still_sending_its_body_after_the_408_does_not_hold_the_cap() {
     let limits = Limits {
         connections: 1,
         head_read: Duration::from_secs(1),
+        body_read: Duration::from_secs(1),
         ..Limits::DEFAULT
     };
     let (surface, method, path) = desk(limits);
@@ -800,7 +802,7 @@ fn a_client_still_sending_its_body_after_the_408_does_not_hold_the_cap() {
         "a client trickling its body past its 408 held the only place for {took:?}"
     );
     assert!(
-        took < Duration::from_millis(12_500),
+        took < limits.body_read + Duration::from_millis(1500),
         "the client behind a trickling body waited {took:?}"
     );
     assert!(
@@ -1300,14 +1302,17 @@ fn tiny_chunks_sent_after_the_411_do_not_hold_the_cap() {
     );
 }
 
-/// At a head read time over `BODY_READ` the pause bound never fires first: a body that pauses
-/// is refused `408` at 10 s in all, between 9.5 s and 11.5 s after its head, and its place is
-/// then free (cap 1, head read time 12 s). Takes about 10 s.
+/// At a head read time over the whole-body bound the pause bound never fires first: a body that
+/// pauses is refused `408` at the whole-body bound, and its place is then free. The bounds of a
+/// served run are 10 s for the body, under a head read time of 12 s; here they run at 1 s, under
+/// a head read time of 2 s (`story:test-step-headroom`): the `408` comes between 0.95 s and
+/// 1.9 s after the head, before the pause bound could. Takes about 1 s.
 #[test]
 fn at_a_head_read_time_over_ten_seconds_a_paused_body_is_refused_at_ten_seconds() {
     let limits = Limits {
         connections: 1,
-        head_read: Duration::from_secs(12),
+        head_read: Duration::from_secs(2),
+        body_read: Duration::from_secs(1),
         ..Limits::DEFAULT
     };
     let (surface, method, path) = desk(limits);
@@ -1325,11 +1330,11 @@ fn at_a_head_read_time_over_ten_seconds_a_paused_body_is_refused_at_ten_seconds(
     assert_eq!(
         answered.as_ref().map(|(status, _)| *status),
         Some(408),
-        "a body paused at a head read time of 12 s: {answered:?} after {took:?}"
+        "a body paused at a head read time of 2 s: {answered:?} after {took:?}"
     );
     assert!(
-        took >= Duration::from_millis(9500) && took <= Duration::from_millis(11_500),
-        "the 408 came {took:?} after the head (BODY_READ 10 s, head read time 12 s)"
+        took >= Duration::from_millis(950) && took <= Duration::from_millis(1900),
+        "the 408 came {took:?} after the head (body read 1 s, head read time 2 s)"
     );
     let mut waiting = connect(address);
     waiting
