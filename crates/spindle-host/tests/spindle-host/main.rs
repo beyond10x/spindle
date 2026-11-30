@@ -4,6 +4,59 @@
 //!
 //! `wasm` and `adversary_wasm` compile only for `wasm32-unknown-unknown`; every other module
 //! only for native targets, so `--test spindle-host` runs the wasm cases there alone.
+//!
+//! On native targets the binary counts the allocations of each thread ([`allocations`]): one
+//! increment of a thread-local per allocation, which `figures` reads for the runtime figures.
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod counting {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    struct Counting;
+
+    thread_local! {
+        static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    // SAFETY: every call is forwarded to the system allocator unchanged; the thread-local counter
+    // is const-initialised and has no destructor, so touching it never allocates.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            ALLOCATIONS.with(|count| count.set(count.get() + 1));
+            // SAFETY: the caller's contract is passed on unchanged.
+            unsafe { System.alloc(layout) }
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            ALLOCATIONS.with(|count| count.set(count.get() + 1));
+            // SAFETY: the caller's contract is passed on unchanged.
+            unsafe { System.alloc_zeroed(layout) }
+        }
+
+        unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+            // SAFETY: the caller's contract is passed on unchanged.
+            unsafe { System.dealloc(pointer, layout) }
+        }
+
+        unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+            ALLOCATIONS.with(|count| count.set(count.get() + 1));
+            // SAFETY: the caller's contract is passed on unchanged.
+            unsafe { System.realloc(pointer, layout, size) }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: Counting = Counting;
+
+    /// The allocations this thread made since it started, a reallocation counted as one.
+    pub(crate) fn allocations() -> u64 {
+        ALLOCATIONS.with(Cell::get)
+    }
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) use counting::allocations;
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod admission_durations;
@@ -88,6 +141,8 @@ mod dead_letters;
 mod event_caller;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod events_range;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod figures;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod filter_through;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]

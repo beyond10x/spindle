@@ -1,0 +1,57 @@
+{
+  "figures": [
+    {
+      "id": "runtime.rally.commands",
+      "value": 87
+    },
+    {
+      "id": "runtime.rally.store_rows",
+      "value": 87
+    },
+    {
+      "id": "runtime.rally.store_bytes",
+      "value": 21752
+    },
+    {
+      "id": "runtime.rally.host_turns",
+      "value": 21
+    },
+    {
+      "id": "runtime.rally.envelopes",
+      "value": 66
+    },
+    {
+      "id": "runtime.rally.envelope_bytes",
+      "value": 18573
+    },
+    {
+      "id": "runtime.rally.allocations",
+      "value": 123010
+    },
+    {
+      "id": "runtime.notes.commands",
+      "value": 12
+    },
+    {
+      "id": "runtime.notes.store_rows",
+      "value": 12
+    },
+    {
+      "id": "runtime.notes.store_bytes",
+      "value": 1291
+    },
+    {
+      "id": "runtime.notes.host_turns",
+      "value": 6
+    },
+    {
+      "id": "runtime.notes.allocations",
+      "value": 1477
+    },
+    {
+      "id": "runtime.bulk_write.log_calls",
+      "value": 3
+    }
+  ],
+  "lane": "runtime"
+}
