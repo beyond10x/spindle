@@ -2153,6 +2153,23 @@ kpi_gates_publication() {
         printf '%s\n' "$k_facts" | grep -Fqx "if $k_name 1" ||
             { echo "the $k_name job's if is not a guard of an accepted form"; return 1; }
     done
+    # A kpi job, or any step of it, that may fail reports success to needs.kpi.result, so the four
+    # jobs above would run on a red check; a quoted, escaped or flow-style key could spell that
+    # unseen, so every key must be a plain word.
+    ! kjob "$1" kpi | grep -v '^ *#' | grep -q 'continue-on-error' ||
+        { echo "the kpi job or one of its steps carries continue-on-error"; return 1; }
+    k_odd=$(printf '%s\n' "$k_facts" | grep -E '^(quoted-key|merge-key|explicit-key|continued|job-shape|spelled-key|flow-mapping) ' | tr '\n' ';')
+    [ -z "$k_odd" ] || { echo "a key is quoted, merged, explicit, not a plain word or in flow style: $k_odd"; return 1; }
+}
+# The kpi job's env, exactly: every value a step reads comes from the job it describes, so no case
+# that sets these itself can pass a copy that binds one otherwise.
+kpi_env() {
+    kjob "$1" kpi | awk '/^    env:$/ { on = 1; next } on && /^      / { print; next } on { exit }' >"$kpi/env"
+    printf '%s\n' "      VERSION: \${{ needs.provenance.outputs.version }}" "      TAG: \${{ needs.provenance.outputs.tag }}" \
+        "      COMMIT: \${{ needs.provenance.outputs.commit }}" "      IMAGE_RAN: \${{ needs.image.result == 'success' }}" \
+        "      BASELINE_FROM_MAIN: \${{ github.event_name == 'workflow_dispatch' && inputs.baseline_from_main }}" >"$kpi/env-want"
+    cmp -s "$kpi/env" "$kpi/env-want" ||
+        { echo "the kpi job's env is not the provenance outputs, the image job's success and the backfill input: $(tr '\n' ';' <"$kpi/env")"; return 1; }
 }
 
 # adversary_kpi_needs_build_image_ui: the kpi job waits for the jobs whose output it measures.
@@ -2231,6 +2248,7 @@ kpi_record_run() {
         { echo "the record step fails with IMAGE_RAN=$2: $(cat "$kpi/r/out")"; return 1; }
 }
 kpi_records() {
+    kpi_env "$1" || return 1
     ! kjob "$1" kpi | grep -Eq -- '--bytes-of[^#]*\.tar\.gz' || { echo "the kpi job measures an archive with --bytes-of"; return 1; }
     for k_dir in dist ui-dist ui-panel image-size; do
         kjob "$1" kpi | grep -Fqx "          path: \${{ runner.temp }}/kpi/$k_dir" ||
@@ -2324,7 +2342,25 @@ kpi_check_wants() {
 check --job release-image --lane artefact --against 0.42.0 | baseline of $1"
     [ "$(cat "$kpi/c-log")" = "$k_want" ]
 }
+# A second repository where the tag's HEAD^ is one commit past the release before, as on a real
+# tag run: 0.43.0, then a commit of main, then 0.44.0. describe must still answer 0.43.0, never
+# a describe name of HEAD^.
+kd=$kpi/git-distance
+mkdir -p "$kd/kpi/baseline" "$kd/target/debug"
+kdgit() {
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$kd" -c user.name=adversary \
+        -c user.email=adversary@example.invalid -c commit.gpgsign=false -c tag.gpgsign=false "$@" >/dev/null 2>&1
+}
+kdgit init -q -b main
+printf 'of 0.43.0\n' >"$kd/kpi/baseline/artefact.json"
+kdgit add kpi && kdgit commit -q -m 0.43.0 && kdgit tag -a 0.43.0 -m 0.43.0
+printf 'of main\n' >"$kd/kpi/baseline/artefact.json"
+kdgit commit -q -a -m main
+printf 'of 0.44.0\n' >"$kd/kpi/baseline/artefact.json"
+kdgit commit -q -a -m 0.44.0 && kdgit tag -a 0.44.0 -m 0.44.0
+cp "$kpi/tools/spindle-kpi" "$kd/target/debug/spindle-kpi"
 kpi_against() {
+    kpi_env "$1" || return 1
     ! kjob "$1" kpi | grep -q -- '--against none' || { echo "the kpi job checks with --against none"; return 1; }
     kstep "$1" kpi "uses: actions/checkout@" >"$kpi/checkout"
     grep -Fqx '          fetch-depth: 0' "$kpi/checkout" && grep -Fqx '          fetch-tags: true' "$kpi/checkout" &&
@@ -2341,6 +2377,13 @@ kpi_against() {
         ! kpi_check_run "$kpi/check.sh" push false true "$k_job" && kpi_check_wants 0.43.0 true ||
             { echo "a violation of job $k_job does not fail the step after both checks ran: $(tr '\n' ';' <"$kpi/c-log")"; return 1; }
     done
+    : >"$kpi/c-log"
+    : >"$kpi/c-fails"
+    (cd "$kd" && KPI_STUB_LOG=$kpi/c-log KPI_STUB_FAILS=$kpi/c-fails GITHUB_EVENT_NAME=push GITHUB_SHA=x \
+        BASELINE_FROM_MAIN=false IMAGE_RAN=false TAG=0.44.0 COMMIT=x GITHUB_STEP_SUMMARY=$kpi/c-summary \
+        bash "$kpi/check.sh" >"$kpi/c-out" 2>&1 </dev/null) &&
+        [ "$(cat "$kpi/c-log")" = "check --job release --lane artefact --against 0.43.0 | baseline of 0.44.0" ] ||
+        { echo "a tag one commit past main's release does not check against 0.43.0: $(tr '\n' ';' <"$kpi/c-log")"; return 1; }
 }
 kpi_baseline_from_main() {
     kjob "$1" kpi | grep -Fqx "      BASELINE_FROM_MAIN: \${{ github.event_name == 'workflow_dispatch' && inputs.baseline_from_main }}" ||
@@ -2490,6 +2533,12 @@ kind == "from-main-never" && jn == "kpi" { $0 = swap($0, "if [ \"$GITHUB_EVENT_N
 kind == "from-main-input-only" && jn == "kpi" { $0 = swap($0, "if [ \"$GITHUB_EVENT_NAME\" = workflow_dispatch ] && [ \"$BASELINE_FROM_MAIN\" = true ]; then", "if [ \"$BASELINE_FROM_MAIN\" = true ]; then") }
 kind == "from-main-env" && jn == "kpi" { $0 = swap($0, "inputs.baseline_from_main }}", "inputs.baseline_from_main || true }}") }
 kind == "input-default-true" && jn == "workflow_dispatch" && $0 == "        default: false" { $0 = "        default: true" }
+kind == "against-at-distance" && jn == "kpi" { $0 = swap($0, "git describe --tags --abbrev=0 --match", "git describe --tags --match") }
+kind == "image-ran-always" && jn == "kpi" { $0 = swap($0, "IMAGE_RAN: ${{ needs.image.result == 'success' }}", "IMAGE_RAN: true") }
+kind == "version-of-tag" && jn == "kpi" { $0 = swap($0, "VERSION: ${{ needs.provenance.outputs.version }}", "VERSION: ${{ needs.provenance.outputs.tag }}") }
+kind == "env-added" && jn == "kpi" && $0 == "    env:" { print; $0 = "      KPI_AGAINST: none" }
+kind == "job-continue-on-error" && jn == "kpi" && $0 == "    timeout-minutes: 30" { print; $0 = "    continue-on-error: ${{ github.event_name == 'pull_request' }}" }
+index(kind, "step-continue-on-error:") == 1 && jn == "kpi" && $0 == "      - name: " substr(kind, 24) { print; $0 = "        continue-on-error: true" }
 { print }
 AWK
 
@@ -2511,7 +2560,16 @@ for k_item in kpi_gates_publication:needs-image-push kpi_gates_publication:needs
     kpi_paths:paths-baseline kpi_guarded:build-unguarded kpi_guarded:guard-test-changed kpi_guarded:guard-baseline \
     kpi_guarded:guard-prints-other kpi_guarded:record-if-baseline kpi_baseline_from_main:from-main-always \
     kpi_baseline_from_main:from-main-never kpi_baseline_from_main:from-main-input-only \
-    kpi_baseline_from_main:from-main-env kpi_baseline_from_main:input-default-true; do
+    kpi_baseline_from_main:from-main-env kpi_baseline_from_main:input-default-true \
+    kpi_records:image-ran-always kpi_records:version-of-tag kpi_against:env-added \
+    kpi_gates_publication:job-continue-on-error \
+    "kpi_gates_publication:step-continue-on-error:Whether the commit has the artefact lane" \
+    "kpi_gates_publication:step-continue-on-error:Build spindle-kpi" \
+    "kpi_gates_publication:step-continue-on-error:Download the archives" \
+    "kpi_gates_publication:step-continue-on-error:Record the artefact sizes" \
+    "kpi_gates_publication:step-continue-on-error:Upload the measurements" \
+    "kpi_gates_publication:step-continue-on-error:Hold the artefact sizes against the baseline" \
+    kpi_against:against-at-distance; do
     k_pred=${k_item%%:*}
     k_kind=${k_item#*:}
     awk -v kind="$k_kind" -f "$kpi/mutant.awk" "$workflow" >"$kpi/m-$k_kind.yml"

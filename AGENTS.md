@@ -356,8 +356,11 @@ cut from `main`:
    without `crates/spindle-kpi` prints `kpi: <tag> has no artefact lane
    (crates/spindle-kpi/Cargo.toml); nothing held` and passes. A tag whose `kpi` job failed stays
    where it is and nothing of it is published: take its sizes into `kpi/baseline/artefact.json`
-   on `main` by a pull request (the next release pull request or one of its own, as in step 3),
-   then backfill the tag with `workflow_dispatch`, `tag` and `baseline_from_main: true`, which
+   on `main` by a pull request (the next release pull request or one of its own), taken in with
+   `task kpi:take` from the failed tag run's `kpi-measured` and `COMMIT=<the tag's commit>`. A
+   pull request of its own merges once CI's `Gate` is green: its own release workflow run
+   measures `main`'s merge commit, not the tag, so its `kpi` result is no merge condition there.
+   Then backfill the tag with `workflow_dispatch`, `tag` and `baseline_from_main: true`, which
    holds the tag's sizes against `main`'s baseline (`git show $GITHUB_SHA:kpi/baseline/artefact.json`)
    instead of the tag's; without that input a backfill holds them against the tag's own.
 7. Verify: the `Release` run for the tag succeeded; the page is authored by `b10x-bot[bot]`, is
