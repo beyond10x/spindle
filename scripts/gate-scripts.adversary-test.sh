@@ -1146,18 +1146,56 @@ awk -v key="$pages_kpi_job" '$0 == key {on=1; next} on && /^  [^ #]/{on=0} on' "
 # read from step times of the jobs API (D1), whole seconds: a step of 12 s ran between 11 and 13 s,
 # and within.sh, which the check compares, records milliseconds of the command alone (main run
 # 46338052850: a step of 12 s, within.sh 11.945 s; the band of docs.page_check_ms starts at 11935
-# ms). So the band covers the spread widened by one second on each side.
+# ms). So the band covers the spread widened by one second on each side. That holds for a seed of
+# second resolution only, every spread value (min, median, max) a multiple of 1000; a seed read in
+# milliseconds (docs.page_check_ms from the page check's within line since wave 53) covers its own
+# spread with no margin: a second on a 192 ms figure would ask for a band near 600 %.
+# docs_band_departures <catalogue> <baseline>: one line per sampled docs figure whose band misses
+# what its seed holds.
+docs_band_departures() {
+    jq -r --slurpfile cat "$1" '
+        .figures[] | . as $b
+        | ($cat[0].figures[] | select(.id == $b.id)) as $k
+        | select($k.kind == "sampled")
+        | ([((($b.value * ($k.tolerance.percent // 0)) + 99) / 100 | floor), ($k.tolerance.absolute // 0)] | max) as $band
+        | ([$b.spread.min, $b.spread.median, $b.spread.max] | all(. % 1000 == 0)) as $seconds
+        | (if $seconds then 1000 else 0 end) as $margin
+        | select(($b.value - $band) > ($b.spread.min - $margin) or ($b.value + $band) < ($b.spread.max + $margin))
+        | "\($b.id): band \($b.value - $band)..\($b.value + $band) ms, its seed \($b.spread.min)..\($b.spread.max) ms \(if $seconds then "in whole seconds, one second of margin" else "in milliseconds, no margin" end)"' \
+        "$2"
+}
 cases=$((cases + 1))
-jq -r --slurpfile cat "$pages_kpi_catalogue" '
-    .figures[] | . as $b
-    | ($cat[0].figures[] | select(.id == $b.id)) as $k
-    | select($k.kind == "sampled")
-    | ([((($b.value * ($k.tolerance.percent // 0)) + 99) / 100 | floor), ($k.tolerance.absolute // 0)] | max) as $band
-    | select(($b.value - $band) > ($b.spread.min - 1000) or ($b.value + $band) < ($b.spread.max + 1000))
-    | "\($b.id): band \($b.value - $band)..\($b.value + $band) ms, its seed \($b.spread.min)..\($b.spread.max) ms in whole seconds"' \
-    "$pages_kpi_baseline" >"$work/pages.band.out"
+docs_band_departures "$pages_kpi_catalogue" "$pages_kpi_baseline" >"$work/pages.band.out"
 [ ! -s "$work/pages.band.out" ] ||
     fail "a docs band excludes values its seed holds at one second of resolution: $(tr '\n' ';' <"$work/pages.band.out")"
+
+# The same check on stubs (story:kpi-sampled-band-holds-runner-spread, round 3).
+# - docs.page_check_ms as wave 53 seeded it: 20 within lines of the page check in milliseconds
+#   (46411284374/1..20: median 192, min 158, max 377) at 145 %, band 0..471: held.
+# - the same seed at 95 %, band 9..375, misses its own max 377: refused.
+# - docs.build_ms, a seed of step times in whole seconds (median 28000, min 19000, max 76000), at
+#   172 %, band reaching 76160: covers the seed but not one second past it: refused.
+docs_band_stub() { # <name> <id> <percent> <median> <min> <max>
+    jq --arg id "$2" --argjson p "$3" '.figures |= map(if .id == $id then .tolerance = { percent: $p } else . end)' \
+        "$pages_kpi_catalogue" >"$work/$1.catalogue.json"
+    jq --arg id "$2" --argjson m "$4" --argjson lo "$5" --argjson hi "$6" '
+        .figures |= map(if .id == $id
+            then .value = $m | .spread = { runs: 20, median: $m, min: $lo, max: $hi, first_run: "a", last_run: "b" }
+            else . end)' "$pages_kpi_baseline" >"$work/$1.baseline.json"
+    docs_band_departures "$work/$1.catalogue.json" "$work/$1.baseline.json" | grep "^$2: " || true
+}
+cases=$((cases + 1))
+out=$(docs_band_stub band-ms docs.page_check_ms 145 192 158 377)
+[ -z "$out" ] ||
+    fail "a docs band seeded in milliseconds is asked for a second of margin: $out"
+cases=$((cases + 1))
+out=$(docs_band_stub band-ms-short docs.page_check_ms 95 192 158 377)
+[ -n "$out" ] ||
+    fail "a docs band seeded in milliseconds that misses its own max is not refused"
+cases=$((cases + 1))
+out=$(docs_band_stub band-s-short docs.build_ms 172 28000 19000 76000)
+[ -n "$out" ] ||
+    fail "a docs band seeded in whole seconds that misses its seed by one second is not refused"
 
 # --- the CI wall figures: Gate, macOS, Build documentation (story:kpi-ci-job-figures) ----------
 
