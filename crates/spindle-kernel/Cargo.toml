@@ -43,5 +43,8 @@ tempfile = "3"
 tokio = { version = "1", default-features = false, features = ["rt", "net", "time"] }
 tokio-postgres = "0.7"
 
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies]
+spindle-kpi = { path = "../spindle-kpi" }
+
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { version = "1", features = ["fs", "process"] }

@@ -268,11 +268,47 @@ elif [ -z "$(nextest_thread_faults "$work/Taskfile.threads.yml")" ]; then
     fail "nextest_thread_faults passes a test step of task check that keeps NEXTEST_TEST_THREADS"
 fi
 
+# --- the test step, the PostgreSQL and the macOS lanes unset cloudspec's event and state variables -
+
+# A run's tests read the variables a cloudspec-generated deployment sets, so the test step of task
+# check and the NEXTEST lines of check:postgres:run and check:macos unset each of the five fixed
+# names of the event delivery and the state directory (story:run-reads-cloudspec-events-environment,
+# D7). Prints one line per lane and name left set.
+cloudspec_events_unset_faults() {
+    for lane in '  check:the_tests_pass_within_the_budget:' '  check:postgres:run:' '  check:macos:'; do
+        line=$(awk -v lane="$lane" '$0 == lane {on=1; next} on && /^  [^ #]/{on=0} on && /cargo nextest run/ && !/--no-run/' "$1")
+        [ -n "$line" ] || { echo "${lane# } has no nextest run"; continue; }
+        for name in CLOUDSPEC_ESS_STATE_DIR CLOUDSPEC_ESS_EVENTS_URL CLOUDSPEC_ESS_EVENTS CLOUDSPEC_ESS_EVENTS_TIMEOUT_MS CLOUDSPEC_ESS_EVENTS_CONSUMERS; do
+            case " $line " in
+            *" -u $name "*) ;;
+            *) echo "${lane# } keeps $name" ;;
+            esac
+        done
+    done
+}
+cases=$((cases + 1))
+events_faults=$(cloudspec_events_unset_faults "$taskfile")
+[ -z "$events_faults" ] ||
+    fail "a nextest lane of the Taskfile keeps a cloudspec event or state variable: $events_faults"
+# Each stub that drops one of the five names from one of the three lanes is refused.
+for name in CLOUDSPEC_ESS_STATE_DIR CLOUDSPEC_ESS_EVENTS_URL CLOUDSPEC_ESS_EVENTS CLOUDSPEC_ESS_EVENTS_TIMEOUT_MS CLOUDSPEC_ESS_EVENTS_CONSUMERS; do
+    for lane in check:the_tests_pass_within_the_budget check:postgres:run check:macos; do
+        cases=$((cases + 1))
+        awk -v lane="  $lane:" -v drop=" -u $name " '$0 == lane {on=1; print; next} on && /^  [^ #]/{on=0} on && /cargo nextest run/ && !/--no-run/ {line = $0 " "; i = index(line, drop); if (i) $0 = substr(line, 1, i) substr(line, i + length(drop)); sub(/ $/, "")} {print}' \
+            "$taskfile" >"$work/Taskfile.events.yml"
+        if cmp -s "$taskfile" "$work/Taskfile.events.yml"; then
+            fail "the stub that drops $name from $lane changes nothing"
+        elif [ -z "$(cloudspec_events_unset_faults "$work/Taskfile.events.yml")" ]; then
+            fail "cloudspec_events_unset_faults passes $lane without -u $name"
+        fi
+    done
+done
+
 # --- check:macos and CI's macOS job (story:macos-lanes-within-budget) ---------------------------
 
 # The macOS job's lanes are the four cargo test lines it ran before: the packages they built and
 # the tests they selected, as the NEXTEST line of check:macos and the macos profile's default-filter.
-macos_nextest='env -u NEXTEST_TEST_THREADS -u CLOUDSPEC_ESS_SYSTEM_DIR -u CLOUDSPEC_ESS_PORT -u CLOUDSPEC_ESS_CALLER_HEADER -u CLOUDSPEC_ESS_SECRET_HEADER -u CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN -u CLOUDSPEC_ESS_SYSTEM -u CLOUDSPEC_ESS_DOMAIN -u CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER cargo nextest run --locked --profile macos -p spindle-spec -p spindle-capability -p spindle-kernel -p spindle-timer -p spindle-channel -p spindle-telemetry -p spindle-host -p spindle-conformance -p spindle-cli -p spindle-qemu -p spindle-firecracker'
+macos_nextest='env -u NEXTEST_TEST_THREADS -u CLOUDSPEC_ESS_SYSTEM_DIR -u CLOUDSPEC_ESS_PORT -u CLOUDSPEC_ESS_CALLER_HEADER -u CLOUDSPEC_ESS_SECRET_HEADER -u CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN -u CLOUDSPEC_ESS_SYSTEM -u CLOUDSPEC_ESS_DOMAIN -u CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER -u CLOUDSPEC_ESS_STATE_DIR -u CLOUDSPEC_ESS_EVENTS_URL -u CLOUDSPEC_ESS_EVENTS -u CLOUDSPEC_ESS_EVENTS_TIMEOUT_MS -u CLOUDSPEC_ESS_EVENTS_CONSUMERS cargo nextest run --locked --profile macos -p spindle-spec -p spindle-capability -p spindle-kernel -p spindle-timer -p spindle-channel -p spindle-telemetry -p spindle-host -p spindle-conformance -p spindle-cli -p spindle-qemu -p spindle-firecracker'
 macos_filter='package(=spindle-spec) | package(=spindle-capability) | package(=spindle-kernel) | package(=spindle-timer) | package(=spindle-channel) | package(=spindle-telemetry) | package(=spindle-host) | package(=spindle-conformance) | (binary_id(=spindle-cli::spindle-cli) & (test(~admit::) | test(~conform::) | test(~run::) | test(~replay::))) | (binary_id(=spindle-qemu::spindle-qemu) & test(~off_linux::)) | (binary_id(=spindle-firecracker::spindle-firecracker) & test(~off_linux::))'
 
 # macos_install_checked <job> <VAR>: a step of the job pins <VAR>_SHA256 and checks its download

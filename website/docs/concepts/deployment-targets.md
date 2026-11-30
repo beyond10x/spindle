@@ -58,12 +58,32 @@ flag, conflicts included: with `CLOUDSPEC_ESS_PORT` set, `run --stdin`, `--scena
 | `CLOUDSPEC_ESS_CALLER_HEADER` | `--trusted-caller-header`: the header carrying the caller's JSON |
 | `CLOUDSPEC_ESS_SECRET_HEADER` | `--trusted-caller-secret-header`: the header carrying the proxy's secret, `Spindle-Proxy-Secret` when unset |
 | `CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN` | the proxy's secret itself, in place of `--trusted-caller-secret <FILE>`, checked as the file is; the file given wins |
+| `CLOUDSPEC_ESS_STATE_DIR` | `--state` of a served run where `store.durable` is bound to `sqlite`: the lock and one `<component>.sqlite` per component are kept there; `--state` given wins; on `memory` or `postgres` named on stderr and ignored; an empty value exits 2, as `--state ""` is refused |
+| `CLOUDSPEC_ESS_EVENTS_URL` | the URL the single consumer's events are posted to, `POST`, no secret: the call `cloudspec-events` |
+| `CLOUDSPEC_ESS_EVENTS` | the single consumer's events: a comma list of qualified event names, or `*` for every event a component publishes; a name given beside `*` is still checked, and one no component publishes exits 3 |
+| `CLOUDSPEC_ESS_EVENTS_TIMEOUT_MS` | the single consumer's `timeout_ms`, 1 to 30000; 2000 when unset |
+| `CLOUDSPEC_ESS_EVENTS_CONSUMERS` | several consumers, in place of the three above: a comma list of names, each `[a-z0-9]([a-z0-9-]*[a-z0-9])?`, at most 63 characters, none twice |
+| `CLOUDSPEC_ESS_EVENTS_<NAME>_URL`, `_EVENTS`, `_TIMEOUT_MS` | as the three single-form variables, for the listed consumer whose name, upper-cased with each `-` written `_`, is `<NAME>`: the call `cloudspec-events-<name>` |
 | `CLOUDSPEC_ESS_SYSTEM` | not acted on; named on stderr |
 | `CLOUDSPEC_ESS_DOMAIN` | not acted on; named on stderr |
 | `CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER` | not read; set without a caller header, `run` exits 1 |
 | any other `CLOUDSPEC_ESS_*` | named on stderr, then ignored |
 
 Every variable named on stderr is named in one line before listening, never with its value.
+
+Each consumer the `CLOUDSPEC_ESS_EVENTS*` variables name is posted as an
+[`[egress]`](/docs/concepts/environment-and-admission#published-events-posted-to-a-webhook) entry
+of the environment document is, as one call of its own: `cloudspec-events` for the single form,
+`cloudspec-events-<name>` for each listed consumer. Each call has its own order, retry and saved
+position, so a consumer that fails holds back only itself, and a restart on the same state
+directory resumes each call after its own position. The variables are read only by a run serving
+the whole specification over HTTP. Before anything opens or listens, `run` exits 2 when both forms
+are set, when a consumer's `_URL` or `_EVENTS` is set without the other, when the list or a name is
+refused, when a timeout is no whole number from 1 to 30000, when a variable is given with
+`--stdin`, `--scenario` or `--component`, and when the document declares an `[http.<name>]` call of
+the same name; it exits 1 for a URL an `[http.<name>]` call would refuse (`http://` off loopback),
+naming the variable; and it exits 3 for an event no component publishes, or one whose component
+keeps its state in `memory`.
 
 The trusted proxy sends two headers on every request: the caller's JSON (`{"actor": …,
 "caller": {…}}`) in the caller header, and the shared secret in the secret header. A request

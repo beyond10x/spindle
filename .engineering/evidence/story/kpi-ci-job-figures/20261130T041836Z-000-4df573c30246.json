@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-30T04:18:36Z",
+  "actor": "human:operator",
+  "artifact": "story:kpi-ci-job-figures",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:kpi-lanes-des-r5",
+    "review": "review-result:kpi-lanes-des-r5",
+    "outcome": "fixed"
+  }
+}

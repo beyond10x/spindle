@@ -251,7 +251,7 @@ impl Served {
     }
 
     /// Closes the task `id`.
-    fn close(&self, id: &str) {
+    pub(super) fn close(&self, id: &str) {
         let (status, answer) = exchange(self.address, "POST", &format!("/tasks/{id}/close"), None);
         assert_eq!(status, 200, "{answer}");
     }

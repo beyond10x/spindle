@@ -168,6 +168,12 @@ The `[egress]` table binds a published event, by its qualified name, to an `[htt
 of the same document. A served `run` posts each such event to its call. The call's method must be
 `POST`; its `url`, `timeout_ms`, `secret_env` and `ca_file` work as for an external cause.
 
+A consumer named by the `CLOUDSPEC_ESS_EVENTS*` variables of a cloudspec-generated Kubernetes
+deployment ([Running in a Kubernetes pod](/docs/concepts/deployment-targets#running-in-a-kubernetes-pod))
+posts as an `[egress]` entry of the environment document does, as the call `cloudspec-events`, or
+`cloudspec-events-<name>` for each consumer `CLOUDSPEC_ESS_EVENTS_CONSUMERS` lists. The document is
+not changed, and an event may be posted both to a document call and to a consumer.
+
 ```toml
 [egress]
 "shop.order.OrderPlaced" = "orders-hook"

@@ -3419,6 +3419,12 @@ mod tests {
             "renewing 24 rows made {all} calls of the log, renewing one made {one}"
         );
         assert!(all <= 6, "renewing 24 rows made {all} calls of the log");
+        spindle_kpi::record(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+            "runtime.bulk_write.log_calls",
+            i64::try_from(all).expect("fits i64"),
+        )
+        .expect("runtime.bulk_write.log_calls is recorded");
 
         let mut store = SqliteStore::open(&path).expect("the store opens");
         seed(&mut store);

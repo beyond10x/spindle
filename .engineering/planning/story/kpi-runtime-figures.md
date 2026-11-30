@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:kpi-runtime-figures
 kind: story
-status: draft
+status: active
 title: The runtime cost of two fixed workloads is counted exactly and held by the baseline
 relations:
 - decomposes: epic:kpi-ratchet
@@ -10,9 +10,15 @@ relations:
 - depends_on: story:kpi-ratchet-check
 scope:
 - confidence: inferred
+  path: CHANGELOG.md
+- confidence: inferred
   path: Cargo.lock
+- confidence: cited
+  path: Taskfile.yml
 - confidence: inferred
   path: crates/spindle-host/Cargo.toml
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/figures
 - confidence: inferred
   path: crates/spindle-host/tests/spindle-host/figures.rs
 - confidence: inferred
@@ -22,10 +28,27 @@ scope:
 - confidence: cited
   path: crates/spindle-kernel/src/sqlite.rs
 - confidence: cited
+  path: crates/spindle-kpi-api
+- confidence: cited
+  path: crates/spindle-observe-api
+- confidence: cited
+  path: ess/domains/kpi-runtime.yaml
+- confidence: cited
+  path: ess/generated/jsonschema
+- confidence: cited
+  path: ess/kpi/runtime.json
+- confidence: cited
   path: kpi/baseline/runtime.json
 - confidence: inferred
   path: kpi/baseline/test.json
-revision: 6
+- confidence: cited
+  path: scripts/kpi-catalogue.adversary-test.sh
+- confidence: cited
+  path: ui/src/api/generated
+revision: 12
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-30T04:18:38Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "proposed", to: "active", at: "2026-11-30T04:18:39Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":9}}}
 ---
 # The runtime cost of two fixed workloads is counted exactly and held by the baseline
 
@@ -40,18 +63,18 @@ cost is counted exactly, the same number on every run and every machine:
 
 For each workload, figures of lane `runtime`, job `gate`, kind `exact`, tolerance 0:
 `commands` (commands run), `store_rows` and `store_bytes` (the `store.rows_written` and
-`store.bytes_written` counters a `CountingStore` keeps, `crates/spindle-telemetry/src/kernel.rs:52-66`,
+`store.bytes_written` counters a `CountingStore` keeps, `crates/spindle-telemetry/src/kernel.rs:53-66`,
 read through `Host::counters`, `crates/spindle-host/src/host.rs:2181`), `host_turns` (D3),
 `envelopes` and `envelope_bytes` (D4), `allocations` (D5). One more figure,
 `runtime.bulk_write.log_calls`: the blocking log calls of renewing 24 rows in one bulk write, today
-held only as `assert!(all <= 6)` (`crates/spindle-kernel/src/sqlite.rs:3398-3418`).
+held only as `assert!(all <= 6)` (`crates/spindle-kernel/src/sqlite.rs:3403-3421`).
 
 The 13 figures are declared by `story:kpi-catalogue-specified` (variants of
 `spindle.kpi_runtime.Figure`, entries of `ess/kpi/runtime.json`, D2 option B). This story records
 each during the Gate test step through `spindle_kpi::record` (`story:kpi-ratchet-check`) and adds
 their values in `kpi/baseline/runtime.json`, from which `task check:kpi` holds the lane.
 
-Lines are read at fca2e6444 (`wave/47`); outside the planning store the tree equals 0ee48e922.
+Lines are re-read at 49631a56b (`wave/49` closed), where `story:kpi-catalogue-specified`, `story:kpi-ratchet-check`, `story:macos-lanes-within-budget` and `story:docs-page-check-cached` are implemented.
 
 ## Why
 
@@ -103,8 +126,11 @@ notes fixture)". `story:hot-paths-skip-unused-work` found 48 blocking log reads 
 - D11 (coordinator's decision after round 1, catalogue D2 option B): the figure ids, their
   catalogue entries and tolerance 0 are declared by `story:kpi-catalogue-specified`; this story
   touches no ESS source and no generated output. A figure id it finds it needs beyond those 13 is
-  added to `ess/domains/kpi-runtime.yaml` and `ess/kpi/runtime.json` with a regeneration, and the
-  report states it as a departure.
+  added to `ess/domains/kpi-runtime.yaml` and `ess/kpi/runtime.json` with a regeneration, and to
+  the table of `scripts/kpi-catalogue.adversary-test.sh` (runtime lines 39-51), whose count check
+  (`[ "$n" -eq 35 ]`, line 89) and per-lane enum comparison (lines 95-99) move with it; the report
+  states it as a departure. The runtime lines' tolerances are exact `0` and this story seeds no
+  band, so it edits no table line otherwise.
 
 ## Acceptance
 
@@ -128,14 +154,14 @@ The runtime figures of rally, notes and the bulk write are equal on every run, v
 
 ## Scope
 
-Lines read at fca2e6444. Every line is **cited** or **inferred**.
+Lines read at 49631a56b. Every line is **cited** or **inferred**.
 
 - `crates/spindle-host/tests/spindle-host/main.rs` (the allocator, the module) and
   `crates/spindle-host/tests/spindle-host/figures.rs` (new) — inferred; reads `examples/rally/ess`
   and `crates/spindle-control/tests/fixtures/notes` — cited
-- `crates/spindle-host/Cargo.toml` dev-dependencies `:34-42` (`spindle-kpi`, `spindle-channel` for
+- `crates/spindle-host/Cargo.toml` dev-dependencies `:34-43` (`spindle-kpi`, `spindle-channel` for
   D4 if not there), `crates/spindle-kernel/Cargo.toml` dev-dependencies, `Cargo.lock` — inferred
-- `crates/spindle-kernel/src/sqlite.rs:3398-3418` (D7) — cited
+- `crates/spindle-kernel/src/sqlite.rs:3403-3421` (D7) — cited
 - `kpi/baseline/runtime.json` (new) — cited
 - `kpi/baseline/test.json` (D10) — inferred; `CHANGELOG.md` one line, not a scope entry — inferred
 - Not touched (D11): `ess/` and the generated projections — inferred
@@ -143,3 +169,14 @@ Lines read at fca2e6444. Every line is **cited** or **inferred**.
   `kpi/baseline/test.json` and `Cargo.lock`; `story:kpi-ratchet-check` on `Cargo.lock` (ordered
   before); changes to `host.rs` or the telemetry counters move the figures and take the baseline
   again — inferred
+
+## Delivered
+
+Wave 50, unit U3, merged into wave/50 at 5eba9f73c (unit 8408715b1 and a0f116754, adversary merge 6a9f293aa of f1548864c, round 2 52e0db409). Values taken into `kpi/baseline/runtime.json`: rally commands 87, store_rows 87, store_bytes 21752, host_turns 21, envelopes 66, envelope_bytes 18573, allocations 109581, store_calls 437; notes commands 12, store_rows 12, store_bytes 1291, host_turns 6, allocations 1477, store_calls 60; bulk_write.log_calls 3. The same values came out in 25 runs and in 24 separate processes with CI, timezone and locale variables changed. The adversary's red case: one more log read after every command moved none of the 13 figures on memory stores. Two `store_calls` figures, every `Store` call of the workload counted by a wrapper in the test, reads included, now hold it.
+
+Changed from the plan, during the wave:
+
+- Rally runs on memory stores, not the laptop environment's SQLite stores (D4/D5): on SQLite each log call runs on a tokio blocking thread started or reused by timing, and 25 runs gave 14 different allocation counts. On SQLite the six figures other than allocations equal the memory ones (adversary case). The SQLite cost is held by `bulk_write.log_calls`.
+- `envelope_bytes` is computed by rebuilding each envelope as the in-process channel encodes it, checked against the senders' `binding.*.sent` counters; envelope figures count first sends, not redeliveries.
+- Notes has two components and one binding; the catalogue declares no envelope figures for notes.
+- Two figures beyond the thirteen (D11): `runtime.rally.store_calls` and `runtime.notes.store_calls`, declared in `ess/domains/kpi-runtime.yaml` and `ess/kpi/runtime.json` with the regeneration, and the catalogue adversary's table at 37 figures.

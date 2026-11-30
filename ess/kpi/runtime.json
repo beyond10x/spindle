@@ -72,6 +72,16 @@
       "tolerance": { "absolute": 0 }
     },
     {
+      "id": "runtime.rally.store_calls",
+      "lane": "runtime",
+      "job": "gate",
+      "unit": "count",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle_kpi::record in the rally workload test of the Gate test step, the match of crates/spindle-host/tests/spindle-host/rally.rs on a manual clock; every call on the Store trait, reads included, counted by a wrapper the test supplies the stores in (story:kpi-runtime-figures)",
+      "tolerance": { "absolute": 0 }
+    },
+    {
       "id": "runtime.notes.commands",
       "lane": "runtime",
       "job": "gate",
@@ -119,6 +129,16 @@
       "better": "lower",
       "kind": "exact",
       "measured_by": "spindle_kpi::record in the notes workload test of the Gate test step, a fixed sequence of commands on crates/spindle-control/tests/fixtures/notes (story:kpi-runtime-figures)",
+      "tolerance": { "absolute": 0 }
+    },
+    {
+      "id": "runtime.notes.store_calls",
+      "lane": "runtime",
+      "job": "gate",
+      "unit": "count",
+      "better": "lower",
+      "kind": "exact",
+      "measured_by": "spindle_kpi::record in the notes workload test of the Gate test step, a fixed sequence of commands on crates/spindle-control/tests/fixtures/notes; every call on the Store trait, reads included, counted by a wrapper the test supplies the stores in (story:kpi-runtime-figures)",
       "tolerance": { "absolute": 0 }
     },
     {

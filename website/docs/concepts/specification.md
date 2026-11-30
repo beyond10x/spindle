@@ -37,7 +37,9 @@ pinned to a released tag in the workspace `Cargo.toml`.
 1. It reads the instance the command addresses from a store.
 2. It selects the outcome in the order of ESS's precedence plan: input refusals, whether the
    instance exists, what it holds, causes outside the model (`external:`), then the default.
-3. It applies the outcome's effect (`creates:`, `moves:`, `updates:`, `deletes:`), then its
+3. It applies the outcome's effect (`creates:`, `moves:`, `updates:`, `deletes:`); an `updates:`
+   whose `sets:` writes the subject's identity re-keys the row (ess/23): it comes to rest under the
+   identity written, every other field carried over, and the old identity names nothing. Then its
    secondary effects (`affects:`): each entry moves, updates or removes the rows of its entity its
    filter selects in the store as it was before the outcome, the subject excepted, in the order
    written. An entry over an input list (`each:`) acts on the row each element names instead, in

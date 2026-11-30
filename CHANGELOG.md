@@ -6,6 +6,50 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- A served `run` started by a cloudspec-generated Kubernetes deployment posts the events the
+  deployment names: `CLOUDSPEC_ESS_EVENTS_URL` with `CLOUDSPEC_ESS_EVENTS` (a comma list of
+  qualified event names, or `*`) and an optional `CLOUDSPEC_ESS_EVENTS_TIMEOUT_MS` for one
+  consumer, or `CLOUDSPEC_ESS_EVENTS_CONSUMERS` with `CLOUDSPEC_ESS_EVENTS_<NAME>_URL`, `_EVENTS`
+  and `_TIMEOUT_MS` for each of several. Each consumer is posted as an `[egress]` entry is, as its
+  own call `cloudspec-events` or `cloudspec-events-<name>` with its own order, retry and saved
+  position, so a failing consumer holds back only itself. `CLOUDSPEC_ESS_STATE_DIR` keeps the
+  run's SQLite state where `--state` is not given; on a `memory` or `postgres` binding it is named
+  on stderr and ignored. Both forms together, a half-set consumer, a refused name or timeout, a
+  variable with `--stdin`, `--scenario` or `--component`, and a document call of a consumer's name
+  exit 2; a URL off loopback over `http://` exits 1; an event no component publishes, or one kept
+  in `memory`, exits 3. Before, each of these variables was named on stderr and ignored.
+- The release workflow holds the sizes it is about to publish against `kpi/baseline/artefact.json`
+  before anything is pushed, signed or uploaded: a new `kpi` job records the published
+  `b10x-spindle` of each of the five targets, the two UI bundles and, when the image was built,
+  each image's uncompressed size, and checks them against the release before; `image-push`,
+  `image-manifest`, `sign` and `publish` need it. It runs on the release pull request too
+  (`Cargo.toml` and `kpi/baseline/artefact.json` join its paths), so the sizes are taken in before
+  the tag; a backfill takes `baseline_from_main` to hold a tag against `main`'s baseline
+  (`story:kpi-release-artefact-figures`).
+- The Gate counts the runtime cost of two fixed workloads exactly, the same on every run, and
+  `task check:kpi` holds it against `kpi/baseline/runtime.json`: rally's match and a fixed run of
+  notes on a manual clock, each its commands, host turns, store rows and bytes written,
+  allocations and calls on its stores (reads included), and rally's envelopes and their frame
+  bytes, first sends only (a redelivered envelope is not counted); and the log calls of renewing
+  24 rows in one bulk write. A rise of any of them fails the Gate (`story:kpi-runtime-figures`).
+
+### Fixed
+
+- `spindle-kpi check` raises `improved-not-taken` for an exact figure with a band only when the
+  value is better than the baseline by more than that band, as for a sampled figure; a figure with
+  band 0 still raises it on any improvement. Before, the release image sizes (exact, 1 %) failed
+  the release workflow's `kpi` job on a build a few thousand bytes smaller than the last one.
+- An `updates:` outcome whose `sets:` writes the subject's identity (ess/23) re-keys the row in
+  `run`, `play`, `deploy` and `conform`, as ESS's interpreter does: the row comes to rest under the
+  identity written with every other field, and the old identity names nothing. Before, the command
+  was taken but the row stayed under the old identity holding a field named like its identity. Its
+  `affects:` entries apply to the state after the re-key, so an `each:` element naming the new
+  identity updates or removes the moved row. The removal and the creation commit in one write
+  group, so a row created under the new identity in between refuses the command with the store's
+  conflict and writes nothing (`story:an-update-that-writes-the-identity-moves-the-row`).
+
 ## [0.43.0] - 2026-11-30
 
 ### Added

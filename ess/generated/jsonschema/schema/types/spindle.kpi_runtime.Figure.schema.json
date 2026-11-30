@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:193538bf3cabaf4bc2e30e638c18d667d15f58b6c37046e7623f1a5b3dc0da70",
+    "contract_digest": "slice-sha256/2:4981d0d0592846aa5a7d99f4cd71b6dccdac61cca5bf4d7eb3fb9a196ad2fa62",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -23,11 +23,13 @@
         "runtime.rally.envelopes",
         "runtime.rally.envelope_bytes",
         "runtime.rally.allocations",
+        "runtime.rally.store_calls",
         "runtime.notes.commands",
         "runtime.notes.store_rows",
         "runtime.notes.store_bytes",
         "runtime.notes.host_turns",
         "runtime.notes.allocations",
+        "runtime.notes.store_calls",
         "runtime.bulk_write.log_calls"
       ]
     }

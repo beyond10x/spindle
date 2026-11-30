@@ -637,6 +637,38 @@ fn the_run_help_names_each_variable() {
             TRUSTED_TOKEN,
             "the secret, in place of --trusted-caller-secret",
         ),
+        (
+            "CLOUDSPEC_ESS_STATE_DIR",
+            "--state, where store.durable is bound to sqlite; empty exits 2",
+        ),
+        (
+            "CLOUDSPEC_ESS_EVENTS_URL",
+            "the URL the events are posted to, the call cloudspec-events",
+        ),
+        (
+            "CLOUDSPEC_ESS_EVENTS",
+            "the events: qualified names, comma-separated, or *",
+        ),
+        (
+            "CLOUDSPEC_ESS_EVENTS_TIMEOUT_MS",
+            "the call's timeout_ms, 1 to 30000; 2000 when unset",
+        ),
+        (
+            "CLOUDSPEC_ESS_EVENTS_CONSUMERS",
+            "consumer names, in place of the three above",
+        ),
+        (
+            "CLOUDSPEC_ESS_EVENTS_<NAME>_URL",
+            "as CLOUDSPEC_ESS_EVENTS_URL, the call cloudspec-events-<name>",
+        ),
+        (
+            "CLOUDSPEC_ESS_EVENTS_<NAME>_EVENTS",
+            "as CLOUDSPEC_ESS_EVENTS, for that consumer",
+        ),
+        (
+            "CLOUDSPEC_ESS_EVENTS_<NAME>_TIMEOUT_MS",
+            "as CLOUDSPEC_ESS_EVENTS_TIMEOUT_MS, for that consumer",
+        ),
         (SYSTEM, "named on stderr"),
         (DOMAIN, "named on stderr"),
         (SINGLE_HEADER, "not read; exits 1 without a caller header"),

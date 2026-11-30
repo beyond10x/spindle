@@ -37,6 +37,7 @@ tempfile = "3"
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies]
 spindle-kernel = { path = "../spindle-kernel", features = ["postgres"] }
+spindle-kpi = { path = "../spindle-kpi" }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
 wasm-bindgen-test = "0.3"
