@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:kpi-build-figures
 kind: story
-status: active
+status: implemented
 title: The Gate test build and the dependency graph do not grow unnoticed
 relations:
 - decomposes: epic:kpi-ratchet
@@ -42,10 +42,11 @@ scope:
   path: scripts/kpi-catalogue.adversary-test.sh
 - confidence: cited
   path: scripts/within.sh
-revision: 16
+revision: 17
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T08:39:45Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"review_outcome":23}}}
 - {from: "proposed", to: "active", at: "2026-11-30T08:39:45Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"review_outcome":23}}}
+- {from: "active", to: "implemented", at: "2026-11-30T11:27:10Z", actor: "human:operator", revision: 17, decided_on: {"recorded":{"test_result":2,"review_outcome":24}}}
 ---
 # The Gate test build and the dependency graph do not grow unnoticed
 

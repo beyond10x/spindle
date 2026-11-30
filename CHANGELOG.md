@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-11-30
+
 ### Added
 
 - `task check:kpi` holds the build figures against `kpi/baseline/build.json`: the time of the
