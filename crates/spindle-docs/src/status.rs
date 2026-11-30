@@ -502,9 +502,9 @@ pub const CAPABILITIES: &[Capability] = &[
     shipped(
         "Execution",
         "Run configured by a generated Kubernetes deployment",
-        "run reads the CLOUDSPEC_ESS_* variables a cloudspec-generated Kubernetes Deployment sets as defaults of its flags, a flag given winning: the specification directory, the port, the caller header and the header carrying the proxy's secret, and the secret itself in place of the secret file. A pod started with run --environment <file> --address 0.0.0.0 serves the mounted system on the manifest's port behind the trusted proxy's two headers. A variable run does not act on is named in one stderr line, never with its value; the earlier single-header variable is not read, and set without a caller header stops the run.",
+        "run reads the CLOUDSPEC_ESS_* variables a cloudspec-generated Kubernetes Deployment sets as defaults of its flags, a flag given winning: the specification directory, the port, the caller header and the header carrying the proxy's secret, and the secret itself in place of the secret file. A pod started with run --environment <file> --address 0.0.0.0 serves the mounted system on the manifest's port behind the trusted proxy's two headers. A variable run does not act on is named in one stderr line, never with its value; the earlier single-header variable is not read, and set without a caller header stops the run. CLOUDSPEC_ESS_STATE_DIR keeps a served run's SQLite state where --state is not given, and the events the CLOUDSPEC_ESS_EVENTS variables name, for one consumer or for each consumer CLOUDSPEC_ESS_EVENTS_CONSUMERS lists, are posted as an [egress] entry posts them, each consumer as its own call cloudspec-events or cloudspec-events-<name> with its own order, retry and saved position.",
         "/docs/concepts/deployment-targets#running-in-a-kubernetes-pod",
-        "crates/spindle-cli/tests/spindle-cli/cloudspec_environment.rs::a_generated_deployment_environment_serves_the_run",
+        "crates/spindle-cli/tests/spindle-cli/cloudspec_environment.rs::a_generated_deployment_environment_serves_the_run, crates/spindle-cli/tests/spindle-cli/cloudspec_events.rs::the_single_form_posts_the_named_events",
     ),
     shipped(
         "Execution",

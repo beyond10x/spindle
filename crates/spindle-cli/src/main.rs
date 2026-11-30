@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use spindle_capability::{
@@ -100,14 +100,17 @@ fn main() -> ExitCode {
     // The token variable stands for `--trusted-caller-secret`, which `--stdin`, `--scenario` and
     // `--component` refuse in clap; clap does not read the variable, so it is refused here as clap
     // refuses the flag (`story:run-reads-cloudspec-environment`, D1).
+    // The event delivery and state directory variables are read only by a run serving the whole
+    // specification over HTTP, and refused as clap refuses a conflict
+    // (`story:run-reads-cloudspec-events-environment`, D2).
     if let Command::Run {
         stdin,
         scenario,
         split,
         ..
     } = &cli.command
-        && cloudspec::Variables::read().token_set()
     {
+        let variables = cloudspec::Variables::read();
         let mode = if *stdin {
             Some("--stdin")
         } else if scenario.is_some() {
@@ -117,18 +120,30 @@ fn main() -> ExitCode {
         } else {
             None
         };
-        if let Some(mode) = mode {
+        let conflict = |message: String| -> ! {
             <Cli as clap::CommandFactory>::command()
-                .error(
-                    clap::error::ErrorKind::ArgumentConflict,
-                    format!(
-                        "the variable '{}' cannot be used with '{mode}': it is the proxy's \
-                         secret of '--trusted-caller-secret', which only a run serving HTTP of \
-                         the whole specification reads",
-                        cloudspec::TOKEN
-                    ),
-                )
-                .exit();
+                .error(clap::error::ErrorKind::ArgumentConflict, message)
+                .exit()
+        };
+        if let Some(mode) = mode {
+            if variables.token_set() {
+                conflict(format!(
+                    "the variable '{}' cannot be used with '{mode}': it is the proxy's secret of \
+                     '--trusted-caller-secret', which only a run serving HTTP of the whole \
+                     specification reads",
+                    cloudspec::TOKEN
+                ));
+            }
+            if let Some(variable) = variables.served_only() {
+                conflict(format!(
+                    "the variable '{variable}' cannot be used with '{mode}': the event delivery \
+                     and the state directory are read only by a run serving HTTP of the whole \
+                     specification"
+                ));
+            }
+        }
+        if let Err(refused) = variables.consumers() {
+            conflict(refused.to_owned());
         }
     }
     if let Command::Run { log_format, .. } = &cli.command {
@@ -977,6 +992,67 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
         println!("{}", serde_json::to_value(&admission)?);
         return Ok(ExitCode::from(REFUSED));
     };
+    let durable = bindings
+        .iter()
+        .find(|binding| binding.capability.as_str() == "store.durable")
+        .map(|binding| binding.implementation.as_str());
+    let networked = bindings
+        .iter()
+        .find(|binding| binding.capability.as_str() == Capability::INGRESS_NETWORK);
+    // `CLOUDSPEC_ESS_STATE_DIR` is a served run's `--state` where a component keeps state in
+    // `sqlite`; `--state` given wins, and elsewhere it is named and ignored
+    // (`story:run-reads-cloudspec-events-environment`, D4).
+    let state = match (state, cloudspec.state_dir()) {
+        (Some(given), Some(_)) => {
+            log::warn(format!(
+                "{} set; --state {} is given and wins, so run does not act on it: it is ignored",
+                cloudspec::STATE_DIR,
+                given.display()
+            ))
+            .write();
+            Some(given)
+        }
+        (None, Some(directory)) if networked.is_some() && durable == Some("sqlite") => {
+            Some(directory)
+        }
+        (None, Some(_)) => {
+            let why = if networked.is_none() {
+                format!("nothing in {} requires ingress.network", spec.display())
+            } else {
+                format!(
+                    "nothing on {} keeps state in a file (store.durable is bound to {})",
+                    parsed.name,
+                    durable.unwrap_or("nothing")
+                )
+            };
+            log::warn(format!(
+                "{} set; {why}, so run does not act on it: it is ignored",
+                cloudspec::STATE_DIR
+            ))
+            .write();
+            None
+        }
+        (given, None) => given,
+    };
+    // A consumer's call takes a name the document must not declare (D3).
+    let consumers = cloudspec
+        .consumers()
+        .map_err(|refused| anyhow!("{refused}"))?;
+    if let Some(consumer) = consumers
+        .iter()
+        .find(|consumer| parsed.http.contains_key(&consumer.call))
+    {
+        log::error(format!(
+            "{} declares [http.{}], the call {} names: a consumer of the CLOUDSPEC_ESS_EVENTS \
+             variables is posted as the call `{}`, so the document's call must take another name",
+            environment.display(),
+            consumer.call,
+            consumer.url_variable,
+            consumer.call
+        ))
+        .write();
+        return Ok(ExitCode::from(USAGE));
+    }
     let minting = bindings
         .iter()
         .find(|binding| binding.capability.as_str() == Capability::IDENTITY_MINT)
@@ -1003,9 +1079,7 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
         decisions,
         answer_default,
     )?;
-    let egress = match egress::plan(&loaded.ir, &parsed)
-        .with_context(|| format!("in {}", environment.display()))?
-    {
+    let egress = match egress::plan(&loaded.ir, &parsed, consumers, environment)? {
         None => None,
         Some(Ok(plan)) => Some(plan),
         Some(Err(refusal)) => {
@@ -1019,13 +1093,6 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
             .as_ref()
             .map(|seeded| std::path::PathBuf::from(&seeded.file))
     });
-    let durable = bindings
-        .iter()
-        .find(|binding| binding.capability.as_str() == "store.durable")
-        .map(|binding| binding.implementation.as_str());
-    let networked = bindings
-        .iter()
-        .find(|binding| binding.capability.as_str() == Capability::INGRESS_NETWORK);
     if let Some(ingress) = networked.filter(|_| !stdin) {
         if ingress.implementation != spindle_ingress::HTTP_LOOPBACK {
             bail!(
@@ -1116,10 +1183,14 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
         );
     }
     if egress.is_some() {
+        let posting = if parsed.egress.is_empty() {
+            "the consumers of the CLOUDSPEC_ESS_EVENTS variables".to_owned()
+        } else {
+            format!("the [egress] of {}", environment.display())
+        };
         bail!(
-            "{unserved}, so the [egress] of {} would never post an event: an event is posted by a \
-             run serving HTTP",
-            environment.display()
+            "{unserved}, so {posting} would never post an event: an event is posted by a run \
+             serving HTTP"
         );
     }
     if observe.is_some() {

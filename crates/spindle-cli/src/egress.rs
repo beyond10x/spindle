@@ -31,6 +31,11 @@
 //! The cursor is kept in the store the component's state is kept in, so an egress from a
 //! component kept in `memory` is refused at start. A reset (`POST /api/reset`) stops the lanes
 //! before it empties the stores, and starts them again on the emptied stores after it.
+//!
+//! A consumer the `CLOUDSPEC_ESS_EVENTS*` variables name ([`crate::cloudspec::Consumer`],
+//! `story:run-reads-cloudspec-events-environment`) is one more call beside the document's, named
+//! `cloudspec-events` or `cloudspec-events-<name>`: its events are posted as an `[egress]` entry's
+//! are, on lanes of their own, and its cursor is saved under its call name.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -42,11 +47,12 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use ess_compiler::ir::ResolvedField;
-use spindle_capability::{Capability, Environment};
+use spindle_capability::{Capability, Environment, EnvironmentError};
 use spindle_kernel::{Committed, Database, PostgresStore, Reading, SqliteStore, Store};
 use spindle_spec::EssIr;
 
 use crate::calls::Call;
+use crate::cloudspec::{Consumer, Events};
 use crate::log;
 
 /// The format of the body each event is posted in.
@@ -93,23 +99,70 @@ pub(crate) struct Plan {
     kept: BTreeMap<String, Kept>,
 }
 
-/// The egress of `environment` for `ir`: `Ok(None)` where it binds no event, `Ok(Some(Err))`
-/// naming why it is refused (an event no component publishes, or one a component kept in
-/// `memory` publishes), and each call resolved as an external cause's is.
+/// The egress of `environment` (read from the file `document`) and of `consumers` for `ir`:
+/// `Ok(None)` where neither binds an event, `Ok(Some(Err))` naming why it is refused (an event no
+/// component publishes, or one a component kept in `memory` publishes), and each call resolved as
+/// an external cause's is. Each consumer is one more call, beside the document's
+/// (`story:run-reads-cloudspec-events-environment`, D3): its events, `*` for every event a
+/// component publishes, are resolved as an `[egress]` entry is, and the document is not changed.
 ///
 /// # Errors
-/// A call's URL or secret, or a `database_*` setting, that the run cannot use.
+/// A call's URL or secret, or a `database_*` setting, that the run cannot use; a consumer's URL
+/// is refused naming its variable instead of a table.
 pub(crate) fn plan(
     ir: &EssIr,
     environment: &Environment,
+    consumers: &[Consumer],
+    document: &Path,
 ) -> Result<Option<std::result::Result<Plan, String>>> {
-    if environment.egress.is_empty() {
+    if environment.egress.is_empty() && consumers.is_empty() {
         return Ok(None);
     }
-    let bound = match environment.egress_of(ir) {
-        Ok(bound) => bound,
+    let in_document = || format!("in {}", document.display());
+    let mut platform = None;
+    let mut calls: BTreeMap<String, Arc<Call>> = BTreeMap::new();
+    for consumer in consumers {
+        let table = format!("[http.{}] url", consumer.call);
+        let sent =
+            Call::new(&consumer.call, &consumer.http(), &mut platform).map_err(|refused| {
+                anyhow!(
+                    "{}",
+                    format!("{refused:#}").replacen(&table, &consumer.url_variable, 1)
+                )
+            })?;
+        calls.insert(consumer.call.clone(), Arc::new(sent));
+    }
+    // Each bound event, with what binds it: `[egress]` or a consumer's events variable.
+    let mut bound: Vec<(spindle_capability::Egress, &str)> = match environment.egress_of(ir) {
+        Ok(bound) => bound
+            .into_iter()
+            .map(|egress| (egress, "[egress]"))
+            .collect(),
         Err(refused) => return Ok(Some(Err(refused.to_string()))),
     };
+    for consumer in consumers {
+        // A name beside `*` is resolved too, so a name no component publishes is refused.
+        let resolved = match &consumer.events {
+            Events::Every(beside) => Environment::egress_to(ir, Some(beside), &consumer.call)
+                .and_then(|_| Environment::egress_to(ir, None, &consumer.call)),
+            Events::Named(events) => Environment::egress_to(ir, Some(events), &consumer.call),
+        };
+        match resolved {
+            Ok(egresses) => bound.extend(
+                egresses
+                    .into_iter()
+                    .map(|egress| (egress, consumer.events_variable.as_str())),
+            ),
+            Err(EnvironmentError::EgressUnpublished { event }) => {
+                return Ok(Some(Err(format!(
+                    "{} names {event}, but no component of the specification publishes an event \
+                     of that name",
+                    consumer.events_variable
+                ))));
+            }
+            Err(refused) => return Ok(Some(Err(refused.to_string()))),
+        }
+    }
     let placements = match spindle_host::admit(ir, environment) {
         Ok(placements) => placements,
         Err(refusal) => return Ok(Some(Err(refusal.to_string()))),
@@ -131,19 +184,25 @@ pub(crate) fn plan(
         .count();
     let mut kept = BTreeMap::new();
     let mut lanes: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
-    for egress in bound {
+    for (egress, binding) in bound {
         let component = egress.component.as_str();
         if !kept.contains_key(component) {
             let place = match store(component) {
                 Some("sqlite") => Kept::Sqlite,
-                Some(crate::database::POSTGRES) => {
-                    Kept::Postgres(crate::database::database()?, sharing)
-                }
+                Some(crate::database::POSTGRES) => Kept::Postgres(
+                    crate::database::database().with_context(in_document)?,
+                    sharing,
+                ),
                 other => {
+                    let posts = if binding == "[egress]" {
+                        "posts"
+                    } else {
+                        "names"
+                    };
                     return Ok(Some(Err(format!(
-                        "[egress] posts {}, which {component} publishes, but {component} keeps \
-                         its state in {}: an egress keeps its cursor in the component's store, \
-                         so the component's state must be kept in sqlite or postgres",
+                        "{binding} {posts} {}, which {component} publishes, but {component} \
+                         keeps its state in {}: an egress keeps its cursor in the component's \
+                         store, so the component's state must be kept in sqlite or postgres",
                         egress.event,
                         other.unwrap_or("memory")
                     ))));
@@ -156,18 +215,17 @@ pub(crate) fn plan(
             .or_default()
             .insert(egress.event);
     }
-    let mut platform = None;
-    let mut calls: BTreeMap<String, Arc<Call>> = BTreeMap::new();
     let mut planned = Vec::with_capacity(lanes.len());
     for ((component, call), events) in lanes {
         let sent = match calls.get(&call) {
             Some(sent) => Arc::clone(sent),
             None => {
-                let declared = environment
-                    .http
-                    .get(&call)
-                    .ok_or_else(|| anyhow!("[egress] names the call `{call}`, which is absent"))?;
-                let sent = Arc::new(Call::new(&call, declared, &mut platform)?);
+                let declared = environment.http.get(&call).ok_or_else(|| {
+                    anyhow!("[egress] names the call `{call}`, which is absent")
+                        .context(in_document())
+                })?;
+                let sent =
+                    Arc::new(Call::new(&call, declared, &mut platform).with_context(in_document)?);
                 calls.insert(call.clone(), Arc::clone(&sent));
                 sent
             }
