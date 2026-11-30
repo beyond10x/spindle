@@ -31,6 +31,17 @@ are Spindle's releases.
   The test step of pull request 146's Gate (103033 ms against the band 20601 ms of 76299 ms) now
   passes; the edge is 106819 ms (`story:kpi-sampled-band-holds-runner-spread`).
 
+### Changed
+
+- `spindle-kpi take` and `spindle-kpi check` (`task kpi:take`, `task check:kpi`) refuse with
+  exit 2 a measurement directory that does not exist or holds no measurement of a figure of their
+  lanes and job, of either kind; the refusal names the directory, the lanes and the job, and says
+  that a directory downloaded for a run on a build node sits in the tree, outside `target/` and
+  outside every path `.gitignore` names. A lane the call does not hold refuses nothing. `take`
+  ends with `kpi: take: <dir>: <n> figures of lanes <lanes> measured, <w> taken into the
+  baseline`, so a take that changes nothing still names what it read
+  (`story:kpi-take-refuses-an-empty-measurement`).
+
 ## [0.46.0] - 2026-11-30
 
 ### Added

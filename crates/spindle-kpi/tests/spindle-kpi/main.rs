@@ -6,6 +6,7 @@ mod adversary_w51_u2;
 mod adversary_w52_u1;
 mod adversary_w53_u2;
 mod check;
+mod empty;
 mod measure;
 mod record;
 mod support;
