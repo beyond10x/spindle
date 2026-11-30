@@ -24,9 +24,11 @@ types:
       - runtime.rally.envelopes
       - runtime.rally.envelope_bytes
       - runtime.rally.allocations
+      - runtime.rally.store_calls
       - runtime.notes.commands
       - runtime.notes.store_rows
       - runtime.notes.store_bytes
       - runtime.notes.host_turns
       - runtime.notes.allocations
+      - runtime.notes.store_calls
       - runtime.bulk_write.log_calls
