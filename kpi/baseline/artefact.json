@@ -1,0 +1,41 @@
+{
+  "figures": [
+    {
+      "id": "artefact.release.x86_64-unknown-linux-gnu.published_binary_bytes",
+      "value": 46184880
+    },
+    {
+      "id": "artefact.release.aarch64-unknown-linux-gnu.published_binary_bytes",
+      "value": 38307224
+    },
+    {
+      "id": "artefact.release.x86_64-unknown-linux-musl.published_binary_bytes",
+      "value": 45595960
+    },
+    {
+      "id": "artefact.release.aarch64-apple-darwin.published_binary_bytes",
+      "value": 49812192
+    },
+    {
+      "id": "artefact.release.x86_64-apple-darwin.published_binary_bytes",
+      "value": 54868640
+    },
+    {
+      "id": "artefact.release.ui.dist_bytes",
+      "value": 90299
+    },
+    {
+      "id": "artefact.release.ui.panel_bytes",
+      "value": 72378
+    },
+    {
+      "id": "artefact.release.image.linux-amd64.bytes",
+      "value": 69856869
+    },
+    {
+      "id": "artefact.release.image.linux-arm64.bytes",
+      "value": 72551120
+    }
+  ],
+  "lane": "artefact"
+}
