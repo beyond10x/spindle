@@ -14,13 +14,15 @@ scope:
   path: .github/workflows/ci.yml
 - confidence: cited
   path: AGENTS.md
+- confidence: cited
+  path: CHANGELOG.md
 - confidence: inferred
   path: Cargo.lock
 - confidence: cited
   path: Taskfile.yml
 - confidence: inferred
   path: crates/spindle-kpi
-revision: 11
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T19:52:04Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-29T19:52:04Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":8}}}
@@ -256,3 +258,16 @@ Shared in wave 48, beside `story:run-component-answers-external-causes` and
 - `Taskfile.yml`, `.github/workflows/ci.yml`, `crates/spindle-kpi/`: this story alone in wave 48.
 - Merge order: `story:run-component-answers-external-causes`, then
   `story:deploy-launches-any-model`, then this story, last.
+
+## Delivered
+
+Wave 48, unit U3, merged into wave/48 at 0054a0e07 (unit 507f45a59, adversary merge 1f5715233 of 4d43dddc0, round 2 b332e9753). The adversary's red cases: deleting a lane's baseline file switched off its rules with exit 0; flipping `better` turned a worse baseline into a better one; an `authorized_by` carried from the compared revision excused a further worsening; a value at the edge of i64 panicked; the writer scan missed a call split over lines and `cp -t` / `mv --target-directory=`.
+
+Changed from the plan, during the wave:
+
+- A loosening against the compared revision (a worse value, a wider band, a flipped `better`, an exact figure made sampled, a deleted baseline file) needs an `authorized_by` the compared entry does not already carry.
+- `worse_by`, `band`, `seed`'s median and spread compute in i128; `record --bytes-of` refuses an overflowing sum with exit 2.
+- The writer scan reads statements (a call joined to its closing parenthesis, a shell line joined across `\`), and takes a target directory from `-t`, a cluster ending in `t` and `--target-directory` for `cp`, `mv`, `install` and `ln`. A path built in a variable is still not found.
+- A figure removed from the enum, the catalogue and the baseline together is not flagged: no entry is left to carry a decision.
+- `src/baseline.rs` holds `take` and `seed`; `spindle-kpi-api` is used with `default-features = false`, so `serde_json/arbitrary_precision` stays off the workspace; `check` exits 2 when `--against` does not resolve; CI sets `KPI_AGAINST: HEAD^1`.
+- `seed` takes the mean of the two middle runs, rounded half up, for an even count; it refuses a wider band without `AUTHORIZED_BY` only once the figure has a baseline entry.

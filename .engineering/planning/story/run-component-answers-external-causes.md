@@ -12,15 +12,27 @@ scope:
 - confidence: inferred
   path: AGENTS.md
 - confidence: cited
+  path: CHANGELOG.md
+- confidence: cited
+  path: crates/spindle-cli/src/calls.rs
+- confidence: cited
   path: crates/spindle-cli/src/cli.rs
 - confidence: cited
   path: crates/spindle-cli/src/component.rs
 - confidence: cited
   path: crates/spindle-cli/src/main.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/fixtures/adversary-w48-u1-relay/domains/approval.yaml
+- confidence: cited
+  path: crates/spindle-cli/tests/fixtures/adversary-w48-u1-relay/domains/front.yaml
+- confidence: cited
+  path: crates/spindle-cli/tests/fixtures/adversary-w48-u1-relay/system.yaml
 - confidence: inferred
   path: crates/spindle-cli/tests/fixtures/split-http-cause
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/adversary_w45_u2.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w48_u1.rs
 - confidence: inferred
   path: crates/spindle-cli/tests/spindle-cli/http_cause.rs
 - confidence: inferred
@@ -35,7 +47,7 @@ scope:
   path: website/docs/concepts/environment-and-admission.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 11
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T19:52:03Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-29T19:52:03Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":8}}}
@@ -238,3 +250,15 @@ Shared in wave 48, beside `story:deploy-launches-any-model` and `story:kpi-ratch
 - `Cargo.lock`: not touched; no dependency is added.
 - Merge order: this story first, then `story:deploy-launches-any-model`, then
   `story:kpi-ratchet-check`.
+
+## Delivered
+
+Wave 48, unit U1, merged into wave/48 at d9fa30f5e (unit caa6ca01d, adversary merge a629237ce of ddb31218f, round 2 2ce3ba050). The adversary's red case: a `run --component` process blocked in an external call ignored SIGTERM until the call returned (up to 30 s), past the process launcher's 5 s grace, so a stop under `deploy` would kill it and leave its state directory behind.
+
+Changed from the plan, during the wave:
+
+- `Calls::giving_up_when` (`crates/spindle-cli/src/calls.rs`): a call under way checks the run's signal flag every 10 ms and is given up on SIGINT or SIGTERM; its command fails as undecided, as on a failed call, and the run exits 130 or 143.
+- The `run` help says that under `--component` a view read waits behind a call too: the component answers reads on the thread that runs its commands.
+- The served `run` keeps waiting for a call under way on a signal: its help promises the request under way finishes, and `deploy` launches `run --component` instances, not served runs.
+- `Host::component_deciding` and `Host::component` share one private `open_component`; `answering()` in `main.rs` is shared by the served run and `run --component`.
+- The adversary's relay fixture (`crates/spindle-cli/tests/fixtures/adversary-w48-u1-relay`) shows a cause reached through a link asked of its call once, a call slower than a peer's 10 s settle failing only that request, and a call that never answers timing out with both processes running on. `adversary_w48_u1::a_call_slower_than_a_peers_settle_fails_only_that_request` runs 12.5 s.

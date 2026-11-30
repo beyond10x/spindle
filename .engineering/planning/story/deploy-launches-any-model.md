@@ -12,18 +12,24 @@ relations:
 - depends_on: story:run-component-answers-external-causes
 scope:
 - confidence: cited
+  path: CHANGELOG.md
+- confidence: cited
   path: crates/spindle-cli/src/cli.rs
 - confidence: cited
   path: crates/spindle-cli/src/deploy.rs
 - confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w48_u2.rs
+- confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/deploy.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/main.rs
 - confidence: cited
   path: docs/design/observe.md
 - confidence: cited
   path: examples/placements/rally-processes.toml
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 10
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T19:52:03Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-29T19:52:04Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":8}}}
@@ -187,3 +193,12 @@ Shared in wave 48, beside `story:run-component-answers-external-causes` and
 - `Cargo.lock`: not touched.
 - Merge order: `story:run-component-answers-external-causes`, then this story, then
   `story:kpi-ratchet-check`.
+
+## Delivered
+
+Wave 48, unit U2, merged into wave/48 at bd45cddb7 (unit d95ca34dc, adversary merge 3c5071c1d of 3f204818a). The adversary's case: a deployed instance whose external cause is bound to an `[http.<name>]` call exited 1 on the unit alone; it holds once U1 is merged beneath it, as the plan's merge order has it.
+
+Changed from the plan, during the wave:
+
+- The second-specification and rally cases wait for one telemetry sample per instance on `/api/stream`, not on `/__spindle/metrics`: under `run` an idle instance counts nothing, so its metrics page has no series. `/__spindle/metrics` is still read where something is counted (`pad-0` after the `AllNotes` read, `rally-table-0` from its refused ticks).
+- Pre-existing, filed as a draft: an instance that exits at start shows only `Exited` on `/api/deployment`, with no exit code or stderr line, and its console log is removed with deploy's work directory (`crates/spindle-control/src/control.rs:785`).
