@@ -11,24 +11,64 @@ relations:
 scope:
 - confidence: cited
   path: AGENTS.md
-- confidence: inferred
+- confidence: cited
   path: CHANGELOG.md
 - confidence: cited
   path: Taskfile.yml
 - confidence: cited
+  path: crates/spindle-kpi-api/.ess-output/state.json
+- confidence: cited
+  path: crates/spindle-kpi-api/source.schema.json
+- confidence: cited
+  path: crates/spindle-kpi-api/types-report.json
+- confidence: cited
+  path: crates/spindle-kpi-api/types.rs
+- confidence: cited
+  path: crates/spindle-kpi/Cargo.toml
+- confidence: cited
   path: crates/spindle-kpi/src/baseline.rs
+- confidence: cited
+  path: crates/spindle-kpi/src/lib.rs
 - confidence: cited
   path: crates/spindle-kpi/src/main.rs
 - confidence: inferred
   path: crates/spindle-kpi/tests/samples
+- confidence: cited
+  path: crates/spindle-kpi/tests/samples/kpi-18336e24e/ess-kpi-test.json
+- confidence: cited
+  path: crates/spindle-kpi/tests/samples/kpi-18336e24e/kpi-baseline-test.json
+- confidence: cited
+  path: crates/spindle-kpi/tests/samples/step-history-ms.txt
 - confidence: inferred
   path: crates/spindle-kpi/tests/spindle-kpi
 - confidence: cited
   path: crates/spindle-kpi/tests/spindle-kpi/adversary_w51_u2.rs
 - confidence: cited
+  path: crates/spindle-kpi/tests/spindle-kpi/adversary_w53_u2.rs
+- confidence: cited
+  path: crates/spindle-kpi/tests/spindle-kpi/check.rs
+- confidence: cited
+  path: crates/spindle-kpi/tests/spindle-kpi/main.rs
+- confidence: cited
   path: crates/spindle-kpi/tests/spindle-kpi/take.rs
 - confidence: cited
+  path: crates/spindle-observe-api/.ess-output/state.json
+- confidence: cited
+  path: crates/spindle-observe-api/source.schema.json
+- confidence: cited
+  path: crates/spindle-observe-api/types-report.json
+- confidence: cited
+  path: crates/spindle-observe-api/types.rs
+- confidence: cited
   path: ess/domains/kpi.yaml
+- confidence: cited
+  path: ess/generated/jsonschema/.ess-output/state.json
+- confidence: cited
+  path: ess/generated/jsonschema/schema/types/spindle.kpi.BaselineEntry.schema.json
+- confidence: cited
+  path: ess/generated/jsonschema/schema/types/spindle.kpi.KpiBaseline.schema.json
+- confidence: cited
+  path: ess/generated/jsonschema/schema/types/spindle.kpi.Spread.schema.json
 - confidence: cited
   path: ess/kpi/build.json
 - confidence: cited
@@ -46,8 +86,18 @@ scope:
 - confidence: cited
   path: kpi/baseline/test.json
 - confidence: cited
+  path: scripts/gate-scripts.adversary-test.sh
+- confidence: cited
   path: scripts/kpi-catalogue.adversary-test.sh
-revision: 5
+- confidence: cited
+  path: ui/src/api/generated/.ess-output/state.json
+- confidence: cited
+  path: ui/src/api/generated/source.schema.json
+- confidence: cited
+  path: ui/src/api/generated/types-report.json
+- confidence: cited
+  path: ui/src/api/generated/types.ts
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T11:51:36Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-30T11:51:36Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":8}}}
@@ -353,7 +403,7 @@ the test step stays within 120 s.
 - `ci.docs.wall_ms` in `kpi/baseline/ci.json` has a spread of 20 runs whose `first_run` and
   `last_run` are attempts of run 46411284374. The report lists the 20 `<run>/<attempt>` lines
   that `task kpi:seed` read.
-- Every entry whose band widened carries `approval-record:wave53-approval` in `authorized_by`.
+- Every entry whose band widened carries `approval-record:wave53-bands` in `authorized_by` (D5 as delivered; `approval-record:wave53-approval` was carried by `ci.macos.wall_ms` from U1).
   On the pull request, `spindle-kpi check --against HEAD^1` in the Gate, PostgreSQL, macOS and
   Build documentation jobs prints no `baseline-worse-without-decision`.
 - The report lists each Gate attempt of pull request 149 that ran with this change. For each it
@@ -442,3 +492,22 @@ Every line reference is read at 18336e24e. Each line is **cited** (read in the t
   critic's reading.
 - **Would collide with:** any unit that touches `seed` or the `spindle-kpi` CLI, the tolerance or
   spread of a sampled figure, or the percent column of the catalogue table.
+
+## Delivered
+
+Wave 53, unit U2, merged into wave/53 at dd0b73bbc and 3babcb229 (unit 4b40a81b9, adversary merge 0d65b268d of 81eadd493, round 2 cda0e52a5, round 3 e0a153ab1), with the two docs seeds at afe9840fe. `spindle-kpi seed` sets a sampled figure's band to `ceil(150 * max(max - median, median - min) / median)` of its spread and refuses fewer than 20 runs; `spindle-kpi reband --figure <id>` (`task kpi:reband`) applies the same rule to a committed spread, writes `authorized_by` into the baseline entry when it widens, and both refuse a decision the entry already carries. All nine sampled figures follow the rule:
+
+- moved by `reband` under `approval-record:wave53-bands`: `test.workspace.step_ms` 27 → 40 %, `test.workspace.slowest_ms` 74 → 111 %, `test.postgres.run_ms` 23 → 35 %, `build.gate.test_build_ms` 39 → 59 %, `docs.build_ms` 175 → 258 %, `ci.gate.wall_ms` 15 → 22 %, `ci.macos.wall_ms` 40 → 59 %;
+- seeded fresh from attempts 1-20 of run 46411284374: `ci.docs.wall_ms` 84000 ms at 33 % (min 68000, max 102000), `docs.page_check_ms` 192 ms at 145 % (min 158, max 377).
+
+D1: no commit moved the test step. Over 101 Gate jobs in five groups by test count, the step's median went from 76.3 s (the seed) to 85.2 s (2749-2756 tests); on the fastest runs the 2680 tests the seed ran sum 571-580 s in every group, and the tests added since add 13.4-14.3 s. The spread between runners on one commit is 20-30 %. Pull request 149's six Gate attempts on 18336e24e measured the step at 75.1, 100.6, 95.7, 99.2, 74.3 and 99.8 s: three failed the old edge of 96.9 s, all six are inside the new edge of 106.8 s; their Gate wall times (423, 487, 423 s where the span exists) are inside 555.1 s.
+
+The adversary found two red cases: `reband` under a decision the entry already carries left a tree that `check` refuses against its start (the macOS wall figure carried the wave's approval from U1), and two committed bands were not yet the rule of a 20-run spread. Round 2 refuses a carried decision in `seed` and `reband` and moves every widening to `approval-record:wave53-bands`; the coordinator's seeds made the second case green.
+
+Changed from the plan, during the wave:
+
+- The widenings name `approval-record:wave53-bands`, not `approval-record:wave53-approval` (D5): a widening needs a decision the compared entry does not carry.
+- Round 3: the wave 52 case that asks each docs band to cover its seed with one second of margin applies the margin only to a seed in whole seconds; the page check is seeded in milliseconds from the `within` line.
+- The page check's median moved from 67 ms to 192 ms under the same decision: since wave 52 the timed span includes cargo's freshness check before the generator runs, so the old 15 runs time a smaller span.
+- The history case also asserts the factor of 150, since a factor of 125 or more gives 0 of 79 on its own data.
+- The test count is 2763 after the adversary's cases.

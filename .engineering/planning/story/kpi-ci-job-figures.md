@@ -20,14 +20,20 @@ scope:
 - confidence: cited
   path: .github/workflows/pages.yml
 - confidence: cited
+  path: AGENTS.md
+- confidence: cited
+  path: CHANGELOG.md
+- confidence: cited
   path: ess/kpi/ci.json
 - confidence: cited
   path: kpi/baseline/ci.json
-- confidence: inferred
+- confidence: cited
   path: scripts/gate-scripts.adversary-test.sh
 - confidence: cited
   path: scripts/kpi-catalogue.adversary-test.sh
-revision: 13
+- confidence: cited
+  path: scripts/kpi-ci-span.sh
+revision: 15
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T10:27:36Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":23}}}
 - {from: "proposed", to: "active", at: "2026-11-30T10:27:36Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":23}}}
@@ -272,3 +278,16 @@ adjusted to D10-D14 in revision 6. Every line is **cited** (read from the story 
   only in the wall step is never reported missing: `Taskfile.yml:563` (check:kpi default
   `runtime,test,build`), `Taskfile.yml:285-286` (postgres `LANES=test`), `pages.yml:73` (`--lane
   docs`) — level 2, unproven
+
+## Delivered
+
+Wave 53, unit U1, merged into wave/53 at 2a63c06fc and a64d4cdac (unit 34915bdee, adversary merge 4b235b986 of d514ab7db, round 2 b9b1dc193, round 3 aa64764f3). The Gate, macOS and Build documentation jobs each write `KPI_JOB_STARTED` in a first step before the checkout and end with a step "Hold the job's wall time" (in Build documentation, the last step before "Upload the exact built site"): it takes the end time first, then records `ci.<job>.wall_ms` and runs `spindle-kpi check --job <job> --lane ci --against HEAD^1`. The three rust-cache steps carry `id: cache`; a run whose cache was not restored by its exact key prints `not held: cache miss` and exits 0. `scripts/kpi-ci-span.sh` reads a job's span from the step times of the jobs API and writes the runs file `task kpi:seed` reads. `kpi/baseline/ci.json` holds the three figures; macOS is seeded from 31 cache-restored `main` runs, the Gate from 20, and Build documentation from 20 attempts of pull request 149's job (run 46411284374) by `story:kpi-sampled-band-holds-runner-spread`, which owns the Gate and docs seeds after revision 8.
+
+The adversary found five red cases: the baseline lacked two of the three figures, so the lane-wide `unmatched` rule failed all three jobs; a wall step that compiles before it reads the clock passed the structure check (three jobs); and the span helper counted Upload on a docs run without a wall step. Round 2 holds `ended=$(date +%s)` as the wall step's first line, ends the span before Upload, seeds all three figures and checks that each band covers its seed with one second of margin.
+
+Changed from the plan, during the wave:
+
+- Round 3: pull request 149's first runs failed every wall step with `unexpected EOF while looking for matching` quote. GitHub runs `run:` under `bash -e`, and the start-step guard held an apostrophe inside `${...:?}`, which bash reads as an opening quote. The cases ran the steps under `sh`, which accepted it. The guard's message has no quote now, the cases run every wall step under `bash -e` and `bash -n`, and a structural case refuses a quote inside `${...}`.
+- rust-cache at 6323deb reports `cache-hit` true only on an exact key match (`src/restore.ts:44-48`, `:62`); the key holds no branch, so a pull request that restores `main`'s entry reads `true`, and one that changes the lock, a manifest's dependencies or the toolchain reads `false` and is not held.
+- 14 of the 31 macOS seed runs predate the current macOS steps; their spans (173-343 s) overlap the newer ones (169-341 s).
+- `AGENTS.md` gained one sentence on the start and wall steps and the span helper.
