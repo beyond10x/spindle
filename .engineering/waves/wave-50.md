@@ -1,6 +1,6 @@
 # Wave 50
 
-**In progress.** Planned by the coordinator on 2026-11-30. U1 closes the deployment generator's
+**Delivered.** Planned by the coordinator on 2026-11-30. U1 closes the deployment generator's
 event delivery and state directory, promised to cloudspec for 0.44.0. U2 fixes a defect the
 adversary of wave 49 found, where spindle answered differently from ESS's interpreter. U3 and U4
 are the first two lane stories of `epic:kpi-ratchet`: the runtime figures, and the release
