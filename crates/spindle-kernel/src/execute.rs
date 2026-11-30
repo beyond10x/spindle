@@ -2032,7 +2032,9 @@ impl<'a, 'ir> Run<'a, 'ir> {
                 // then write as one of their own rows: an `each:` element naming it updates it,
                 // or removes it, in place of the subject's own write.
                 let moving = rekeyed.is_some() && !outcome.affects.is_empty();
-                let key = crate::typed::spelled(&identity).into_owned();
+                // Spelled only where the row moves: an update that keeps its identity allocates
+                // nothing for it.
+                let key = moving.then(|| crate::typed::spelled(&identity).into_owned());
                 let affected = self.affect(
                     outcome,
                     entity,
@@ -2040,7 +2042,7 @@ impl<'a, 'ir> Run<'a, 'ir> {
                         .as_ref()
                         .map_or(&identity, |removal| &removal.identity),
                     &stored.row,
-                    moving.then_some((&key, &after)),
+                    key.as_ref().map(|key| (key, &after)),
                 )?;
                 self.prepare(outcome)?;
                 let events = self.emit(outcome, Some(&stored.row))?;
