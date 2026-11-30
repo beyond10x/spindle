@@ -126,7 +126,7 @@ const EGRESS_MARK: &str = "spindle.egress";
 /// The stream of the store's delivery cursor ([`Store::delivered`]), of the type [`MARKS`] is of:
 /// each of its events is one [`DELIVERED_MARK`], the last the cursor. No published event: a read
 /// of the events committed skips it.
-const DELIVERED: (&str, &str) = ("spindle:log", "delivered");
+pub(crate) const DELIVERED: (&str, &str) = ("spindle:log", "delivered");
 /// The event of [`DELIVERED`]: `{"position": <n>}`, the position up to which every
 /// `at_least_once` envelope the component sent was acknowledged.
 const DELIVERED_MARK: &str = "spindle.delivered";

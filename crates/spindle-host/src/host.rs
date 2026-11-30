@@ -933,6 +933,11 @@ struct Component {
     /// Whether it published an event since its delivery cursor was last saved
     /// ([`Host::replay_unsent`]).
     published: bool,
+    /// Whether its delivery cursor is kept, saved once each call that published settles
+    /// ([`Host::save_delivery`]): set by [`Host::replay_unsent`] on a host of one component, and
+    /// on a served host where the store held a cursor when it opened, so the cursor a split run
+    /// reads never trails what a served run on the same state delivered.
+    cursor: bool,
 }
 
 struct Periodic {
@@ -1329,7 +1334,12 @@ impl Host {
                     },
                 };
             let sender = Sender::new(name, router.clone())?.with_telemetry(sink.clone());
-            let store = Counted::new(store, owned(&ir, name), matches!(kept, Kept::Supplied));
+            let mut store = Counted::new(store, owned(&ir, name), matches!(kept, Kept::Supplied));
+            // A store opened in memory holds no cursor; one of a split run keeps it only once it
+            // replayed what the cursor left unsent (`Host::replay_unsent`).
+            let cursor = carried == IN_PROCESS
+                && !matches!(kept, Kept::Memory)
+                && store.delivery_position()?.is_some();
             components.insert(
                 name.clone(),
                 Component {
@@ -1341,6 +1351,7 @@ impl Host {
                     sink,
                     lost: false,
                     published: false,
+                    cursor,
                 },
             );
         }
@@ -3191,7 +3202,9 @@ impl Host {
         if self.remote.is_some() {
             return self.settle_remote(report, deliveries, true);
         }
-        let settled = self.settle_here(report, deliveries);
+        let settled = self
+            .settle_here(report, deliveries)
+            .and_then(|()| self.save_delivery());
         self.publish_queues();
         settled
     }

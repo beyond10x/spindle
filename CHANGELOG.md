@@ -28,9 +28,11 @@ are Spindle's releases.
   `Store::delivered`), saved once a call settled with nothing staged or unacknowledged; on start,
   once every link is up and before the ingress reads ready or a tick starts, the component stages
   the events committed after it again for its `at_least_once` bindings only (`Sender::restage`)
-  and waits until they settle. A store with no cursor yet saves its head and replays nothing. An
+  and waits until they settle. A store with no cursor yet saves its head and replays nothing; a
+  served run on a store holding a cursor keeps it too, and `state move` leaves it behind. An
   `at_most_once` event not sent before a crash is lost, and a restart starts each periodic binding
-  anew (`story:committed-events-survive-restart`).
+  anew. The replay settles its whole backlog under one `settle_within` bound
+  (`story:committed-events-survive-restart`).
 - The Gate, macOS and Build documentation jobs hold their own wall time against
   `kpi/baseline/ci.json`: a first step writes the job's start, and a step "Hold the job's wall
   time" records `ci.<job>.wall_ms` and runs `spindle-kpi check --job <job> --lane ci` (the last

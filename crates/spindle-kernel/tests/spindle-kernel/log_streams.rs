@@ -301,3 +301,34 @@ fn a_delivery_cursor_is_no_published_event() {
         "the reading handle reads no save either"
     );
 }
+
+/// `story:committed-events-survive-restart`: `state move` leaves the delivery cursor behind,
+/// since it names a position of the file's feed and PostgreSQL numbers the feed anew. A file
+/// holding cursors moves the same streams and events as one holding none.
+#[cfg(feature = "postgres")]
+#[test]
+fn a_state_move_copies_no_delivery_cursor() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let moved = |name: &str, cursor: bool| {
+        let path = directory.path().join(name);
+        {
+            let mut store = SqliteStore::open(&path).expect("SQLite opens");
+            for identity in ["t1", "t2"] {
+                store.commit(&opened(identity)).expect("the task commits");
+                if cursor {
+                    let head = store.events_head().expect("the head reads");
+                    store.delivered(head).expect("the cursor is saved");
+                }
+            }
+        }
+        spindle_kernel::StateSource::open(&path)
+            .expect("the file opens")
+            .check()
+            .expect("the file can move")
+    };
+    assert_eq!(
+        moved("cursor.sqlite", true),
+        moved("none.sqlite", false),
+        "the cursor's stream is not moved"
+    );
+}

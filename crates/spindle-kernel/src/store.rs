@@ -579,12 +579,13 @@ pub trait Store {
     /// The delivery cursor of the component this store holds: the position
     /// ([`Committed::position`]) up to which every `at_least_once` envelope the component sent was
     /// acknowledged, as [`Store::delivered`] last saved it; `None` where none was ever saved. Read
-    /// back after a restart (`story:committed-events-survive-restart`).
+    /// back after a restart (`story:committed-events-survive-restart`), and by a served run, which
+    /// keeps a cursor it finds. This default, a store that keeps none, holds none.
     ///
     /// # Errors
-    /// [`StoreError::Backend`] when the store cannot be read, or, this default, keeps no cursor.
+    /// [`StoreError::Backend`] when the store cannot be read.
     fn delivery_position(&mut self) -> Result<Option<u64>, StoreError> {
-        Err(no_delivery_cursor())
+        Ok(None)
     }
 
     /// Saves `position` as the delivery cursor ([`Store::delivery_position`]); a later save wins.
@@ -667,7 +668,7 @@ fn no_cursor() -> StoreError {
     )
 }
 
-/// What a store that keeps no delivery cursor answers ([`Store::delivery_position`]).
+/// What a store that keeps no delivery cursor answers to a save ([`Store::delivered`]).
 fn no_delivery_cursor() -> StoreError {
     StoreError::Backend(
         "this store keeps no delivery cursor; one needs memory, sqlite or postgres".to_owned(),

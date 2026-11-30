@@ -394,9 +394,6 @@ pub(super) struct Remote {
     refused: Vec<String>,
     ended: bool,
     stop: Option<Box<dyn Fn() -> bool + Send>>,
-    /// Whether the component's delivery cursor is kept: set by [`Host::replay_unsent`], after
-    /// which each call that settles saves it ([`Host::settle_remote`]).
-    delivery: bool,
     settings: LinkSettings,
 }
 
@@ -610,7 +607,6 @@ impl Host {
             refused: Vec::new(),
             ended: false,
             stop: None,
-            delivery: false,
             settings: LinkSettings::DEFAULT,
         });
         Ok(host)
@@ -944,7 +940,10 @@ impl Host {
     /// publishes is skipped, as [`Host::execute`] skips it; one whose bindings are all
     /// `at_most_once` stages nothing. Called once every link is up, before the component takes a
     /// request or a tick, on a store that outlives the run: the cursor is the only record of what
-    /// a peer acknowledged, so a store that does not stay is never asked.
+    /// a peer acknowledged, so a store that does not stay is never asked. The whole backlog
+    /// settles under one settle bound ([`LinkSettings::settle_within`]) and the cursor is saved
+    /// only after it: a backlog the peers do not run within the bound fails each start and is
+    /// sent again by the next, until the bound is raised.
     ///
     /// # Errors
     /// [`HostError::Store`] where the store cannot read its events or keep its cursor, and as
@@ -952,9 +951,12 @@ impl Host {
     pub fn replay_unsent(&mut self) -> Result<Report, HostError> {
         /// How many events one read of the log answers at most.
         const PAGE: usize = 256;
-        self.remote.as_mut().ok_or_else(Remote::missing)?.delivery = true;
+        if self.remote.is_none() {
+            return Err(Remote::missing());
+        }
         let wall = self.clock.wall();
         for component in self.components.values_mut() {
+            component.cursor = true;
             let Some(mut after) = component.store.delivery_position()? else {
                 let head = component.store.events_head()?;
                 component.store.delivered(head)?;
@@ -994,16 +996,15 @@ impl Host {
         Ok(report)
     }
 
-    /// Saves, where the delivery cursor is kept ([`Self::replay_unsent`]), the head of the store
-    /// of each component running here that published since its last save and holds nothing staged
-    /// and no `at_least_once` envelope unacknowledged: every envelope its events led to was
-    /// acknowledged (D3). One head read and one append per settled call that published.
-    fn save_delivery(&mut self) -> Result<(), HostError> {
-        if !self.remote.as_ref().is_some_and(|remote| remote.delivery) {
-            return Ok(());
-        }
+    /// Saves the head of the store of each component running here whose delivery cursor is kept
+    /// ([`Self::replay_unsent`], or a served host that opened a store holding one), that
+    /// published since its last save and holds nothing staged and no `at_least_once` envelope
+    /// unacknowledged: every envelope its events led to was acknowledged (D3). One head read and
+    /// one append per settled call that published.
+    pub(super) fn save_delivery(&mut self) -> Result<(), HostError> {
         for component in self.components.values_mut() {
-            if !component.published
+            if !component.cursor
+                || !component.published
                 || component.sender.staged() > 0
                 || component.sender.unacknowledged() > 0
             {

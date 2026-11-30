@@ -54,10 +54,16 @@ cursor**: the position up to which every `at_least_once` envelope it sent was ac
 once a call has settled with nothing left staged or unacknowledged. On a restart, once every link
 is up and before its ingress reads ready, it stages each event its store committed after the
 cursor again for its `at_least_once` bindings only, sends them and waits until they settle. A
-store that holds no cursor yet, as one a served run wrote, saves its head and replays nothing.
-Delivery stays at least once: a bound command can run twice where a crash falls between its
-acknowledgement and the cursor's save, and the receiver recognises a duplicate by the command's
-own identity. An `at_most_once` envelope committed and not yet sent before a crash is lost.
+store that holds no cursor yet, as one a served run wrote, saves its head and replays nothing. A
+served run on a store that holds a cursor keeps it as well, so a split run after it replays
+nothing the served run delivered. `state move` leaves the cursor behind: the PostgreSQL tables
+number their events anew, so the moved store holds no cursor and replays nothing at its first
+start. Delivery stays at least once: a bound command can run twice where a crash falls between
+its acknowledgement and the cursor's save, and the receiver recognises a duplicate by the
+command's own identity. An `at_most_once` envelope committed and not yet sent before a crash is
+lost. The replay waits for the whole backlog under one settle bound (`settle_within`) and saves
+the cursor only after it: a backlog the peers do not run within the bound fails each start, and
+each start sends it again, until the bound is raised.
 
 ### Dead letters
 
