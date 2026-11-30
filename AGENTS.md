@@ -249,9 +249,15 @@ cut from `main`:
    does not, as now, there is nothing to rebind: `check:conformance` reads no declaration.
 2. Run `task check`, exit 0.
 3. Commit `chore: release <version>` through the bot (`git add <paths> && b10x-gates bot --
-   commit -F <file>`), push the branch through the bot, open the pull request through
-   `b10x-gates api` and merge it with a merge commit once CI's `Gate` is green. `git fetch` and
-   confirm the merge commit on `origin/main`.
+   commit -F <file>`), push the branch through the bot and open the pull request through
+   `b10x-gates api`. It changes `Cargo.toml`, so `release.yml` runs on it, and its `kpi` job holds
+   the sizes the tag will publish against `kpi/baseline/artefact.json`. When `kpi` fails there (a
+   size over its 1 % band, or any shrink), take the sizes in on the branch before merging: `gh run
+   download <run> -n kpi-measured -D <dir>`, then `task kpi:take LANES=artefact MEASURED=<dir>
+   COMMIT=<the run's merge commit>` (with `AUTHORIZED_BY=<decision id>` for a worse value), and
+   commit `kpi/baseline/artefact.json` through the bot and push. Merge with a merge commit only
+   once CI's `Gate` and the release workflow run are green on the head that carries the take-in,
+   when one was needed. `git fetch` and confirm the merge commit on `origin/main`.
 4. Tag that merge commit and push the tag through the bot:
    `b10x-gates bot -- tag -a <version> <commit> -m "spindle <version>"`, then
    `b10x-gates bot -- push origin <version>`. Released tags are immutable.
@@ -278,8 +284,9 @@ cut from `main`:
    readings and the parent-death signal are Linux-only and compile to a declared refusal there.
    CI's `macOS` job checks and lints the workspace for both macOS targets and runs the in-process
    test lanes and the off-Linux refusals of the microVM crates. A target is added as a matrix row
-   in the `build` job and a name in the `sbom` and `sign` jobs' `targets`, with the `sbom`
-   job's count of targets. It never creates or edits the page and never replaces an asset. The
+   in the `build` job and a name in the `sbom`, `sign` and `kpi` jobs' `targets`, with the `sbom`
+   job's count of targets and a `published_binary_bytes` variant and catalogue entry in the
+   artefact lane. It never creates or edits the page and never replaces an asset. The
    `image` job, one row per gnu target on a runner of its architecture (`linux/amd64`,
    `linux/arm64`), builds [`Containerfile`](Containerfile) from the archive the `build` job checked:
    `gcr.io/distroless/cc-debian12:nonroot` pinned by digest, the binary copied in with
@@ -324,7 +331,8 @@ cut from `main`:
    and check the permissions of every job, refusing a `jobs:` section whose jobs are not each a
    `<name>:` line at 2 spaces with their keys at 4, or whose keys are quoted, escaped or written in
    flow style at any depth, under gawk and mawk alike. A pull request that changes the
-   workflow, the script or the Containerfile runs the builds, builds and checks both images, and
+   workflow, the script, the Containerfile, `Cargo.toml` or `kpi/baseline/artefact.json` runs the
+   builds and the `kpi` job, builds and checks both images, and
    publishes and pushes nothing. `workflow_dispatch` with `tag` backfills an existing tag whose
    page lacks the assets: a version older than 0.26.0 without a root `Containerfile` builds no
    image, and `publish` uploads the archives, the SBOM and `SHA256SUMS`, signed, without
@@ -338,6 +346,20 @@ cut from `main`:
    rebuilds the images, and their tag is left as it is only where the rebuilt images have the
    digests it lists, since a rebuilt binary that differs gives other images. `image-manifest`
    tags only on the registry's answer `<image>:<version>: not found`; any other error stops it.
+   Before anything is pushed, signed or uploaded, the `kpi` job (after `ui`, `build` and `image`,
+   which may be skipped; `contents: read` only) records the published `b10x-spindle` of each
+   build row as extracted from its archive, `ui/dist`, `ui/dist-panel` and, when `image` ran,
+   each checked image's uncompressed size (`image-size-<target>`, written on every event), uploads
+   `target/kpi/measured/` as `kpi-measured`, and runs `spindle-kpi check --lane artefact` for jobs
+   `release` and `release-image` against the release tag before the commit (`git describe` on
+   `HEAD^`); `image-push`, `image-manifest`, `sign` and `publish` need its success. A commit
+   without `crates/spindle-kpi` prints `kpi: <tag> has no artefact lane
+   (crates/spindle-kpi/Cargo.toml); nothing held` and passes. A tag whose `kpi` job failed stays
+   where it is and nothing of it is published: take its sizes into `kpi/baseline/artefact.json`
+   on `main` by a pull request (the next release pull request or one of its own, as in step 3),
+   then backfill the tag with `workflow_dispatch`, `tag` and `baseline_from_main: true`, which
+   holds the tag's sizes against `main`'s baseline (`git show $GITHUB_SHA:kpi/baseline/artefact.json`)
+   instead of the tag's; without that input a backfill holds them against the tag's own.
 7. Verify: the `Release` run for the tag succeeded; the page is authored by `b10x-bot[bot]`, is
    Latest and resolves to the tag's commit; it carries one archive per target, the SBOM, `IMAGES`
    and `SHA256SUMS`, each with its `<asset>.sigstore.json`, and `sha256sum --check SHA256SUMS`

@@ -633,7 +633,7 @@ job() {
 matrix=$(job build | sed -n 's/^ *- target: *//p' | sort)
 lists=$(sed -n 's/^ *targets="\(.*\)"$/\1/p' "$workflow")
 cases=$((cases + 1))
-[ "$(printf '%s\n' "$lists" | wc -l)" -eq 2 ] || fail "release.yml: expected the sbom and sign target lists, found: $lists"
+[ "$(printf '%s\n' "$lists" | wc -l)" -eq 3 ] || fail "release.yml: expected the sbom, sign and kpi target lists, found: $lists"
 printf '%s\n' "$lists" | while IFS= read -r list; do
     [ "$(printf '%s\n' $list | sort)" = "$matrix" ] || {
         echo "release-linux-binary-adversary: FAIL: release.yml: a target list ($list) is not the build matrix ($(echo $matrix))" >&2
@@ -2094,6 +2094,433 @@ for r3_awk in mawk gawk nawk original-awk; do
         [ "$("$r3_awk" -f "$work/permissions.awk" "$r3_copy" 2>&1)" = "$(awk -f "$work/permissions.awk" "$r3_copy" 2>&1)" ] ||
             fail "adversary_w34_u1_r3_facts_equal_under_each_awk: $r3_awk reads other facts than awk from $(basename "$r3_copy")"
     done
+done
+
+
+# --- the artefact lane -----------------------------------------------------------------------
+# story:kpi-release-artefact-figures: the kpi job holds the nine artefact sizes against
+# kpi/baseline/artefact.json before anything is pushed, signed or uploaded. Each kpi_* predicate
+# takes a copy of release.yml and passes on this tree; each copy kpi_mutant makes breaks one rule,
+# differs from release.yml and must be refused by its predicate. The steps run on stub archives, a
+# stub spindle-kpi and a git repository of three commits, so no case builds or reaches a network.
+kpi=$work/kpi
+mkdir -p "$kpi/tools"
+
+# The text of job <name> in <file>, its key line to the next job's.
+kjob() {
+    sed -n "/^  $2:\$/,/^  [a-z][a-z-]*:\$/p" "$1"
+}
+# The step of job <name> in <file> whose text holds <string>, from its `- ` line to the next step.
+kstep() {
+    kjob "$1" "$2" | awk -v want="$3" '
+        /^      - / || (NR > 1 && /^  [a-z]/) { if (found) { printf "%s", block; done = 1; exit } block = "" }
+        { block = block $0 "\n" }
+        !found && index($0, want) { found = 1 }
+        END { if (found && !done) printf "%s", block }
+    '
+}
+# The run block of that step into <out>; fails when it has none.
+krun() {
+    kstep "$1" "$2" "$3" | awk '
+        /^        run: \|$/ { body = 1; next }
+        body && /^          / { print substr($0, 11); next }
+        body && /^$/ { print ""; next }
+        body { exit }
+    ' >"$4"
+    [ -s "$4" ]
+}
+# One line per step of job <name> in <file>: its first line, " | ", its step-level if or none.
+ksteps() {
+    kjob "$1" "$2" | awk '
+        function flush() { if (n) print head " | " (cond == "" ? "none" : cond) }
+        /^      - / { flush(); n++; head = $0; cond = ""; next }
+        NR > 1 && /^  [a-z]/ { exit }
+        n && /^        if: / { cond = substr($0, 13) }
+        END { flush() }
+    '
+}
+held="\${{ steps.lane.outputs.held == 'true' }}"
+
+# adversary_kpi_gates_publication: image-push, image-manifest, sign and publish each need kpi and
+# end their if with its success, under a guard of an accepted form (no || outside parentheses).
+kpi_gates_publication() {
+    k_facts=$(awk -f "$work/permissions.awk" "$1")
+    for k_name in image-push image-manifest sign publish; do
+        kjob "$1" "$k_name" | grep -Eq '^    needs: \[(.*, )?kpi(, .*)?\]$' ||
+            { echo "the $k_name job does not need kpi"; return 1; }
+        kjob "$1" "$k_name" | grep -Eq "^    if: \\$\\{\\{ .* && needs\\.kpi\\.result == 'success' \\}\\}$" ||
+            { echo "the $k_name job's if does not end with kpi's success"; return 1; }
+        printf '%s\n' "$k_facts" | grep -Fqx "if $k_name 1" ||
+            { echo "the $k_name job's if is not a guard of an accepted form"; return 1; }
+    done
+}
+
+# adversary_kpi_needs_build_image_ui: the kpi job waits for the jobs whose output it measures.
+kpi_needs() {
+    for k_need in ui build image; do
+        kjob "$1" kpi | grep -Eq "^    needs: \\[(.*, )?$k_need(, .*)?\\]$" ||
+            { echo "the kpi job does not need $k_need"; return 1; }
+    done
+}
+
+# adversary_kpi_runs_when_image_skipped: the kpi job runs on a green ui and build and on an image
+# job that passed or was skipped (a commit without a Containerfile), and on nothing else.
+kpi_if() {
+    [ "$(kjob "$1" kpi | sed -n 's/^    if: //p')" = "\${{ !cancelled() && needs.ui.result == 'success' && needs.build.result == 'success' && (needs.image.result == 'success' || needs.image.result == 'skipped') }}" ] ||
+        { echo "the kpi job's if is not a green ui and build with an image job that passed or was skipped: $(kjob "$1" kpi | sed -n 's/^    if: //p')"; return 1; }
+}
+
+# adversary_kpi_holds_no_publishing_permission: the kpi job, which runs on a pull request, reads
+# contents and holds no id-token, packages or attestations scope.
+kpi_permissions() {
+    kjob "$1" kpi | grep -A1 -x '    permissions:' | grep -Fqx '      contents: read' ||
+        { echo "the kpi job has no permissions block of contents: read"; return 1; }
+    ! kjob "$1" kpi | grep -v '^ *#' | grep -Eq 'id-token|packages|attestations|write-all' ||
+        { echo "the kpi job holds id-token, packages, attestations or write-all"; return 1; }
+}
+
+# adversary_kpi_records_each_artefact: the kpi job's record step, on the archives of every build
+# matrix row, the two UI bundles and the image sizes, records published_binary_bytes of each row's
+# b10x-spindle as extracted from its archive (never the .tar.gz), the UI bundles as directories and
+# the two image sizes from their files when the image job ran, and nothing of the image otherwise.
+printf '#!%s\n' "$shell" >"$kpi/tools/spindle-kpi"
+cat >>"$kpi/tools/spindle-kpi" <<'STUB'
+log=${KPI_STUB_LOG:?}
+case $1 in
+    record)
+        {
+            printf '%s' "$*"
+            case $3 in
+                --bytes-of)
+                    if [ -f "$4" ]; then printf ' = file %s' "$(cat "$4")"; elif [ -d "$4" ]; then printf ' = dir'; fi
+                    ;;
+                --from-file) printf ' = %s' "$(cat "$4")" ;;
+            esac
+            printf '\n'
+        } >>"$log"
+        ;;
+    check)
+        printf '%s | baseline %s\n' "$*" "$(cat kpi/baseline/artefact.json 2>/dev/null || echo absent)" >>"$log"
+        [ "$3" != "$(cat "$KPI_STUB_FAILS" 2>/dev/null)" ]
+        ;;
+    *) exit 2 ;;
+esac
+STUB
+chmod 755 "$kpi/tools/spindle-kpi"
+kpi_record_run() {
+    rm -rf "$kpi/r"
+    mkdir -p "$kpi/r/tree/target/debug" "$kpi/r/pack" "$kpi/r/tmp/kpi/dist" "$kpi/r/tmp/kpi/ui-dist" \
+        "$kpi/r/tmp/kpi/ui-panel" "$kpi/r/tmp/kpi/image-size"
+    cp "$kpi/tools/spindle-kpi" "$kpi/r/tree/target/debug/spindle-kpi"
+    krun "$1" kpi "- name: Record the artefact sizes" "$kpi/r/record.sh" ||
+        { echo "the kpi job has no step 'Record the artefact sizes' with a run block"; return 1; }
+    for k_target in $(kjob "$1" build | sed -n 's/^ *- target: *//p'); do
+        k_name=b10x-spindle-0.26.0-$k_target
+        mkdir -p "$kpi/r/pack/$k_name"
+        printf 'binary of %s\n' "$k_target" >"$kpi/r/pack/$k_name/b10x-spindle"
+        printf 'license\n' >"$kpi/r/pack/$k_name/LICENSE"
+        tar -C "$kpi/r/pack" -czf "$kpi/r/tmp/kpi/dist/$k_name.tar.gz" "$k_name"
+    done
+    printf '<html>\n' >"$kpi/r/tmp/kpi/ui-dist/index.html"
+    printf '<html>\n' >"$kpi/r/tmp/kpi/ui-panel/panel.html"
+    printf '27952603\n' >"$kpi/r/tmp/kpi/image-size/x86_64-unknown-linux-gnu"
+    printf '26247391\n' >"$kpi/r/tmp/kpi/image-size/aarch64-unknown-linux-gnu"
+    : >"$kpi/r/log"
+    (cd "$kpi/r/tree" && KPI_STUB_LOG=$kpi/r/log RUNNER_TEMP=$kpi/r/tmp VERSION=0.26.0 IMAGE_RAN=$2 \
+        GITHUB_STEP_SUMMARY=$kpi/r/summary bash "$kpi/r/record.sh" >"$kpi/r/out" 2>&1 </dev/null) ||
+        { echo "the record step fails with IMAGE_RAN=$2: $(cat "$kpi/r/out")"; return 1; }
+}
+kpi_records() {
+    ! kjob "$1" kpi | grep -Eq -- '--bytes-of[^#]*\.tar\.gz' || { echo "the kpi job measures an archive with --bytes-of"; return 1; }
+    for k_dir in dist ui-dist ui-panel image-size; do
+        kjob "$1" kpi | grep -Fqx "          path: \${{ runner.temp }}/kpi/$k_dir" ||
+            { echo "the kpi job downloads nothing into \${{ runner.temp }}/kpi/$k_dir"; return 1; }
+    done
+    kjob "$1" kpi | grep -Fqx '          pattern: image-size-*' || { echo "the kpi job downloads no image size"; return 1; }
+    for k_ran in true false; do
+        kpi_record_run "$1" "$k_ran" || return 1
+        k_want=2
+        for k_target in $(kjob "$1" build | sed -n 's/^ *- target: *//p'); do
+            k_want=$((k_want + 1))
+            grep -Eqx "record artefact\\.release\\.$k_target\\.published_binary_bytes --bytes-of [^ ]*/b10x-spindle = file binary of $k_target" "$kpi/r/log" ||
+                { echo "the build matrix target $k_target has no published_binary_bytes record of its archive's b10x-spindle: $(tr '\n' ';' <"$kpi/r/log")"; return 1; }
+        done
+        grep -Fqx "record artefact.release.ui.dist_bytes --bytes-of $kpi/r/tmp/kpi/ui-dist = dir" "$kpi/r/log" &&
+            grep -Fqx "record artefact.release.ui.panel_bytes --bytes-of $kpi/r/tmp/kpi/ui-panel = dir" "$kpi/r/log" ||
+            { echo "the UI bundles are not recorded as the two downloaded directories: $(tr '\n' ';' <"$kpi/r/log")"; return 1; }
+        if [ "$k_ran" = true ]; then
+            k_want=$((k_want + 2))
+            grep -Fqx "record artefact.release.image.linux-amd64.bytes --from-file $kpi/r/tmp/kpi/image-size/x86_64-unknown-linux-gnu = 27952603" "$kpi/r/log" &&
+                grep -Fqx "record artefact.release.image.linux-arm64.bytes --from-file $kpi/r/tmp/kpi/image-size/aarch64-unknown-linux-gnu = 26247391" "$kpi/r/log" ||
+                { echo "the image sizes are not recorded from their files when the image job ran: $(tr '\n' ';' <"$kpi/r/log")"; return 1; }
+        fi
+        [ "$(grep -c '^record ' "$kpi/r/log")" -eq "$k_want" ] ||
+            { echo "with IMAGE_RAN=$k_ran the step records $(grep -c '^record ' "$kpi/r/log") figures, not $k_want: $(tr '\n' ';' <"$kpi/r/log")"; return 1; }
+        ! grep -q '\.tar\.gz' "$kpi/r/log" || { echo "a record names an archive: $(tr '\n' ';' <"$kpi/r/log")"; return 1; }
+    done
+}
+
+# adversary_kpi_image_size_on_every_event: the image job writes its checked image's size and
+# uploads it as image-size-<target> on every event, a pull request included.
+printf '#!%s\n[ "$*" = "image inspect --format {{.Size}} spindle-check:x86_64-unknown-linux-gnu" ] || exit 2\necho 27952603\n' \
+    "$shell" >"$kpi/tools/docker"
+chmod 755 "$kpi/tools/docker"
+kpi_image_size() {
+    kstep "$1" image "- name: Record the checked image's size" >"$kpi/size-step"
+    [ -s "$kpi/size-step" ] && ! grep -q '^        if:' "$kpi/size-step" ||
+        { echo "the image job has no step 'Record the checked image's size', or it runs only on some events"; return 1; }
+    kstep "$1" image "name: image-size-\${{ matrix.target }}" >"$kpi/size-upload"
+    [ -s "$kpi/size-upload" ] || { echo "the image job uploads no image-size-<target>"; return 1; }
+    ! grep -q '^        if:' "$kpi/size-upload" || { echo "the image job uploads its size only on some events"; return 1; }
+    grep -q '^        uses: actions/upload-artifact@' "$kpi/size-upload" &&
+        grep -Fqx "          path: \${{ runner.temp }}/size/\${{ matrix.target }}" "$kpi/size-upload" &&
+        grep -Fqx '          if-no-files-found: error' "$kpi/size-upload" ||
+        { echo "the image-size upload is not the file the size step writes, or passes without it"; return 1; }
+    krun "$1" image "- name: Record the checked image's size" "$kpi/size.sh" || { echo "the size step has no run block"; return 1; }
+    rm -rf "$kpi/s"
+    mkdir -p "$kpi/s"
+    (PATH="$kpi/tools:$PATH" RUNNER_TEMP=$kpi/s TARGET=x86_64-unknown-linux-gnu PLATFORM=linux/amd64 \
+        CHECKED=spindle-check:x86_64-unknown-linux-gnu GITHUB_STEP_SUMMARY=$kpi/s/summary \
+        bash "$kpi/size.sh" >"$kpi/s/out" 2>&1 </dev/null) &&
+        [ "$(cat "$kpi/s/size/x86_64-unknown-linux-gnu" 2>/dev/null)" = 27952603 ] ||
+        { echo "the size step does not write the checked image's size to \$RUNNER_TEMP/size/<target>: $(cat "$kpi/s/out")"; return 1; }
+}
+
+# adversary_kpi_against_the_release_before: the kpi job fetches every tag and compares against the
+# release tag before its commit (on a tag run the previous release), never --against none; the
+# release figures are checked always, the release-image figures when the image job ran, and a
+# violation in either fails the step after both ran.
+# adversary_kpi_baseline_from_main: a backfill with baseline_from_main reads
+# kpi/baseline/artefact.json of the dispatching commit; any other run reads the tag's own.
+kg=$kpi/git
+mkdir -p "$kg/kpi/baseline"
+kgit() {
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$kg" -c user.name=adversary \
+        -c user.email=adversary@example.invalid -c commit.gpgsign=false -c tag.gpgsign=false "$@" >/dev/null 2>&1
+}
+kgit init -q -b main
+printf 'of 0.42.0\n' >"$kg/kpi/baseline/artefact.json"
+kgit add kpi && kgit commit -q -m 0.42.0 && kgit tag -a 0.42.0 -m 0.42.0 && kgit tag -a not-a-release -m other
+printf 'of 0.43.0\n' >"$kg/kpi/baseline/artefact.json"
+kgit commit -q -a -m 0.43.0 && kgit tag -a 0.43.0 -m 0.43.0
+printf 'of main\n' >"$kg/kpi/baseline/artefact.json"
+kgit commit -q -a -m main
+kpi_main=$(git -C "$kg" rev-parse HEAD)
+kgit checkout -q 0.43.0
+mkdir -p "$kg/target/debug"
+cp "$kpi/tools/spindle-kpi" "$kg/target/debug/spindle-kpi"
+# <check.sh> <event> <baseline_from_main> <image ran> [job whose check fails]
+kpi_check_run() {
+    kgit checkout -q -f 0.43.0
+    : >"$kpi/c-log"
+    printf '%s\n' "${5:-}" >"$kpi/c-fails"
+    (cd "$kg" && KPI_STUB_LOG=$kpi/c-log KPI_STUB_FAILS=$kpi/c-fails GITHUB_EVENT_NAME=$2 GITHUB_SHA=$kpi_main \
+        BASELINE_FROM_MAIN=$3 IMAGE_RAN=$4 TAG=0.43.0 COMMIT=x GITHUB_STEP_SUMMARY=$kpi/c-summary \
+        bash "$1" >"$kpi/c-out" 2>&1 </dev/null)
+}
+kpi_check_wants() {
+    k_want="check --job release --lane artefact --against 0.42.0 | baseline of $1"
+    [ "$2" = false ] || k_want="$k_want
+check --job release-image --lane artefact --against 0.42.0 | baseline of $1"
+    [ "$(cat "$kpi/c-log")" = "$k_want" ]
+}
+kpi_against() {
+    ! kjob "$1" kpi | grep -q -- '--against none' || { echo "the kpi job checks with --against none"; return 1; }
+    kstep "$1" kpi "uses: actions/checkout@" >"$kpi/checkout"
+    grep -Fqx '          fetch-depth: 0' "$kpi/checkout" && grep -Fqx '          fetch-tags: true' "$kpi/checkout" &&
+        grep -Fqx "          ref: \${{ needs.provenance.outputs.commit }}" "$kpi/checkout" ||
+        { echo "the kpi job's checkout is not the built commit with its whole history and tags"; return 1; }
+    krun "$1" kpi "- name: Hold the artefact sizes against the baseline" "$kpi/check.sh" ||
+        { echo "the kpi job has no step 'Hold the artefact sizes against the baseline' with a run block"; return 1; }
+    for k_ran in true false; do
+        kpi_check_run "$kpi/check.sh" push false "$k_ran" && kpi_check_wants 0.43.0 "$k_ran" ||
+            { echo "a tag run with IMAGE_RAN=$k_ran does not check against 0.42.0: $(tr '\n' ';' <"$kpi/c-log") $(cat "$kpi/c-out")"; return 1; }
+    done
+    grep -q '0\.42\.0' "$kpi/c-out" || { echo "the step does not name the tag it compares against: $(cat "$kpi/c-out")"; return 1; }
+    for k_job in release release-image; do
+        ! kpi_check_run "$kpi/check.sh" push false true "$k_job" && kpi_check_wants 0.43.0 true ||
+            { echo "a violation of job $k_job does not fail the step after both checks ran: $(tr '\n' ';' <"$kpi/c-log")"; return 1; }
+    done
+}
+kpi_baseline_from_main() {
+    kjob "$1" kpi | grep -Fqx "      BASELINE_FROM_MAIN: \${{ github.event_name == 'workflow_dispatch' && inputs.baseline_from_main }}" ||
+        { echo "the kpi job does not take BASELINE_FROM_MAIN from a backfill's input alone"; return 1; }
+    sed -n '/^  workflow_dispatch:$/,/^  [a-z]/p' "$1" | awk '/^      [a-z]/ { inside = ($0 == "      baseline_from_main:") } inside' >"$kpi/input"
+    grep -Fqx '        type: boolean' "$kpi/input" && grep -Fqx '        default: false' "$kpi/input" &&
+        grep -Fqx '        required: false' "$kpi/input" ||
+        { echo "the backfill has no optional boolean input baseline_from_main, false by default"; return 1; }
+    krun "$1" kpi "- name: Hold the artefact sizes against the baseline" "$kpi/check.sh" ||
+        { echo "the kpi job has no step 'Hold the artefact sizes against the baseline' with a run block"; return 1; }
+    kpi_check_run "$kpi/check.sh" workflow_dispatch true true && kpi_check_wants main true ||
+        { echo "a backfill with baseline_from_main does not hold against main's baseline: $(tr '\n' ';' <"$kpi/c-log") $(cat "$kpi/c-out")"; return 1; }
+    for k_run in "workflow_dispatch false" "push true" "pull_request true" "push false"; do
+        kpi_check_run "$kpi/check.sh" ${k_run% *} ${k_run#* } true && kpi_check_wants 0.43.0 true ||
+            { echo "a run of ${k_run% *} with BASELINE_FROM_MAIN=${k_run#* } does not hold against the tag's own baseline: $(tr '\n' ';' <"$kpi/c-log") $(cat "$kpi/c-out")"; return 1; }
+    done
+}
+
+# adversary_kpi_uploads_measured: the kpi job uploads target/kpi/measured/ as kpi-measured
+# whenever the commit has the lane, on every event, before the check, so a red check still leaves
+# the measurements to take in.
+kpi_uploads_measured() {
+    kstep "$1" kpi "name: kpi-measured" >"$kpi/upload"
+    [ -s "$kpi/upload" ] || { echo "the kpi job uploads no kpi-measured"; return 1; }
+    grep -q '^        uses: actions/upload-artifact@' "$kpi/upload" &&
+        grep -Fqx '          path: target/kpi/measured/' "$kpi/upload" &&
+        grep -Fqx "        if: $held" "$kpi/upload" ||
+        { echo "kpi-measured is not target/kpi/measured/ uploaded whenever the commit has the lane: $(tr '\n' ';' <"$kpi/upload")"; return 1; }
+    ksteps "$1" kpi >"$kpi/steps"
+    k_upload=$(grep -n '^      - name: Upload the measurements |' "$kpi/steps" | cut -d : -f 1)
+    k_check=$(grep -n '^      - name: Hold the artefact sizes against the baseline |' "$kpi/steps" | cut -d : -f 1)
+    [ -n "$k_upload" ] && [ -n "$k_check" ] && [ "$k_upload" -lt "$k_check" ] ||
+        { echo "the kpi job does not upload its measurements before it checks them"; return 1; }
+}
+
+# adversary_kpi_pull_request_paths: a pull request that sets the workspace version or changes the
+# artefact baseline runs the workflow, so the release pull request measures what its tag publishes.
+kpi_paths() {
+    sed -n '/^  pull_request:$/,/^[a-z]/p' "$1" >"$kpi/paths"
+    grep -Fqx '      - Cargo.toml' "$kpi/paths" && grep -Fqx '      - kpi/baseline/artefact.json' "$kpi/paths" ||
+        { echo "the pull_request paths lack Cargo.toml or kpi/baseline/artefact.json"; return 1; }
+}
+
+# adversary_kpi_guard_before_build: the kpi job's first step is its checkout and its second the
+# guard (id lane) that tests for crates/spindle-kpi/Cargo.toml and nothing about the baseline;
+# every later step, the build of spindle-kpi among them, runs only when the guard found the crate
+# (the image-size download also only when the image job ran), so a missing baseline skips nothing.
+kpi_guarded() {
+    ksteps "$1" kpi >"$kpi/steps"
+    case $(sed -n 1p "$kpi/steps") in
+        "      - uses: actions/checkout@"*" | none") ;;
+        *) echo "the kpi job's first step is not its unconditional checkout: $(sed -n 1p "$kpi/steps")"; return 1 ;;
+    esac
+    [ "$(sed -n 2p "$kpi/steps")" = "      - name: Whether the commit has the artefact lane | none" ] ||
+        { echo "the kpi job's second step is not the unconditional guard: $(sed -n 2p "$kpi/steps")"; return 1; }
+    kstep "$1" kpi "- name: Whether the commit has the artefact lane" | grep -Fqx '        id: lane' ||
+        { echo "the guard step has no id lane"; return 1; }
+    krun "$1" kpi "- name: Whether the commit has the artefact lane" "$kpi/guard.sh" || { echo "the guard has no run block"; return 1; }
+    grep -Fq '[ -f crates/spindle-kpi/Cargo.toml ]' "$kpi/guard.sh" && ! grep -Eq 'kpi/baseline|artefact\.json' "$kpi/guard.sh" ||
+        { echo "the guard does not test for crates/spindle-kpi/Cargo.toml alone"; return 1; }
+    [ "$(sed -n '3,$p' "$kpi/steps" | grep -c '')" -ge 7 ] || { echo "the kpi job has fewer than seven steps after its guard"; return 1; }
+    k_odd=$(sed -n '3,$p' "$kpi/steps" | while IFS= read -r k_line; do
+        case $k_line in
+            *" | $held") ;;
+            "      - name: Download the image sizes | \${{ steps.lane.outputs.held == 'true' && needs.image.result == 'success' }}") ;;
+            *) printf '%s;' "$k_line" ;;
+        esac
+    done)
+    [ -z "$k_odd" ] || { echo "a step after the guard runs on another condition than the commit having the lane: $k_odd"; return 1; }
+    kstep "$1" kpi "- name: Build spindle-kpi" | grep -Fq 'cargo build --locked -p spindle-kpi' ||
+        { echo "the kpi job has no step 'Build spindle-kpi'"; return 1; }
+    for k_tree in "without without" "with without" "with with"; do
+        kpi_guard_run "$kpi/guard.sh" $k_tree || return 1
+    done
+}
+# Runs the guard step in a stub checkout of tag 0.25.0 <with|without> crates/spindle-kpi and
+# <with|without> kpi/baseline/artefact.json, with a cargo that records being called.
+printf '#!%s\necho "$*" >>"%s"\n' "$shell" "$kpi/cargo-log" >"$kpi/tools/cargo"
+chmod 755 "$kpi/tools/cargo"
+kpi_guard_run() {
+    rm -rf "$kpi/g" "$kpi/cargo-log"
+    mkdir -p "$kpi/g/tree"
+    if [ "$2" = with ]; then mkdir -p "$kpi/g/tree/crates/spindle-kpi" && : >"$kpi/g/tree/crates/spindle-kpi/Cargo.toml"; fi
+    if [ "$3" = with ]; then mkdir -p "$kpi/g/tree/kpi/baseline" && printf '{}\n' >"$kpi/g/tree/kpi/baseline/artefact.json"; fi
+    : >"$kpi/g/output"
+    : >"$kpi/g/summary"
+    k_status=0
+    (cd "$kpi/g/tree" && PATH="$kpi/tools:$PATH" TAG=0.25.0 COMMIT=x VERSION=0.25.0 GITHUB_OUTPUT=$kpi/g/output \
+        GITHUB_STEP_SUMMARY=$kpi/g/summary bash "$1" >"$kpi/g/out" 2>&1 </dev/null) || k_status=$?
+    k_line="kpi: 0.25.0 has no artefact lane (crates/spindle-kpi/Cargo.toml); nothing held"
+    [ "$k_status" -eq 0 ] && [ ! -e "$kpi/cargo-log" ] ||
+        { echo "the guard with $2 the crate exits $k_status or runs cargo: $(cat "$kpi/g/out")"; return 1; }
+    if [ "$2" = without ]; then
+        [ "$(cat "$kpi/g/out")" = "$k_line" ] && grep -Fqx "$k_line" "$kpi/g/summary" &&
+            [ "$(cat "$kpi/g/output")" = held=false ] ||
+            { echo "a backfill of a tag without crates/spindle-kpi does not print '$k_line' and hold nothing: $(cat "$kpi/g/out") / $(cat "$kpi/g/output")"; return 1; }
+    else
+        [ "$(cat "$kpi/g/output")" = held=true ] && ! grep -q 'nothing held' "$kpi/g/out" ||
+            { echo "a commit with crates/spindle-kpi and $3 a baseline is not held: $(cat "$kpi/g/out") / $(cat "$kpi/g/output")"; return 1; }
+    fi
+}
+
+cat >"$kpi/mutant.awk" <<'AWK'
+function swap(s, from, to,    i) {
+    i = index(s, from)
+    return i ? substr(s, 1, i - 1) to substr(s, i + length(from)) : s
+}
+/^  [a-z][a-z0-9_-]*:$/ { jn = substr($1, 1, length($1) - 1); step = "" }
+/^[^ ]/ { jn = ""; step = "" }
+/^      - / { step = $0 }
+# The upload step of kpi-measured, moved behind the check.
+kind == "measured-after-check" && moving && (/^      - / || /^  [a-z]/) { moving = 0 }
+kind == "measured-after-check" && jn == "kpi" && $0 == "      - name: Upload the measurements" { moving = 1 }
+kind == "measured-after-check" && moving { moved = moved $0 "\n"; next }
+kind == "measured-after-check" && jn != "kpi" && moved != "" && /^  [a-z]/ { printf "%s", moved; moved = "" }
+kind == "needs-" jn && /^    needs: / { sub(/, kpi\]$/, "]") }
+kind == "if-" jn && /^    if: / { $0 = swap($0, " && needs.kpi.result == 'success' }}", " }}") }
+kind == "if-sign-skipped" && jn == "sign" && /^    if: / { $0 = swap($0, "needs.kpi.result == 'success' }}", "(needs.kpi.result == 'success' || needs.kpi.result == 'skipped') }}") }
+index(kind, "kpi-drops-") == 1 && jn == "kpi" && /^    needs: / { $0 = swap($0, ", " substr(kind, 11), "") }
+kind == "kpi-if-no-skipped" && jn == "kpi" && /^    if: / { $0 = swap($0, " || needs.image.result == 'skipped'", "") }
+kind == "kpi-if-no-status" && jn == "kpi" && /^    if: / { $0 = swap($0, "!cancelled() && ", "") }
+kind == "kpi-id-token" && jn == "kpi" && $0 == "      contents: read" { print; $0 = "      id-token: write" }
+kind == "kpi-packages" && jn == "kpi" && $0 == "      contents: read" { print; $0 = "      packages: read" }
+kind == "kpi-write-all" && jn == "kpi" && $0 == "    permissions:" { $0 = "    permissions: write-all" }
+kind == "kpi-target-dropped" && jn == "kpi" && /^          targets="/ { $0 = swap($0, " x86_64-apple-darwin\"", "\"") }
+kind == "build-row-added" && jn == "build" && $0 == "        include:" { print; print "          - target: riscv64gc-unknown-linux-gnu"; $0 = "            os: ubuntu-24.04" }
+kind == "archive-measured" && jn == "kpi" { $0 = swap($0, "--bytes-of \"$RUNNER_TEMP/kpi/bin/${name}/b10x-spindle\"", "--bytes-of \"$RUNNER_TEMP/kpi/dist/${name}.tar.gz\"") }
+kind == "image-record-off-pr" && jn == "kpi" { $0 = swap($0, "if [ \"$IMAGE_RAN\" = true ]; then", "if [ \"$GITHUB_EVENT_NAME\" = push ]; then") }
+kind == "size-step-if" && jn == "image" && $0 == "      - name: Record the checked image's size" { print; $0 = "        if: ${{ github.event_name != 'pull_request' }}" }
+kind == "size-upload-if" && jn == "image" && $0 == "      - name: Upload the checked image's size" { print; $0 = "        if: ${{ github.event_name != 'pull_request' }}" }
+kind == "size-upload-dropped" && jn == "image" { $0 = swap($0, "name: image-size-${{ matrix.target }}", "name: image-bytes-${{ matrix.target }}") }
+kind == "against-none" && jn == "kpi" { $0 = swap($0, "--against \"$against\"", "--against none") }
+kind == "against-head" && jn == "kpi" { $0 = swap($0, " HEAD^)", " HEAD)") }
+kind == "no-fetch-tags" && jn == "kpi" && $0 == "          fetch-tags: true" { next }
+kind == "shallow" && jn == "kpi" && $0 == "          fetch-depth: 0" { $0 = "          fetch-depth: 1" }
+kind == "measured-dropped" && jn == "kpi" { $0 = swap($0, "name: kpi-measured", "name: kpi-sizes") }
+kind == "measured-if-event" && jn == "kpi" && step == "      - name: Upload the measurements" && /^        if: / { $0 = swap($0, " }}", " && github.event_name != 'pull_request' }}") }
+kind == "paths-cargo" && jn == "pull_request" && $0 == "      - Cargo.toml" { next }
+kind == "paths-baseline" && jn == "pull_request" && $0 == "      - kpi/baseline/artefact.json" { next }
+kind == "build-unguarded" && jn == "kpi" && step == "      - name: Build spindle-kpi" && /^        if: / { next }
+kind == "guard-test-changed" && jn == "kpi" { $0 = swap($0, "[ -f crates/spindle-kpi/Cargo.toml ]", "[ -f Cargo.toml ]") }
+kind == "guard-baseline" && jn == "kpi" { $0 = swap($0, "if [ -f crates/spindle-kpi/Cargo.toml ]; then", "if [ -f crates/spindle-kpi/Cargo.toml ] && [ -f kpi/baseline/artefact.json ]; then") }
+kind == "guard-prints-other" && jn == "kpi" { $0 = swap($0, "has no artefact lane", "holds no artefact lane") }
+kind == "record-if-baseline" && jn == "kpi" && step == "      - name: Record the artefact sizes" && /^        if: / { $0 = swap($0, " }}", " && hashFiles('kpi/baseline/artefact.json') != '' }}") }
+kind == "from-main-always" && jn == "kpi" { $0 = swap($0, "if [ \"$GITHUB_EVENT_NAME\" = workflow_dispatch ] && [ \"$BASELINE_FROM_MAIN\" = true ]; then", "if true; then") }
+kind == "from-main-never" && jn == "kpi" { $0 = swap($0, "if [ \"$GITHUB_EVENT_NAME\" = workflow_dispatch ] && [ \"$BASELINE_FROM_MAIN\" = true ]; then", "if false; then") }
+kind == "from-main-input-only" && jn == "kpi" { $0 = swap($0, "if [ \"$GITHUB_EVENT_NAME\" = workflow_dispatch ] && [ \"$BASELINE_FROM_MAIN\" = true ]; then", "if [ \"$BASELINE_FROM_MAIN\" = true ]; then") }
+kind == "from-main-env" && jn == "kpi" { $0 = swap($0, "inputs.baseline_from_main }}", "inputs.baseline_from_main || true }}") }
+kind == "input-default-true" && jn == "workflow_dispatch" && $0 == "        default: false" { $0 = "        default: true" }
+{ print }
+AWK
+
+for k_pred in kpi_gates_publication kpi_needs kpi_if kpi_permissions kpi_records kpi_image_size kpi_against \
+    kpi_baseline_from_main kpi_uploads_measured kpi_paths kpi_guarded; do
+    cases=$((cases + 1))
+    why=$("$k_pred" "$workflow") || fail "adversary_$k_pred: release.yml: $why"
+done
+for k_item in kpi_gates_publication:needs-image-push kpi_gates_publication:needs-image-manifest \
+    kpi_gates_publication:needs-sign kpi_gates_publication:needs-publish kpi_gates_publication:if-image-push \
+    kpi_gates_publication:if-image-manifest kpi_gates_publication:if-sign kpi_gates_publication:if-publish \
+    kpi_gates_publication:if-sign-skipped kpi_needs:kpi-drops-ui kpi_needs:kpi-drops-build kpi_needs:kpi-drops-image \
+    kpi_if:kpi-if-no-skipped kpi_if:kpi-if-no-status kpi_permissions:kpi-id-token kpi_permissions:kpi-packages \
+    kpi_permissions:kpi-write-all kpi_records:kpi-target-dropped kpi_records:build-row-added \
+    kpi_records:archive-measured kpi_records:image-record-off-pr kpi_image_size:size-step-if \
+    kpi_image_size:size-upload-if kpi_image_size:size-upload-dropped kpi_against:against-none \
+    kpi_against:against-head kpi_against:no-fetch-tags kpi_against:shallow kpi_uploads_measured:measured-dropped \
+    kpi_uploads_measured:measured-if-event kpi_uploads_measured:measured-after-check kpi_paths:paths-cargo \
+    kpi_paths:paths-baseline kpi_guarded:build-unguarded kpi_guarded:guard-test-changed kpi_guarded:guard-baseline \
+    kpi_guarded:guard-prints-other kpi_guarded:record-if-baseline kpi_baseline_from_main:from-main-always \
+    kpi_baseline_from_main:from-main-never kpi_baseline_from_main:from-main-input-only \
+    kpi_baseline_from_main:from-main-env kpi_baseline_from_main:input-default-true; do
+    k_pred=${k_item%%:*}
+    k_kind=${k_item#*:}
+    awk -v kind="$k_kind" -f "$kpi/mutant.awk" "$workflow" >"$kpi/m-$k_kind.yml"
+    cases=$((cases + 1))
+    if cmp -s "$workflow" "$kpi/m-$k_kind.yml"; then
+        fail "adversary_$k_pred: the copy '$k_kind' is release.yml unchanged"
+    elif "$k_pred" "$kpi/m-$k_kind.yml" >/dev/null; then
+        fail "adversary_$k_pred: a copy of release.yml with '$k_kind' passes"
+    fi
 done
 
 echo "release-linux-binary-adversary: $cases cases, $failures failed"

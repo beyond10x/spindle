@@ -6,6 +6,17 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- The release workflow holds the sizes it is about to publish against `kpi/baseline/artefact.json`
+  before anything is pushed, signed or uploaded: a new `kpi` job records the published
+  `b10x-spindle` of each of the five targets, the two UI bundles and, when the image was built,
+  each image's uncompressed size, and checks them against the release before; `image-push`,
+  `image-manifest`, `sign` and `publish` need it. It runs on the release pull request too
+  (`Cargo.toml` and `kpi/baseline/artefact.json` join its paths), so the sizes are taken in before
+  the tag; a backfill takes `baseline_from_main` to hold a tag against `main`'s baseline
+  (`story:kpi-release-artefact-figures`).
+
 ## [0.43.0] - 2026-11-30
 
 ### Added
