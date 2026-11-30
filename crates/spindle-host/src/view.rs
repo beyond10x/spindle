@@ -909,6 +909,86 @@ impl Read<'_> {
         }
         fields
     }
+
+    /// The `Optional` parameters the read left out (no value present under `param.<name>`) that
+    /// leave `filter` unknown for the row: each one read by a term that is unknown for it, where
+    /// every `all:`, `any:` and `not:` above the term is unknown too, in the order the filter reads
+    /// them, once each. A term the row decides without them (`kind == "x"` true under an `any:`,
+    /// `defined(param.<name>)` false under an `all:`) is not looked into, so a filter unknown
+    /// only for another cause (an `Optional` field the row does not hold) names none.
+    fn omitted_parameters(&self, filter: &Predicate) -> Vec<String> {
+        let mut omitted = Vec::new();
+        self.collect_omitted(filter, &mut omitted);
+        omitted
+    }
+
+    /// [`Read::omitted_parameters`] of `predicate`, added to `omitted`.
+    fn collect_omitted(&self, predicate: &Predicate, omitted: &mut Vec<String>) {
+        if predicate.evaluate(self) != Truth::Unknown {
+            return;
+        }
+        match predicate {
+            Predicate::All(children) | Predicate::Any(children) => {
+                for child in children {
+                    self.collect_omitted(child, omitted);
+                }
+            }
+            Predicate::Not(inner) => self.collect_omitted(inner, omitted),
+            term => {
+                for path in term.fact_paths() {
+                    if let [namespace, name, ..] = path.segments()
+                        && namespace == ViewSpec::PARAM
+                        && !omitted.contains(name)
+                        && self
+                            .params
+                            .iter()
+                            .any(|param| &param.name == name && param.type_ref.is_optional())
+                        && !self.parameters.present(&FactPath::from_segments([name]))
+                    {
+                        omitted.push(name.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    /// The `Optional` fields of the source row `filter` compares, outside a `defined`, that no
+    /// `defined(<field>)` in the filter guards, in the order the filter reads them, once each: a
+    /// row that holds no value for one may leave the filter unknown with the parameters sent.
+    fn unguarded_fields(&self, filter: &Predicate) -> Vec<String> {
+        fn visit<'p>(
+            predicate: &'p Predicate,
+            read: &mut Vec<&'p FactPath>,
+            guarded: &mut Vec<&'p FactPath>,
+        ) {
+            match predicate {
+                Predicate::All(children) | Predicate::Any(children) => {
+                    for child in children {
+                        visit(child, read, guarded);
+                    }
+                }
+                Predicate::Not(inner) => visit(inner, read, guarded),
+                Predicate::Defined(path) => guarded.push(path),
+                term => read.extend(term.fact_paths()),
+            }
+        }
+        let (mut read, mut guarded) = (Vec::new(), Vec::new());
+        visit(filter, &mut read, &mut guarded);
+        let mut fields = Vec::new();
+        for path in read {
+            if let [name] = path.segments()
+                && !guarded.contains(&path)
+                && !fields.contains(name)
+                && self
+                    .fields
+                    .iter()
+                    .any(|field| &field.name == name && field.type_ref.is_optional())
+            {
+                fields.push(name.clone());
+            }
+        }
+        fields
+    }
 }
 
 impl FactSource for Read<'_> {
@@ -1010,9 +1090,19 @@ pub(crate) fn instant(at: SystemTime) -> Option<Rfc3339Instant> {
 /// ([`Read::unguarded_optional_fields`]), the refusal names the `defined` guard that leaves such
 /// rows out ([`guard`]); ESS's interpreter refuses the read all the same.
 ///
+/// Where the filter is unknown for the row through an `Optional` parameter the read left out
+/// ([`Read::omitted_parameters`]), the refusal is one of the read's parameters
+/// ([`Unheld::Omitted`]): ESS's interpreter refuses the read as it refuses any other unknown
+/// filter, but the caller answers it by sending the parameter, or by one of the two guarded forms
+/// of the filter it names ([`left_out`]). A row the filter decides without the parameter
+/// (`{any: [kind == "x", session_id == param.session_id]}` over a row of kind `x`) is answered as
+/// before, and a source without rows refuses nothing.
+///
 /// # Errors
-/// When the row, or a row a reference names, is not a value of its entity's declared fields,
-/// naming what it holds, or when the filter is unknown for it.
+/// [`Unheld::Omitted`] where the filter is unknown for the row through an `Optional` parameter
+/// the read left out, naming it; [`Unheld::Unsupported`] when the row, or a row a reference
+/// names, is not a value of its entity's declared fields, naming what it holds, or when the
+/// filter is unknown for it for another cause.
 pub(crate) fn holds(
     ir: &EssIr,
     view: &ResolvedView,
@@ -1021,7 +1111,7 @@ pub(crate) fn holds(
     referenced: &Referenced<'_>,
     parameters: &FactStore,
     now: Option<Rfc3339Instant>,
-) -> Result<bool, String> {
+) -> Result<bool, Unheld> {
     let Some(filter) = &view.filter else {
         return Ok(true);
     };
@@ -1037,20 +1127,95 @@ pub(crate) fn holds(
         }
         (facts, Navigated::new())
     } else {
-        (
-            bound(ir, view, &source_row(ir, view, identity, row)?)?,
-            navigated(ir, view, referenced)?,
-        )
+        source_row(ir, view, identity, row)
+            .and_then(|fields| bound(ir, view, &fields))
+            .and_then(|facts| Ok((facts, navigated(ir, view, referenced)?)))
+            .map_err(Unheld::Unsupported)?
     };
     match truth(ir, view, filter, &facts, parameters, &navigated, now) {
         (Truth::True, ..) => Ok(true),
-        (Truth::False, ..) | (Truth::Unknown, true, _) => Ok(false),
-        (Truth::Unknown, false, fields) => Err(format!(
+        (Truth::False, ..) | (Truth::Unknown, true, ..) => Ok(false),
+        (Truth::Unknown, false, fields, omitted) if !omitted.is_empty() => {
+            Err(Unheld::Omitted(left_out(filter, &omitted, &fields)))
+        }
+        (Truth::Unknown, false, fields, _) => Err(Unheld::Unsupported(format!(
             "the filter `{filter}` is unknown for a row, so the model does not determine the rows \
              it holds{}",
             guard(filter, &fields)
-        )),
+        ))),
     }
+}
+
+/// Why [`holds`] refuses a read, in words.
+#[derive(Debug)]
+pub(crate) enum Unheld {
+    /// The filter is unknown for a row through an `Optional` parameter the read left out
+    /// ([`Read::omitted_parameters`]): a refusal of the read's parameters, which the caller
+    /// answers by sending it or by guarding the filter ([`left_out`]).
+    Omitted(String),
+    /// Anything else: a row that is not a value of its entity's fields, or a filter unknown for
+    /// it with every parameter it compares with given.
+    Unsupported(String),
+}
+
+/// The refusal of a read that left out `omitted`, the `Optional` parameters `filter` is unknown
+/// for a row without ([`Read::omitted_parameters`]): it names them and the two guarded forms of
+/// the filter that answer such a read with rows, written as [`guard`] writes one, on one line as
+/// YAML flow ([`flow`]): `{all: [defined(param.<name>), <filter>]}`, which holds no row where the
+/// read leaves one out, and `{any: [{not: defined(param.<name>)}, <filter>]}`, which holds every
+/// row then. Where `fields`, the `Optional` fields of the row the filter compares unguarded
+/// ([`Read::unguarded_fields`]), are not empty, it names them too: a row without one may leave
+/// the filter unknown with the parameters sent, which a guard `defined(<field>)` leaves out.
+fn left_out(filter: &Predicate, omitted: &[String], fields: &[String]) -> String {
+    let defined = |name: &String| {
+        Predicate::Defined(FactPath::from_segments([
+            ViewSpec::PARAM.to_owned(),
+            name.clone(),
+        ]))
+    };
+    let none = Predicate::All(
+        omitted
+            .iter()
+            .map(defined)
+            .chain([filter.clone()])
+            .collect(),
+    );
+    let every = Predicate::Any(
+        omitted
+            .iter()
+            .map(|name| Predicate::Not(Box::new(defined(name))))
+            .chain([filter.clone()])
+            .collect(),
+    );
+    let (parameters, by, out) = match omitted {
+        [one] => (format!("the parameter {one}"), "it", "it"),
+        _ => (
+            format!("the parameters {}", omitted.join(" and ")),
+            "them",
+            "one of them",
+        ),
+    };
+    let unguarded = if fields.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; a row that holds no {} may leave the filter unknown even with {parameters} \
+             sent, which a guard {} beside the comparison leaves out",
+            fields.join(" or no "),
+            fields
+                .iter()
+                .map(|field| format!("defined({field})"))
+                .collect::<Vec<_>>()
+                .join(" and ")
+        )
+    };
+    format!(
+        "the filter `{filter}` compares {parameters}, which the read left out, so the model does \
+         not determine the rows it holds; send {parameters}, or guard the filter by {by}: {} \
+         holds no row where the read leaves {out} out, {} every row{unguarded}",
+        flow(&none.to_node()),
+        flow(&every.to_node()),
+    )
 }
 
 /// What a refusal of `filter` adds where `fields` ([`Read::unguarded_optional_fields`]) are the
@@ -1245,8 +1410,10 @@ fn bound(
 /// ([`Read`]); and, where it is unknown, whether it is unknown only through a reference that
 /// names no row ([`Read::absent_navigation`]) or an `Optional` parameter left out that a string
 /// operator compares with ([`Read::absent_text_operands`]), where ESS's interpreter hides the row;
-/// and, where it is unknown and the row is not hidden, the `Optional` fields a `defined` guard
-/// answers it by ([`Read::unguarded_optional_fields`]).
+/// and, where it is unknown and the row is not hidden, the `Optional` parameters the read left out
+/// that leave it unknown ([`Read::omitted_parameters`]) and, where there are some, the
+/// `Optional` fields of the row it compares unguarded ([`Read::unguarded_fields`]), else the
+/// `Optional` fields a `defined` guard answers it by ([`Read::unguarded_optional_fields`]).
 fn truth(
     ir: &EssIr,
     view: &ResolvedView,
@@ -1255,7 +1422,7 @@ fn truth(
     parameters: &FactStore,
     navigated: &Navigated,
     now: Option<Rfc3339Instant>,
-) -> (Truth, bool, Vec<String>) {
+) -> (Truth, bool, Vec<String>, Vec<String>) {
     let fields = ir.entity(&view.source).observable_fields();
     let read = Read {
         ir,
@@ -1270,12 +1437,16 @@ fn truth(
     let truth = predicate.evaluate(&read);
     let hidden = truth == Truth::Unknown
         && (read.absent_text_operands(predicate) || read.absent_navigation(predicate));
-    let fields = if truth == Truth::Unknown && !hidden {
+    if truth != Truth::Unknown || hidden {
+        return (truth, hidden, Vec::new(), Vec::new());
+    }
+    let omitted = read.omitted_parameters(predicate);
+    let fields = if omitted.is_empty() {
         read.unguarded_optional_fields(predicate)
     } else {
-        Vec::new()
+        read.unguarded_fields(predicate)
     };
-    (truth, hidden, fields)
+    (truth, hidden, fields, omitted)
 }
 
 /// The rows of `view`, an aggregate view (`aggregation`), over `held`, each an identity and the

@@ -243,6 +243,26 @@ fn text_filters_agree_with_the_interpreter() {
     crate::text_filters::agree_on("postgres", Box::new(store));
 }
 
+/// `story:view-filter-on-an-omitted-parameter` on PostgreSQL
+/// ([`crate::omitted_parameter::holds_on`]): a filter compared with an `Optional` parameter the
+/// read left out is refused as a refusal of the read's parameters, naming the two guarded forms,
+/// and every other read of the fixture answers what ESS's interpreter answers. Each host keeps
+/// `desk` in a store of its own.
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn an_omitted_parameter_is_refused_as_a_parameter() {
+    let url = std::env::var("SPINDLE_TEST_DATABASE_URL")
+        .expect("SPINDLE_TEST_DATABASE_URL names a loopback PostgreSQL (task check:postgres)");
+    let database = Database::new(url);
+    crate::omitted_parameter::holds_on("postgres", &|| {
+        let component = fresh();
+        Box::new(
+            PostgresStore::open(&database, &component, 1)
+                .unwrap_or_else(|error| panic!("the store of {component} opens: {error}")),
+        )
+    });
+}
+
 /// Adversary, wave 40 U6: the least time each round trip to PostgreSQL takes on a runner as
 /// loaded as 0.33.0's pull request's, where the case with 500 loans and no deadline took 15.7 s
 /// (`story:small-view-writer-test-within-lane-bound`): its reset made two round trips a loan (a

@@ -346,6 +346,13 @@ pub const CAPABILITIES: &[Capability] = &[
         "crates/spindle-host/tests/spindle-host/parameter_literal_filters.rs::the_consumer_filter_shapes_are_served",
     ),
     shipped(
+        "Execution",
+        "View filters on an omitted parameter",
+        "A view read that leaves out an Optional parameter its filter compares with (session_id == param.session_id, no session_id sent) is refused 400 on every store where a row's filter is unknown without it, as ESS's interpreter refuses the read, naming the parameter and the two guarded forms of the filter: {all: [defined(param.session_id), …]} answers no rows without it, {any: [{not: defined(param.session_id)}, …]} every row. A row the filter decides without the parameter is answered, a source without rows answers 200, and a filter unknown for another cause stays 501.",
+        "/docs/concepts/specification",
+        "crates/spindle-ingress/tests/spindle-ingress/view_parameters.rs::an_omitted_optional_parameter_a_filter_compares_with_is_refused_400",
+    ),
+    shipped(
         "Observe",
         "Counters derived from the specification",
         "spindle-telemetry counts commands by outcome, events, bindings, timer ticks and store writes per component; b10x-spindle metrics prints the catalogue, play prints the table's counters.",

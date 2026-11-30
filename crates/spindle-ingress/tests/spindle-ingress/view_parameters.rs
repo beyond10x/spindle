@@ -8,6 +8,12 @@
 //! `year`, at ESS's derived route). Every method, path and parameter location is read from the
 //! document `ess_gen::openapi::bound_json` projects with the binding `tests/fixtures/shelf-http.yaml`,
 //! and every `200` answer is validated against the schema that document declares for it.
+//!
+//! The fixture `spindle-host`'s `tests/fixtures/omitted-parameter` declares one component,
+//! `desk`, reached over the network, whose four views compare an item's `Optional` `session_id`
+//! with an `Optional` parameter `session_id` (`story:view-filter-on-an-omitted-parameter`): read
+//! without it, a filter ESS's interpreter cannot decide for a row is refused `400`, naming the
+//! parameter and the two guarded forms of the filter, on the memory and the SQLite store.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -434,6 +440,207 @@ fn a_missing_required_view_parameter_is_refused_400() {
         assert!(
             body["refused"].as_str().unwrap_or_default().contains(name),
             "the refusal names {name}: {body}"
+        );
+    }
+}
+
+const DESK: &str = "desk";
+const ADD_ITEM: &str = "org.desk.AddItem";
+const OF_SESSION: &str = "org.desk.ItemOfSession";
+const KIND_OR_SESSION: &str = "org.desk.KindOrSession";
+const OR_NONE: &str = "org.desk.ItemOfSessionOrNone";
+const OR_ALL: &str = "org.desk.ItemOfSessionOrAll";
+
+/// Items each of a session, two of kind `a`: no row of `KindOrSession` is decided without the
+/// session.
+const SESSIONS: [(&str, &str, Option<&str>); 3] = [
+    ("i1", "a", Some("s1")),
+    ("i2", "x", Some("s2")),
+    ("i3", "a", Some("s1")),
+];
+/// Items of kind `x`, one without a session: every row of `KindOrSession` is decided by its kind.
+const ALL_X: [(&str, &str, Option<&str>); 2] = [("i1", "x", Some("s1")), ("i2", "x", None)];
+
+fn desk_ir() -> EssIr {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../spindle-host/tests/fixtures/omitted-parameter");
+    spindle_spec::load(&fixture)
+        .expect("the omitted-parameter fixture compiles")
+        .ir
+}
+
+/// An environment whose only store is `supplied`, which the host is given one of.
+fn supplied() -> Environment {
+    Environment::parse(concat!(
+        "format = \"spindle-environment/1\"\n",
+        "name = \"omitted-parameter\"\n",
+        "os = \"linux\"\n",
+        "arch = \"x86_64\"\n",
+        "\n",
+        "[provides]\n",
+        "\"store.durable\" = [\"supplied\"]\n",
+        "\"store.ephemeral\" = [\"supplied\"]\n",
+        "clock = [\"system\"]\n",
+        "timer = [\"tokio\"]\n",
+        "channel = [\"in-process\"]\n",
+        "projection = [\"in-process\"]\n",
+        "\"ingress.network\" = [\"http-loopback\"]\n",
+    ))
+    .expect("the supplied environment parses")
+}
+
+/// The host serving the omitted-parameter fixture on a store it was given, with items added.
+struct Desk {
+    host: Host,
+    listener: Listener,
+    contract: Contract,
+}
+
+impl Desk {
+    fn open(store: Box<dyn spindle_kernel::Store>, items: &[(&str, &str, Option<&str>)]) -> Self {
+        let ir = desk_ir();
+        let component = ir
+            .components()
+            .values()
+            .find(|component| component.name.as_str() == DESK)
+            .expect("the fixture declares the component");
+        let contract = Contract(
+            serde_json::from_str(&ess_gen::openapi::json(&ir, component))
+                .expect("the projection is JSON"),
+        );
+        let surface = Surface::new(&ir, &[DESK.to_owned()], None)
+            .unwrap_or_else(|refused| panic!("the desk surface is served: {refused}"));
+        let listener = Listener::bind(0, surface).expect("the listener binds");
+        let mut host = Host::supplied(
+            ir,
+            &supplied(),
+            Arc::new(ManualClock::new()),
+            None,
+            spindle_host::Stores::from([(DESK.to_owned(), store)]),
+        )
+        .unwrap_or_else(|error| panic!("the host opens on the supplied store: {error}"));
+        for (id, kind, session) in items {
+            let mut input = json!({"item_id": id, "kind": kind});
+            if let Some(session) = session {
+                input["session_id"] = json!(session);
+            }
+            host.submit(ADD_ITEM, object(input))
+                .unwrap_or_else(|error| panic!("{ADD_ITEM} {id} runs on the host: {error}"));
+        }
+        Self {
+            host,
+            listener,
+            contract,
+        }
+    }
+
+    /// `GET` of `view` with `values` in the query string: the status and the body.
+    fn get(&mut self, view: &str, values: &[(&str, &str)]) -> (u16, Value) {
+        let (method, target) = self.contract.target(view, values);
+        let address = self.listener.local_addr();
+        let client = thread::spawn(move || request(address, &method, &target));
+        for _ in 0..STEPS {
+            if client.is_finished() {
+                break;
+            }
+            if let Some(exchange) = self.listener.next(WAIT) {
+                exchange.serve(&mut self.host);
+            }
+        }
+        assert!(client.is_finished(), "the request was not answered in time");
+        client.join().expect("the client thread")
+    }
+
+    /// The item ids of a `200` answer of `view` with `values`, failing on any other.
+    fn ids(&mut self, view: &str, values: &[(&str, &str)]) -> Vec<String> {
+        let (status, body) = self.get(view, values);
+        assert_eq!(status, 200, "{view} {values:?}: {body}");
+        body["rows"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{view}: an answer with rows: {body}"))
+            .iter()
+            .map(|row| row["item_id"].as_str().expect("an item id").to_owned())
+            .collect()
+    }
+}
+
+/// Each store the omitted-parameter cases run on: memory, and SQLite in a file of `state` of its
+/// own for each host.
+fn desks(state: &Path, items: &[(&str, &str, Option<&str>)]) -> Vec<(&'static str, Desk)> {
+    let file = state.join(format!("desk-{}.sqlite", items.len()));
+    vec![
+        (
+            "memory",
+            Desk::open(Box::new(spindle_kernel::MemoryStore::default()), items),
+        ),
+        (
+            "sqlite",
+            Desk::open(
+                Box::new(spindle_kernel::SqliteStore::open(&file).expect("the SQLite file opens")),
+                items,
+            ),
+        ),
+    ]
+}
+
+#[test]
+fn an_omitted_optional_parameter_a_filter_compares_with_is_refused_400() {
+    let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state directory");
+    for (store, mut desk) in desks(state.path(), &SESSIONS) {
+        assert_eq!(
+            desk.contract.parameter(OF_SESSION, "session_id"),
+            ("query".to_owned(), false),
+            "the contract carries session_id in the query string, optional"
+        );
+        for view in [OF_SESSION, KIND_OR_SESSION] {
+            let (status, body) = desk.get(view, &[]);
+            assert_eq!(status, 400, "{store} {view} without session_id: {body}");
+            let refused = body["refused"].as_str().unwrap_or_default();
+            for named in [
+                "session_id",
+                "{all: [defined(param.session_id), ",
+                "{any: [{not: defined(param.session_id)}, ",
+            ] {
+                assert!(
+                    refused.contains(named),
+                    "{store} {view}: the refusal names {named}: {body}"
+                );
+            }
+        }
+        assert_eq!(desk.ids(OF_SESSION, &[("session_id", "s1")]), ["i1", "i3"]);
+        assert_eq!(
+            desk.ids(KIND_OR_SESSION, &[("session_id", "s2")]),
+            ["i2"],
+            "{store}"
+        );
+        assert!(desk.ids(OR_NONE, &[]).is_empty(), "{store}");
+        assert_eq!(desk.ids(OR_ALL, &[]), ["i1", "i2", "i3"], "{store}");
+        assert_eq!(
+            desk.ids(OR_NONE, &[("session_id", "s2")]),
+            ["i2"],
+            "{store}"
+        );
+        assert_eq!(desk.ids(OR_ALL, &[("session_id", "s2")]), ["i2"], "{store}");
+        for view in [OF_SESSION, KIND_OR_SESSION, OR_NONE, OR_ALL] {
+            let (status, body) = desk.get(view, &[]);
+            assert_ne!(status, 501, "{store} {view} without session_id: {body}");
+        }
+    }
+}
+
+#[test]
+fn an_omitted_parameter_no_row_needs_is_answered_200() {
+    let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state directory");
+    for (store, mut desk) in desks(state.path(), &[]) {
+        for view in [OF_SESSION, KIND_OR_SESSION, OR_NONE, OR_ALL] {
+            assert!(desk.ids(view, &[]).is_empty(), "{store} {view} over no row");
+        }
+    }
+    for (store, mut desk) in desks(state.path(), &ALL_X) {
+        assert_eq!(
+            desk.ids(KIND_OR_SESSION, &[]),
+            ["i1", "i2"],
+            "{store}: every row is decided by its kind"
         );
     }
 }

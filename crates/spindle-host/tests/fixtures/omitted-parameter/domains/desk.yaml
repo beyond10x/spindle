@@ -1,0 +1,80 @@
+domain: org.desk
+summary: Items, each of a kind and some of a session.
+types:
+  - name: org.desk.ItemId
+    kind: newtype
+    of: String
+entities:
+  - name: org.desk.Item
+    identity:
+      name: item_id
+      type: org.desk.ItemId
+    fields:
+      - name: kind
+        type: String
+      - name: session_id
+        type: Optional<String>
+    lifecycle:
+      initial: Open
+      states: [Open]
+      terminal: [Open]
+commands:
+  - name: org.desk.AddItem
+    input:
+      - name: item_id
+        type: org.desk.ItemId
+      - name: kind
+        type: String
+      - name: session_id
+        type: Optional<String>
+    outcomes:
+      - name: added
+        creates: org.desk.Item
+        instance: item_id
+        sets:
+          kind: input.kind
+          session_id: input.session_id
+        emits: [org.desk.ItemAdded]
+        payload:
+          org.desk.ItemAdded: {item_id: input.item_id}
+        summary: The item is kept.
+events:
+  - name: org.desk.ItemAdded
+    fields:
+      - name: item_id
+        type: org.desk.ItemId
+views:
+  - name: org.desk.ItemOfSession
+    source: org.desk.Item
+    consistency: read_your_writes
+    params:
+      - {name: session_id, type: Optional<String>}
+    filter: session_id == param.session_id
+    fields: &fields
+      - name: item_id
+        type: org.desk.ItemId
+      - name: kind
+        type: String
+      - name: session_id
+        type: Optional<String>
+  - name: org.desk.KindOrSession
+    source: org.desk.Item
+    consistency: read_your_writes
+    params:
+      - {name: session_id, type: Optional<String>}
+    filter: {any: [kind == "x", session_id == param.session_id]}
+    fields: *fields
+  - name: org.desk.ItemOfSessionOrNone
+    source: org.desk.Item
+    consistency: read_your_writes
+    params:
+      - {name: session_id, type: Optional<String>}
+    filter: {all: [defined(param.session_id), session_id == param.session_id]}
+    fields: *fields
+  - name: org.desk.ItemOfSessionOrAll
+    source: org.desk.Item
+    consistency: read_your_writes
+    params:
+      - {name: session_id, type: Optional<String>}
+    filter: {any: [{not: defined(param.session_id)}, session_id == param.session_id]}
+    fields: *fields

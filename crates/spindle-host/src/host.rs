@@ -392,7 +392,10 @@ pub enum HostError {
     #[error("no entity {0}")]
     NoEntity(String),
     /// A view was read with parameter values it refuses ([`Host::list_with`]): one it does not
-    /// declare, a required one left out, or one not of its declared type. Nothing was read.
+    /// declare, a required one left out, or one not of its declared type; nothing was read. Or an
+    /// `Optional` one left out that the view's filter compares with, which leaves the filter
+    /// unknown for a row it read: the detail names the parameter and the two guarded forms of
+    /// the filter that answer such a read.
     #[error("{view}: {detail}")]
     Parameters {
         /// The view.
@@ -2589,8 +2592,9 @@ impl Host {
     /// of the map's value type, a `Timestamp` ordered by its instant) or a list member of an outer
     /// list field's element (`exists w in g.words` inside `exists g in slots`), a list field's
     /// element (and a member of it, `g.id == param.group`) read as a field is and also compared
-    /// with `==` or `!=` to an outer binder. A filter unknown for a row, such as `==` with an
-    /// `Optional` parameter left out, refuses the read, as ESS's interpreter refuses it;
+    /// with `==` or `!=` to an outer binder. A filter unknown for a row refuses the read, as
+    /// ESS's interpreter refuses it; one unknown through an `Optional` parameter left out, such as
+    /// `==` with it, as a refusal of the read's parameters that names the guarded forms;
     /// one unknown only because a path it reads through a reference reads no row (the reference
     /// is empty or names no row) does not hold the row, as the interpreter hides it.
     /// Read from the same store as [`Host::view`], for either consistency. A view that reads
@@ -2621,8 +2625,10 @@ impl Host {
     /// `where:` included; [`HostError::Parameters`], naming the parameter, for a value the view
     /// does not declare, a required one left out or one not of its declared type or newtype, and
     /// for a page given without its size or a size without its page, a negative one, a page below
-    /// `first_page` or an offset past what a read can count, before anything is read;
-    /// [`HostError::Unsupported`] for a filter unknown for a row, for an
+    /// `first_page` or an offset past what a read can count, before anything is read, and for an
+    /// `Optional` one left out that leaves the filter unknown for a row, naming the two guarded
+    /// forms of the filter; [`HostError::Unsupported`] for a filter unknown for a row for another
+    /// cause, for an
     /// aggregate ESS determines no value of, and for a computed field ESS determines no value of
     /// for a row (one unknown, absent where the field is required, or with no spelling of its
     /// type); and [`HostError::Store`] when the store cannot be read.
@@ -3993,8 +3999,10 @@ impl Listing<'_> {
 }
 
 /// Whether `declared` holds `row` for `parameters`, `referenced` the rows its
-/// references name ([`crate::view::holds`]); a row that is not a value of its entity's fields is
-/// refused [`HostError::Unsupported`], naming it.
+/// references name ([`crate::view::holds`]); a filter unknown for the row through an `Optional`
+/// parameter the read left out is refused [`HostError::Parameters`], naming the parameter and
+/// the guarded forms of the filter; a row that is not a value of its entity's fields, or a filter
+/// unknown for it for another cause, [`HostError::Unsupported`], naming it.
 fn held(
     ir: &EssIr,
     declared: &ResolvedView,
@@ -4004,8 +4012,17 @@ fn held(
     parameters: &ess_primitives::FactStore,
     now: Option<ess_primitives::Rfc3339Instant>,
 ) -> Result<bool, HostError> {
-    crate::view::holds(ir, declared, identity, row, referenced, parameters, now)
-        .map_err(|detail| HostError::Unsupported(format!("view {}: {detail}", declared.name)))
+    crate::view::holds(ir, declared, identity, row, referenced, parameters, now).map_err(|unheld| {
+        match unheld {
+            crate::view::Unheld::Omitted(detail) => HostError::Parameters {
+                view: declared.name.to_string(),
+                detail,
+            },
+            crate::view::Unheld::Unsupported(detail) => {
+                HostError::Unsupported(format!("view {}: {detail}", declared.name))
+            }
+        }
+    })
 }
 
 /// The instant a read of `declared` holds its rows against: the clock's civil time, read once,
