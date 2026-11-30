@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - name: The job's start
+        run: echo "KPI_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -37,6 +39,7 @@ jobs:
         with:
           toolchain: '1.98.1'
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        id: cache
         if: steps.paths.outputs.class != 'planning'
       - name: Build the page generator
         if: steps.paths.outputs.class != 'planning'
@@ -71,6 +74,19 @@ jobs:
       - name: Hold the docs figures
         if: steps.paths.outputs.class != 'planning'
         run: cargo run -q --locked -p spindle-kpi -- check --job docs --lane docs --against HEAD^1
+      - name: Hold the job's wall time
+        if: steps.paths.outputs.class != 'planning'
+        env:
+          KPI_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: |
+          ended=$(date +%s)
+          if [ "$KPI_CACHE_HIT" != true ]; then
+            echo "kpi: ci.docs.wall_ms: not held: cache miss, the Rust cache was not restored by its exact key"
+            exit 0
+          fi
+          : "${KPI_JOB_STARTED:?the job's start step set no KPI_JOB_STARTED}"
+          cargo run -q --locked -p spindle-kpi -- record ci.docs.wall_ms "$(( (ended - KPI_JOB_STARTED) * 1000 ))"
+          cargo run -q --locked -p spindle-kpi -- check --job docs --lane ci --against HEAD^1
       - name: Upload the exact built site
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

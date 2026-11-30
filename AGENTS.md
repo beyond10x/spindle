@@ -227,7 +227,12 @@ reference and the status page.
   check:changed_paths_are_classified` tests it): a pull request that changes only `.engineering/`
   and Markdown outside `website/` that no test reads skips every later step of
   every job; one that also changes `website/` runs only `pages.yml`'s steps; any other runs
-  everything.
+  everything. Only "The job's start" of the Gate, macOS and Build documentation jobs runs before
+  it: it writes `KPI_JOB_STARTED`, and the step "Hold the job's wall time" records
+  `ci.<job>.wall_ms` and checks lane `ci` against `kpi/baseline/ci.json`, or prints `not held:
+  cache miss` when the rust-cache step (`id: cache`) restored no cache by its exact key;
+  `scripts/kpi-ci-span.sh` reads the same span from the jobs API for `task kpi:seed`
+  (`story:kpi-ci-job-figures`).
 
 ## Publishing
 

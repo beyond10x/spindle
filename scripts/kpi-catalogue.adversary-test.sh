@@ -60,7 +60,7 @@ build build.gate.test_build_ms gate ms lower sampled p39
 build build.lock.packages gate count lower exact 0
 build build.lock.duplicates gate count lower exact 0
 ci ci.gate.wall_ms gate ms lower sampled p20
-ci ci.macos.wall_ms macos ms lower sampled empty
+ci ci.macos.wall_ms macos ms lower sampled p37
 ci ci.docs.wall_ms docs ms lower sampled p37
 artefact artefact.release.x86_64-unknown-linux-gnu.published_binary_bytes release bytes lower exact p1
 artefact artefact.release.aarch64-unknown-linux-gnu.published_binary_bytes release bytes lower exact p1

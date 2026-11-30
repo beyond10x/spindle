@@ -1,0 +1,17 @@
+{
+  "figures": [
+    {
+      "id": "ci.macos.wall_ms",
+      "spread": {
+        "first_run": "46213765254",
+        "last_run": "46397180153",
+        "max": 343000,
+        "median": 268000,
+        "min": 169000,
+        "runs": 20
+      },
+      "value": 268000
+    }
+  ],
+  "lane": "ci"
+}

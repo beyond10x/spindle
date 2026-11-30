@@ -834,8 +834,9 @@ expect_pages cache "no rust-cache step" pages awk '
 expect_pages runs-on "runs-on ubuntu-latest" pages sed 's/^    runs-on: ubuntu-24\.04$/    runs-on: ubuntu-latest/' "$pages_yml"
 expect_pages planning "the rust-cache step without the planning condition" pages awk '
     /^      - uses: Swatinem\/rust-cache@/ { print; drop = 1; next }
+    drop && /^      - / { drop = 0 }
     drop && /^        if: / { drop = 0; next }
-    { drop = 0; print }' "$pages_yml"
+    { print }' "$pages_yml"
 expect_pages planning "a cargo step without the planning condition" pages awk '
     /^      - name: Bind the built site to its source commit$/ { bind = 1 }
     bind && /^        if: / { print "        if: always()"; bind = 0; next }
@@ -1157,6 +1158,370 @@ jq -r --slurpfile cat "$pages_kpi_catalogue" '
     "$pages_kpi_baseline" >"$work/pages.band.out"
 [ ! -s "$work/pages.band.out" ] ||
     fail "a docs band excludes values its seed holds at one second of resolution: $(tr '\n' ';' <"$work/pages.band.out")"
+
+# --- the CI wall figures: Gate, macOS, Build documentation (story:kpi-ci-job-figures) ----------
+
+wall_catalogue=${KPI_CI_CATALOGUE:-$root/ess/kpi/ci.json}
+wall_span=${KPI_CI_SPAN:-$root/scripts/kpi-ci-span.sh}
+wall_start='run: echo "KPI_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"'
+wall_name="Hold the job's wall time"
+wall_upload="Upload the exact built site"
+wall_code="steps.paths.outputs.class == 'code'"
+wall_docs="steps.paths.outputs.class != 'planning'"
+
+# wall_job <workflow> <job name>: the lines of the one job of that name, without its key line.
+wall_job() {
+    w_key=$(awk -v n="$2" '/^  [a-z_-]+:$/{key=$0; next} $0 == "    name: " n {print key}' "$1")
+    [ "$(printf '%s\n' "$w_key" | grep -c .)" -eq 1 ] || return 1
+    awk -v key="$w_key" '$0 == key {on=1; next} on && /^  [^ #]/{on=0} on' "$1"
+}
+
+# wall_departures <workflow> <job name> <figure job> <if> <step allowed after the wall step>: one
+# line per way the job departs from story:kpi-ci-job-figures, each opening with its tag:
+# wall-job, wall-start (the start step is not the job's first, before the checkout), wall-step,
+# wall-last (a step after the wall step other than the one allowed), wall-if, wall-check (the
+# record of ci.<job>.wall_ms and the check of lane ci against HEAD^1) or wall-cache (the
+# rust-cache step has no id: cache, or the wall step does not read its cache-hit).
+wall_departures() {
+    if ! wall_job "$1" "$2" >"$work/wall.job"; then
+        echo "wall-job: no one job named $2 in $1"
+        return
+    fi
+    awk -v job="$3" -v want_if="$4" -v after="$5" -v start="$wall_start" -v wall="$wall_name" '
+        function value(line) { sub(/^      (- |  )[a-z-]+: */, "", line); return line }
+        /^      - / { step++ }
+        step == 0 { next }
+        { l = $0; sub(/^ */, "", l); line[step, ++lines[step]] = l }
+        /^      (- |  )uses: / { uses[step] = value($0) }
+        /^      (- |  )name: / { name[step] = value($0) }
+        /^      (- |  )id: / { id[step] = value($0) }
+        /^      (- |  )if: / { cond[step] = value($0) }
+        END {
+            rec = "cargo run -q --locked -p spindle-kpi -- record ci." job ".wall_ms "
+            chk = "cargo run -q --locked -p spindle-kpi -- check --job " job " --lane ci --against HEAD^1"
+            hit = "KPI_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}"
+            for (s = 1; s <= step; s++) {
+                for (i = 1; i <= lines[s]; i++) if (line[s, i] == start) { starts++; first = s }
+                if (uses[s] ~ /^actions\/checkout@/ && !checkout) checkout = s
+                if (uses[s] ~ /^Swatinem\/rust-cache@/) { caches++; cache = s }
+                if (name[s] == wall) { walls++; w = s }
+            }
+            if (starts != 1)
+                print "wall-start: " starts + 0 " step(s) write KPI_JOB_STARTED, want one"
+            else if (first != 1 || !checkout || checkout < first || cond[first] != "")
+                print "wall-start: the start step is step " first " with if [" cond[first] "], the checkout step " checkout + 0 "; want it first, before the checkout, on no condition"
+            if (caches != 1)
+                print "wall-cache: " caches + 0 " Swatinem/rust-cache step(s), want one"
+            else if (id[cache] != "cache")
+                print "wall-cache: the rust-cache step has id [" id[cache] "], want cache"
+            if (walls != 1) {
+                print "wall-step: " walls + 0 " step(s) named " wall ", want one"
+                exit
+            }
+            for (s = w + 1; s <= step; s++)
+                if (after == "" || name[s] != after)
+                    print "wall-last: step " s " (" name[s] ") runs after the wall step, want " (after == "" ? "none" : after " alone")
+            if (cond[w] != want_if)
+                print "wall-if: the wall step has if [" cond[w] "], want [" want_if "]"
+            for (i = 1; i <= lines[w]; i++) {
+                if (index(line[w, i], rec) == 1) { recs++; at_rec = i }
+                if (line[w, i] == chk) { chks++; at_chk = i }
+                if (line[w, i] == hit) hits++
+            }
+            if (recs != 1)
+                print "wall-check: the wall step records ci." job ".wall_ms " recs + 0 " time(s), want once"
+            if (chks != 1)
+                print "wall-check: the wall step runs [" chk "] " chks + 0 " time(s), want once"
+            else if (recs == 1 && at_chk < at_rec)
+                print "wall-check: the wall step checks before it records"
+            if (hits != 1)
+                print "wall-cache: the wall step does not set [" hit "]"
+        }' "$work/wall.job"
+}
+
+# The three required jobs: workflow, job name, figure job, the if of the wall step, the step allowed after it.
+wall_each() {
+    "$@" "$pages_ci" Gate gate "$wall_code" ""
+    "$@" "$pages_ci" macOS macos "$wall_code" ""
+    "$@" "$pages_yml" "Build documentation" docs "$wall_docs" "$wall_upload"
+}
+
+wall_tree() { wall_departures "$@" | sed "s/^/$3: /"; }
+cases=$((cases + 1))
+wall_each wall_tree >"$work/wall.out"
+[ ! -s "$work/wall.out" ] ||
+    fail "a required job departs from story:kpi-ci-job-figures: $(tr '\n' ';' <"$work/wall.out")"
+
+# expect_wall <tag> <what> <workflow stub> <job name> <figure job> <if> <after>: the stub departs with <tag>.
+expect_wall() {
+    w_tag=$1
+    w_what=$2
+    shift 2
+    cases=$((cases + 1))
+    if cmp -s "$1" "$pages_ci" || cmp -s "$1" "$pages_yml"; then
+        fail "wall stub '$w_what' changes nothing"
+        return
+    fi
+    wall_departures "$@" >"$work/wall.out"
+    grep -q "^$w_tag: " "$work/wall.out" ||
+        fail "wall stub '$w_what' is not refused with '$w_tag': [$(tr '\n' ';' <"$work/wall.out")]"
+}
+
+# wall_edit <workflow> <job name> <awk program>: the workflow with that program run on the job's
+# lines alone (the variable job is 1 inside the job), every other line kept.
+wall_edit() {
+    awk -v n="$2" '
+        /^  [a-z_-]+:$/ { job = 0 }
+        $0 == "    name: " n { job = 1 }
+        '"$3" "$1"
+}
+
+# Each required job without its start step, and with it after the checkout.
+for w in "$pages_ci|Gate|gate|$wall_code|" "$pages_ci|macOS|macos|$wall_code|" "$pages_yml|Build documentation|docs|$wall_docs|$wall_upload"; do
+    w_file=${w%%|*}; w_rest=${w#*|}
+    w_job=${w_rest%%|*}; w_rest=${w_rest#*|}
+    w_fig=${w_rest%%|*}; w_rest=${w_rest#*|}
+    w_if=${w_rest%%|*}; w_after=${w_rest#*|}
+    wall_edit "$w_file" "$w_job" '
+        job && /^      - name: The job.s start$/ { skip = 1; next }
+        skip && /^      - / { skip = 0 }
+        !skip { print }' >"$work/wall.stub.yml"
+    expect_wall wall-start "$w_job without the start step" "$work/wall.stub.yml" "$w_job" "$w_fig" "$w_if" "$w_after"
+    wall_edit "$w_file" "$w_job" '
+        job && /^      - name: The job.s start$/ { held = $0; hold = 1; next }
+        hold && /^      - / { hold = 0; after = 1 }
+        hold { held = held "\n" $0; next }
+        after && /^      - / && !/^      - uses: actions\/checkout@/ { print held; after = 0 }
+        { print }' >"$work/wall.stub.yml"
+    expect_wall wall-start "$w_job with the start step after the checkout" "$work/wall.stub.yml" "$w_job" "$w_fig" "$w_if" "$w_after"
+    wall_edit "$w_file" "$w_job" '
+        { print }
+        job && /^      - name: Hold the job.s wall time$/ { getline; print "        if: always()" }' >"$work/wall.stub.yml"
+    expect_wall wall-if "$w_job's wall step on a planning-only change" "$work/wall.stub.yml" "$w_job" "$w_fig" "$w_if" "$w_after"
+    wall_edit "$w_file" "$w_job" '
+        job && / -- check --job [a-z]* --lane ci --against HEAD\^1$/ { sub(/ --lane ci /, " --lane docs ") }
+        { print }' >"$work/wall.stub.yml"
+    expect_wall wall-check "$w_job's wall step checking lane docs" "$work/wall.stub.yml" "$w_job" "$w_fig" "$w_if" "$w_after"
+    wall_edit "$w_file" "$w_job" '
+        job && / -- check --job [a-z]* --lane ci --against HEAD\^1$/ { sub(/ --lane ci /, " ") }
+        { print }' >"$work/wall.stub.yml"
+    expect_wall wall-check "$w_job's wall step without --lane ci" "$work/wall.stub.yml" "$w_job" "$w_fig" "$w_if" "$w_after"
+    wall_edit "$w_file" "$w_job" '
+        job && /^        id: cache$/ { next }
+        { print }' >"$work/wall.stub.yml"
+    expect_wall wall-cache "$w_job's rust-cache step without id: cache" "$work/wall.stub.yml" "$w_job" "$w_fig" "$w_if" "$w_after"
+    wall_edit "$w_file" "$w_job" '
+        job && /^          KPI_CACHE_HIT: / { next }
+        { print }' >"$work/wall.stub.yml"
+    expect_wall wall-cache "$w_job's wall step without KPI_CACHE_HIT" "$work/wall.stub.yml" "$w_job" "$w_fig" "$w_if" "$w_after"
+    # A step after the wall step, other than the upload.
+    wall_edit "$w_file" "$w_job" '
+        { print }
+        job && /^      - name: Hold the job.s wall time$/ { on = 1 }
+        on && /^          cargo run -q --locked -p spindle-kpi -- check / { print "      - name: After the wall step"; print "        run: sleep 30"; on = 0 }' >"$work/wall.stub.yml"
+    expect_wall wall-last "$w_job with a step after the wall step" "$work/wall.stub.yml" "$w_job" "$w_fig" "$w_if" "$w_after"
+done
+
+# The cold run: each wall step's run text with KPI_CACHE_HIT=false and a cargo that fails when
+# called prints not held: cache miss, exits 0 and calls nothing; with KPI_CACHE_HIT=true it records
+# the figure and then checks lane ci.
+wall_bin=$work/wall-bin
+mkdir -p "$wall_bin"
+cat >"$wall_bin/cargo" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$WALL_CALLS"
+[ "${WALL_CARGO_FAILS:-0}" = 0 ]
+EOF
+chmod +x "$wall_bin/cargo"
+
+# wall_run <workflow> <job name>: the run text of the job's wall step.
+wall_run() {
+    wall_job "$1" "$2" | awk -v wall="$wall_name" '
+        /^      - / { inw = 0; inrun = 0 }
+        $0 == "      - name: " wall { inw = 1; next }
+        inw && /^        run: \|$/ { inrun = 1; next }
+        inw && inrun && /^        [^ ]/ { inrun = 0 }
+        inw && inrun { sub(/^          /, ""); print }'
+}
+
+wall_cold() {
+    cases=$((cases + 1))
+    wall_run "$1" "$2" >"$work/wall.$3.sh"
+    if [ ! -s "$work/wall.$3.sh" ]; then
+        fail "$2 has no wall step run text"
+        return
+    fi
+    started=$(($(date +%s) - 100))
+    rm -f "$work/wall.calls"
+    if (cd "$work" && PATH="$wall_bin:$PATH" WALL_CALLS="$work/wall.calls" WALL_CARGO_FAILS=1 \
+        KPI_CACHE_HIT=false KPI_JOB_STARTED=$started sh -e "$work/wall.$3.sh") >"$work/wall.cold.out" 2>&1; then
+        grep -q 'not held: cache miss' "$work/wall.cold.out" ||
+            fail "$2's wall step on a cache miss does not print not held: cache miss: [$(tr '\n' ';' <"$work/wall.cold.out")]"
+        [ ! -s "$work/wall.calls" ] ||
+            fail "$2's wall step on a cache miss calls cargo: [$(tr '\n' ';' <"$work/wall.calls")]"
+    else
+        fail "$2's wall step on a cache miss exits non-zero: [$(tr '\n' ';' <"$work/wall.cold.out")]"
+    fi
+    cases=$((cases + 1))
+    rm -f "$work/wall.calls"
+    if (cd "$work" && PATH="$wall_bin:$PATH" WALL_CALLS="$work/wall.calls" \
+        KPI_CACHE_HIT=true KPI_JOB_STARTED=$started sh -e "$work/wall.$3.sh") >"$work/wall.warm.out" 2>&1; then
+        w_calls=$(cat "$work/wall.calls" 2>/dev/null || true)
+        w_value=$(printf '%s\n' "$w_calls" | sed -n "1s/^run -q --locked -p spindle-kpi -- record ci\.$3\.wall_ms \([0-9]*\)\$/\1/p")
+        if [ -z "$w_value" ] || [ "$(printf '%s\n' "$w_calls" | sed -n 2p)" != "run -q --locked -p spindle-kpi -- check --job $3 --lane ci --against HEAD^1" ] ||
+            [ "$(printf '%s\n' "$w_calls" | grep -c .)" -ne 2 ]; then
+            fail "$2's wall step with the cache restored does not record ci.$3.wall_ms and then check lane ci: [$(printf '%s' "$w_calls" | tr '\n' ';')]"
+        elif [ $((w_value % 1000)) -ne 0 ] || [ "$w_value" -lt 100000 ] || [ "$w_value" -gt 160000 ]; then
+            fail "$2's wall step records $w_value ms for a job started 100 s before it"
+        fi
+    else
+        fail "$2's wall step with the cache restored exits non-zero: [$(tr '\n' ';' <"$work/wall.warm.out")]"
+    fi
+}
+wall_cold "$pages_ci" Gate gate
+wall_cold "$pages_ci" macOS macos
+wall_cold "$pages_yml" "Build documentation" docs
+
+# measured_by: where the wall step is not the job's last, the figure's measured_by does not say
+# "in the last step" and names the step after it (D10).
+# wall_measured_by <catalogue> <workflow> <job name> <figure job>: one line per fault.
+wall_measured_by() {
+    w_text=$(jq -r --arg id "ci.$4.wall_ms" '.figures[] | select(.id == $id) | .measured_by' "$1")
+    [ -n "$w_text" ] || { echo "ci.$4.wall_ms has no measured_by in $1"; return; }
+    w_next=$(wall_job "$2" "$3" | awk -v wall="$wall_name" '
+        /^      - / { if (seen) { s = $0; sub(/^      - name: /, "", s); print s; exit } }
+        $0 == "      - name: " wall { seen = 1 }')
+    case $w_text in
+    *"of the $3 job of .github/workflows/${2##*/}"*) ;;
+    *) echo "ci.$4.wall_ms: measured_by does not name the $3 job of .github/workflows/${2##*/}: $w_text" ;;
+    esac
+    [ -n "$w_next" ] || return 0
+    case $w_text in
+    *"in the last step"*) echo "ci.$4.wall_ms: measured_by says in the last step, and $w_next runs after the wall step: $w_text" ;;
+    esac
+    case $w_text in
+    *"before the step $w_next"*) ;;
+    *) echo "ci.$4.wall_ms: measured_by does not name the step before $w_next: $w_text" ;;
+    esac
+}
+cases=$((cases + 1))
+{
+    wall_measured_by "$wall_catalogue" "$pages_ci" Gate gate
+    wall_measured_by "$wall_catalogue" "$pages_ci" macOS macos
+    wall_measured_by "$wall_catalogue" "$pages_yml" "Build documentation" docs
+} >"$work/wall.out"
+[ ! -s "$work/wall.out" ] || fail "a measured_by of lane ci departs from D10: $(tr '\n' ';' <"$work/wall.out")"
+cases=$((cases + 1))
+jq '(.figures[] | select(.id == "ci.docs.wall_ms") | .measured_by) = "spindle-kpi record in the last step of the Build documentation job of .github/workflows/pages.yml (story:kpi-ci-job-figures)"' \
+    "$wall_catalogue" >"$work/ci.stub.json"
+wall_measured_by "$work/ci.stub.json" "$pages_yml" "Build documentation" docs >"$work/wall.out"
+grep -q 'says in the last step' "$work/wall.out" ||
+    fail "a docs measured_by that says in the last step is not refused: [$(tr '\n' ';' <"$work/wall.out")]"
+
+# scripts/kpi-ci-span.sh on a stub gh: each run's span from the step after Set up job to the last
+# step that ran before the wall step (before the post steps on a run without one), in the lines
+# task kpi:seed reads (crates/spindle-kpi/src/baseline.rs:177-201); a run whose cache was not
+# restored in full, or whose steps failed before the end, is left out and named.
+span=$work/span
+mkdir -p "$span/bin" "$span/fixtures"
+cat >"$span/bin/gh" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$GH_CALLS"
+for arg; do last=$arg; done
+case $last in
+*/actions/runs/*/attempts/*/jobs*)
+    p=${last#*/actions/runs/}; a=${p#*/attempts/}; f=runs-${p%%/*}-${a%%/*}.json ;;
+*/actions/runs/*/jobs*)
+    p=${last#*/actions/runs/}; f=runs-${p%%/*}.json ;;
+*/actions/jobs/*/logs)
+    p=${last#*/actions/jobs/}; f=log-${p%%/*}.txt ;;
+*) echo "stub gh: no answer for $*" >&2; exit 1 ;;
+esac
+[ -f "$GH_FIXTURES/$f" ] || { echo "stub gh: no $f" >&2; exit 1; }
+cat "$GH_FIXTURES/$f"
+EOF
+chmod +x "$span/bin/gh"
+
+# span_fixture <file> <job id> <job name> <step>...: a jobs answer with that job after another
+# one, each step "<name>|<conclusion>|<started hh:mm:ss>|<completed hh:mm:ss>" of 2026-11-30.
+span_fixture() {
+    f=$span/fixtures/$1
+    printf '{"total_count":2,"jobs":[{"id":9,"name":"PostgreSQL","steps":[]},{"id":%s,"name":"%s","steps":[' "$2" "$3" >"$f"
+    shift 3
+    n=0
+    for s; do
+        n=$((n + 1))
+        sn=${s%%|*}; r=${s#*|}; sc=${r%%|*}; r=${r#*|}; ss=${r%%|*}; se=${r#*|}
+        [ "$n" -eq 1 ] || printf ',' >>"$f"
+        printf '{"number":%s,"name":"%s","status":"completed","conclusion":"%s","started_at":"2026-11-30T%sZ","completed_at":"2026-11-30T%sZ"}' \
+            "$n" "$sn" "$sc" "$ss" "$se" >>"$f"
+    done
+    printf ']}]}\n' >>"$f"
+}
+hit='2026-11-30T09:00:03.1Z Restored from cache key "v0-rust-check-Linux-X64-a-b" full match: true.'
+span_fixture runs-101.json 501 Gate \
+    'Set up job|success|09:00:00|09:00:01' "The job's start|success|09:00:01|09:00:01" \
+    'Run actions/checkout@x|success|09:00:01|09:00:04' 'Gate|success|09:00:10|09:07:41' \
+    'The planning store validates|skipped|09:07:41|09:07:41' "Hold the job's wall time|failure|09:07:41|09:08:30" \
+    'Post Run actions/checkout@x|success|09:08:30|09:08:31' 'Complete job|success|09:08:31|09:08:31'
+printf '%s\n' "$hit" >"$span/fixtures/log-501.txt"
+span_fixture runs-102-2.json 502 'Build documentation' \
+    'Set up job|success|10:00:00|10:00:02' "The job's start|success|10:00:02|10:00:02" \
+    'Run actions/checkout@x|success|10:00:02|10:00:05' 'Hold the docs figures|success|10:01:20|10:01:30' \
+    "Hold the job's wall time|success|10:01:30|10:01:40" 'Upload the exact built site|skipped|10:01:40|10:01:40' \
+    'Complete job|success|10:01:40|10:01:41'
+printf '%s\n' "$hit" >"$span/fixtures/log-502.txt"
+span_fixture runs-103.json 503 Gate \
+    'Set up job|success|11:00:00|11:00:01' "The job's start|success|11:00:01|11:00:01" \
+    'Gate|success|11:00:10|11:09:00' "Hold the job's wall time|success|11:09:00|11:09:01"
+printf '%s\n' '2026-11-30T11:00:03.1Z Restored from cache key "v0-rust-check-Linux-X64-a" full match: false.' >"$span/fixtures/log-503.txt"
+span_fixture runs-104.json 504 macOS \
+    'Set up job|success|12:00:00|12:00:01' 'Run actions/checkout@x|success|12:00:01|12:00:05' \
+    'The in-process test lanes|success|12:02:00|12:04:21' 'Post Run Swatinem/rust-cache@x|success|12:04:21|12:04:50' \
+    'Complete job|success|12:04:50|12:04:51'
+printf '%s\n' "$hit" >"$span/fixtures/log-504.txt"
+span_fixture runs-105.json 505 Gate \
+    'Set up job|success|13:00:00|13:00:01' "The job's start|success|13:00:01|13:00:01" \
+    'Install go-task|failure|13:00:05|13:00:06' 'Gate|skipped|13:00:06|13:00:06' \
+    "Hold the job's wall time|skipped|13:00:06|13:00:06"
+printf '%s\n' "$hit" >"$span/fixtures/log-505.txt"
+
+span_run() {
+    rm -f "$span/calls"
+    if PATH="$span/bin:$PATH" GH_CALLS=$span/calls GH_FIXTURES=$span/fixtures sh "$wall_span" "$@" \
+        >"$span/out" 2>"$span/err"; then echo 0; else echo 1; fi
+}
+cases=$((cases + 1))
+if [ ! -f "$wall_span" ]; then
+    fail "no $wall_span"
+else
+    w_status=$(span_run Gate 101)
+    [ "$w_status" = 0 ] && [ "$(cat "$span/out")" = "101 460000" ] ||
+        fail "kpi-ci-span.sh Gate 101 does not print '101 460000' (the step after Set up job to Gate, the planning step skipped): exit $w_status [$(tr '\n' ';' <"$span/out")] [$(tr '\n' ';' <"$span/err")]"
+    cases=$((cases + 1))
+    w_status=$(span_run 'Build documentation' 102/2)
+    [ "$w_status" = 0 ] && [ "$(cat "$span/out")" = "102/2 88000" ] ||
+        fail "kpi-ci-span.sh 'Build documentation' 102/2 does not print '102/2 88000' from attempt 2: exit $w_status [$(tr '\n' ';' <"$span/out")] [$(tr '\n' ';' <"$span/err")]"
+    grep -q '/actions/runs/102/attempts/2/jobs' "$span/calls" ||
+        fail "kpi-ci-span.sh reads run 102/2 without its attempt: [$(tr '\n' ';' <"$span/calls")]"
+    cases=$((cases + 1))
+    w_status=$(span_run macOS 104)
+    [ "$w_status" = 0 ] && [ "$(cat "$span/out")" = "104 260000" ] ||
+        fail "kpi-ci-span.sh macOS 104, a run without the wall step, does not print '104 260000' (to the last step before the post steps): exit $w_status [$(tr '\n' ';' <"$span/out")] [$(tr '\n' ';' <"$span/err")]"
+    cases=$((cases + 1))
+    w_status=$(span_run Gate 101 103 105)
+    [ "$w_status" = 1 ] && [ "$(cat "$span/out")" = "101 460000" ] &&
+        grep -q '^kpi-ci-span: 103: .*cache' "$span/err" && grep -q '^kpi-ci-span: 105: .*Install go-task' "$span/err" ||
+        fail "kpi-ci-span.sh does not leave out run 103 (no full cache match) and 105 (a step failed), naming each, with exit 1: exit $w_status [$(tr '\n' ';' <"$span/out")] [$(tr '\n' ';' <"$span/err")]"
+    cases=$((cases + 1))
+    w_status=$(span_run macOS 101)
+    [ "$w_status" = 1 ] && [ ! -s "$span/out" ] && grep -q '^kpi-ci-span: 101: ' "$span/err" ||
+        fail "kpi-ci-span.sh prints a span for a job the run does not have: exit $w_status [$(tr '\n' ';' <"$span/out")]"
+    cases=$((cases + 1))
+    w_status=$(span_run Gate)
+    [ "$w_status" != 0 ] && [ ! -s "$span/out" ] ||
+        fail "kpi-ci-span.sh with no run passes"
+fi
 
 rm -rf "$work"
 if [ "$failures" -ne 0 ]; then

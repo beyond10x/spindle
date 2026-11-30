@@ -33,6 +33,14 @@ are Spindle's releases.
   since the cache landed (generation in milliseconds, read from their logs) and from the 44 runs of
   the build since 2026-11-29, each widened by one second (`story:kpi-docs-figures`).
 
+- The Gate, macOS and Build documentation jobs hold their own wall time against
+  `kpi/baseline/ci.json`: a first step writes the job's start, and a step "Hold the job's wall
+  time" records `ci.<job>.wall_ms` and runs `spindle-kpi check --job <job> --lane ci` (the last
+  step of the Gate and macOS, the last before the upload in Build documentation). A run whose Rust
+  cache was not restored by its exact key prints `not held: cache miss` and holds nothing.
+  `scripts/kpi-ci-span.sh` reads a job's span from the step times of the jobs API into the runs
+  file `task kpi:seed` reads (`story:kpi-ci-job-figures`).
+
 ### Fixed
 
 - A view read that leaves out an `Optional` parameter its filter compares with
