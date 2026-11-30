@@ -6,8 +6,6 @@ are Spindle's releases.
 
 ## [Unreleased]
 
-## [0.47.0] - 2026-11-30
-
 ### Added
 
 - Bounds that were fixed in code are read from where their owner already reads its settings, each
@@ -35,6 +33,22 @@ are Spindle's releases.
   `at_most_once` event not sent before a crash is lost, and a restart starts each periodic binding
   anew. The replay settles its whole backlog under one `settle_within` bound
   (`story:committed-events-survive-restart`).
+
+### Changed
+
+- `spindle-kpi take` and `spindle-kpi check` (`task kpi:take`, `task check:kpi`) refuse with
+  exit 2 a measurement directory that does not exist or holds no measurement of a figure of their
+  lanes and job, of either kind; the refusal names the directory, the lanes and the job, and says
+  that a directory downloaded for a run on a build node sits in the tree, outside `target/` and
+  outside every path `.gitignore` names. A lane the call does not hold refuses nothing. `take`
+  ends with `kpi: take: <dir>: <n> figures of lanes <lanes> measured, <w> taken into the
+  baseline`, so a take that changes nothing still names what it read
+  (`story:kpi-take-refuses-an-empty-measurement`).
+
+## [0.47.0] - 2026-11-30
+
+### Added
+
 - The Gate, macOS and Build documentation jobs hold their own wall time against
   `kpi/baseline/ci.json`: a first step writes the job's start, and a step "Hold the job's wall
   time" records `ci.<job>.wall_ms` and runs `spindle-kpi check --job <job> --lane ci` (the last
@@ -57,17 +71,6 @@ are Spindle's releases.
   59 %, the docs build 175 to 258 %, the Gate's wall time 15 to 22 % and macOS's 40 to 59 %.
   The test step of pull request 146's Gate (103033 ms against the band 20601 ms of 76299 ms) now
   passes; the edge is 106819 ms (`story:kpi-sampled-band-holds-runner-spread`).
-
-### Changed
-
-- `spindle-kpi take` and `spindle-kpi check` (`task kpi:take`, `task check:kpi`) refuse with
-  exit 2 a measurement directory that does not exist or holds no measurement of a figure of their
-  lanes and job, of either kind; the refusal names the directory, the lanes and the job, and says
-  that a directory downloaded for a run on a build node sits in the tree, outside `target/` and
-  outside every path `.gitignore` names. A lane the call does not hold refuses nothing. `take`
-  ends with `kpi: take: <dir>: <n> figures of lanes <lanes> measured, <w> taken into the
-  baseline`, so a take that changes nothing still names what it read
-  (`story:kpi-take-refuses-an-empty-measurement`).
 
 ## [0.46.0] - 2026-11-30
 
