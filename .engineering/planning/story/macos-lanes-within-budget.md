@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:macos-lanes-within-budget
 kind: story
-status: active
+status: implemented
 title: The macOS test lanes kill a test at 60 s and end within 120 s
 relations:
 - decomposes: epic:kpi-ratchet
@@ -16,10 +16,11 @@ scope:
   path: Taskfile.yml
 - confidence: cited
   path: scripts/gate-scripts.adversary-test.sh
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T18:23:05Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-29T18:23:05Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":8}}}
+- {from: "active", to: "implemented", at: "2026-11-29T19:41:33Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"test_result":2,"review_outcome":9}}}
 ---
 # The macOS test lanes kill a test at 60 s and end within 120 s
 

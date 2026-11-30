@@ -267,6 +267,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             stdin,
             scenario,
             clock,
+            decisions,
+            answer_default,
             ..
         } if split.flags.component.is_some() => component::run(
             &component::Linking {
@@ -275,6 +277,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 component: split.flags.component.as_deref().unwrap_or_default(),
                 listen: split.flags.listen,
                 link_within: split.link_within,
+                causes: component::Causes::Answered {
+                    decisions: decisions.as_deref(),
+                    answer_default,
+                },
             },
             ticks::starts_bindings(ticks::Mode::of(
                 true,
@@ -394,6 +400,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 component: &component,
                 listen,
                 link_within,
+                causes: component::Causes::Refused,
             },
             target_score,
             match_id: &match_id,
@@ -710,6 +717,53 @@ struct DecisionsFile {
     only: Option<BTreeSet<String>>,
 }
 
+/// What answers the external causes of a `run`, served or `--component`, as [`answering`] sets
+/// it up.
+struct Answering {
+    /// The decisions file, `--answer-default`, or neither, beneath no call.
+    answers: decisions::Run,
+    /// The calls `bindings` bind an external cause to.
+    calls: calls::Calls,
+    /// Whether anything answers an external cause: a decisions file, `--answer-default`, or a
+    /// call for every one `bindings` bind. Where nothing does, the host is opened without a
+    /// decider and refuses each.
+    decides: bool,
+}
+
+/// The answering set-up of a `run` on `environment`, read from `path`, for the external causes
+/// `bindings` bind: the decisions file (`flag`, or the environment's `[decisions]` file for the
+/// causes bound to [`DECISIONS_FILE`]), `--answer-default`, and the `[http.<name>]` calls, each
+/// URL checked and each secret read now. Only the calls `bindings` bind are resolved.
+///
+/// # Errors
+/// As [`decisions_file`], [`decisions::load`] and [`calls::Calls::bind`] refuse.
+fn answering(
+    ir: &spindle_spec::EssIr,
+    environment: &Environment,
+    path: &Path,
+    bindings: &[Binding],
+    flag: Option<&Path>,
+    answer_default: bool,
+) -> Result<Answering> {
+    let decisions = decisions_file(environment, bindings, flag)?;
+    let mut answers = decisions::load(
+        ir,
+        decisions.as_ref().map(|file| file.path.as_path()),
+        answer_default,
+    )?;
+    if let Some(only) = decisions.as_ref().and_then(|file| file.only.as_ref()) {
+        answers = answers.answering_only(only);
+    }
+    let calls = calls::Calls::bind(environment, bindings)
+        .with_context(|| format!("in {}", path.display()))?;
+    let decides = decisions.is_some() || answer_default || calls.answer_every(bindings);
+    Ok(Answering {
+        answers,
+        calls,
+        decides,
+    })
+}
+
 /// The arguments of `run` without `--scenario`.
 struct Execute<'a> {
     spec: &'a Path,
@@ -937,17 +991,18 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
             spindle_kernel::UuidV4::IMPLEMENTATION
         );
     }
-    let decisions = decisions_file(&parsed, bindings, decisions)?;
-    let mut answers = decisions::load(
+    let Answering {
+        answers,
+        calls,
+        decides,
+    } = answering(
         &loaded.ir,
-        decisions.as_ref().map(|file| file.path.as_path()),
+        &parsed,
+        environment,
+        bindings,
+        decisions,
         answer_default,
     )?;
-    if let Some(only) = decisions.as_ref().and_then(|file| file.only.as_ref()) {
-        answers = answers.answering_only(only);
-    }
-    let calls = calls::Calls::bind(&parsed, bindings)
-        .with_context(|| format!("in {}", environment.display()))?;
     let egress = match egress::plan(&loaded.ir, &parsed)
         .with_context(|| format!("in {}", environment.display()))?
     {
@@ -987,7 +1042,6 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
                 parsed.name
             );
         }
-        let decides = decisions.is_some() || answer_default || calls.answer_every(bindings);
         let binding = match http {
             Some(path) => match serve::binding(path, &loaded.ir)? {
                 Some(binding) => Some(binding),

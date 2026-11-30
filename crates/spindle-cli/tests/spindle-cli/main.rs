@@ -64,6 +64,8 @@ mod adversary_w44_u1;
 mod adversary_w45_u2;
 mod adversary_w46_u1;
 mod adversary_w46_u2;
+mod adversary_w48_u1;
+mod adversary_w48_u2;
 mod adversary_w49_u1;
 mod adversary_w49_u2;
 mod adversary_w49_u4;
@@ -80,6 +82,7 @@ mod conform;
 mod console;
 mod console_off;
 mod console_pages;
+mod database_grant_lock;
 mod dead_letters;
 mod decisions;
 mod deletes;
@@ -121,6 +124,7 @@ mod served_decisions;
 mod served_operations;
 mod served_world;
 mod spec_change;
+mod split_causes;
 mod state_lock;
 mod state_move;
 mod stdin_bindings;
@@ -133,9 +137,40 @@ mod unserved;
 mod view_field_filters;
 mod view_list_parameter;
 
-/// The PostgreSQL advisory lock a case holds while it runs `GRANT … ON DATABASE`: cases granting
-/// on the one test database at once fail with "tuple concurrently updated".
+/// The PostgreSQL advisory lock a case holds while it runs `GRANT … ON DATABASE` or drops a role
+/// granted on the database: each rewrites the one test database's row, and two at once fail with
+/// "tuple concurrently updated" (`database_grant_lock` checks every test holds it).
 const DATABASE_GRANT_LOCK: i64 = 5_312_021_917;
+
+/// The statements that drop `role`, what it owns and what it was granted, in one transaction
+/// under [`DATABASE_GRANT_LOCK`]: the drop revokes its grant on the database.
+fn role_dropped(role: &str) -> String {
+    format!(
+        "SELECT pg_advisory_xact_lock({DATABASE_GRANT_LOCK}); DROP OWNED BY {role}; DROP ROLE \
+         {role}"
+    )
+}
+
+/// `error` with the server's own words: its message, SQLSTATE, detail and hint where the server
+/// answered, which tokio_postgres's `Display` hides behind "db error".
+fn server_error(error: &tokio_postgres::Error) -> String {
+    match error.as_db_error() {
+        Some(answered) => format!(
+            "{error}: {} (SQLSTATE {}){}{}",
+            answered.message(),
+            answered.code().code(),
+            answered
+                .detail()
+                .map(|detail| format!("; detail: {detail}"))
+                .unwrap_or_default(),
+            answered
+                .hint()
+                .map(|hint| format!("; hint: {hint}"))
+                .unwrap_or_default(),
+        ),
+        None => format!("{error:?}"),
+    }
+}
 
 /// The statement that leaves `role` only `SELECT` on the migration metadata of every component
 /// in `schema` (`<prefix>_schema_version`, `<prefix>_projection_registry`,

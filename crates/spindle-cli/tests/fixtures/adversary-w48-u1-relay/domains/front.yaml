@@ -1,0 +1,30 @@
+domain: relay.front
+summary: Kicks, each taken once.
+entities:
+  - name: relay.front.Slip
+    identity:
+      name: kick_id
+      type: String
+    fields: []
+    lifecycle:
+      initial: Taken
+      states: [Taken]
+      terminal: [Taken]
+commands:
+  - name: relay.front.Kick
+    input:
+      - name: kick_id
+        type: String
+    outcomes:
+      - name: taken
+        creates: relay.front.Slip
+        instance: kick_id
+        emits: [relay.front.Kicked]
+        payload:
+          relay.front.Kicked: {kick_id: input.kick_id}
+        summary: The kick is taken and relayed.
+events:
+  - name: relay.front.Kicked
+    fields:
+      - name: kick_id
+        type: String

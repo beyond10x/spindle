@@ -345,7 +345,7 @@ fn batch(url: &str, statement: &str) {
         client
             .batch_execute(statement)
             .await
-            .unwrap_or_else(|error| panic!("{statement}: {error}"));
+            .unwrap_or_else(|error| panic!("{statement}: {}", crate::server_error(&error)));
         drop(client);
         let _ = driver.await;
     });
@@ -451,7 +451,10 @@ fn adv_the_documented_serving_role_limit_and_budget_are_served() {
     let limit_is_budget = attempt("8");
     batch(
         &url,
-        &format!("DROP SCHEMA {schema} CASCADE; DROP OWNED BY {role}; DROP ROLE {role}"),
+        &format!(
+            "DROP SCHEMA {schema} CASCADE; {}",
+            crate::role_dropped(&role)
+        ),
     );
 
     let line = documented.unwrap_or_else(|refused| {

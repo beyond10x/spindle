@@ -9,6 +9,7 @@ environment = "laptop"
 id = "rally-table-0"
 component = "rally-table"
 target = "laptop"
+settings = { host_context_match_id = "rally" }
 
 [[instances]]
 id = "rally-player-west-0"

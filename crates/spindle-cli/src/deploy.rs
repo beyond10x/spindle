@@ -55,7 +55,7 @@ pub(crate) fn deploy(deploying: &Deploying<'_>) -> Result<ExitCode> {
 
     let binary = std::env::current_exe().context("finding this binary")?;
     let arguments = vec![
-        "play".to_owned(),
+        "run".to_owned(),
         spec.display().to_string(),
         "--environment".to_owned(),
         environment_file.display().to_string(),

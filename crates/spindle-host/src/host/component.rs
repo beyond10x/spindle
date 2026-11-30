@@ -44,6 +44,7 @@ use ess_compiler::EssIr;
 use serde_json::{Value, json};
 use spindle_capability::{Admission, Environment};
 use spindle_channel::{Channel, ChannelError, Frame, Receiver, Router};
+use spindle_kernel::Decider;
 use spindle_telemetry::Counters;
 use spindle_timer::{Clock, Instant};
 
@@ -458,6 +459,36 @@ impl Host {
         state: &Path,
         component: &str,
     ) -> Result<Self, HostError> {
+        Self::open_component(ir, environment, clock, state, component, None)
+    }
+
+    /// [`Host::component`], with every `external:` cause of the component answered by
+    /// `decider`, whatever implementation admission bound for it, as [`Host::deciding`] answers
+    /// those of every component.
+    ///
+    /// # Errors
+    /// As [`Host::component`], except that no external cause is refused.
+    pub fn component_deciding(
+        ir: EssIr,
+        environment: &Environment,
+        clock: Arc<dyn Clock>,
+        state: &Path,
+        component: &str,
+        decider: Box<dyn Decider + Send>,
+    ) -> Result<Self, HostError> {
+        Self::open_component(ir, environment, clock, state, component, Some(decider))
+    }
+
+    /// [`Host::component`] and [`Host::component_deciding`]: `decider` answers the component's
+    /// external causes, and without one each is refused.
+    fn open_component(
+        ir: EssIr,
+        environment: &Environment,
+        clock: Arc<dyn Clock>,
+        state: &Path,
+        component: &str,
+        decider: Option<Box<dyn Decider + Send>>,
+    ) -> Result<Self, HostError> {
         let requirements = spindle_capability::derive(&ir, Some(component)).ok_or_else(|| {
             HostError::Unsupported(format!("{} declares no component {component}", ir.system()))
         })?;
@@ -479,7 +510,7 @@ impl Host {
             Arc::new(placements),
             TCP,
             Opening {
-                decider: None,
+                decider,
                 retries: Retries::Retried,
                 stores: Stores::new(),
                 durations: BTreeMap::new(),
