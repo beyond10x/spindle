@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:kpi-ci-job-figures
 kind: story
-status: active
+status: implemented
 title: Each required job holds its own wall time against the baseline in its last step
 relations:
 - decomposes: epic:kpi-ratchet
@@ -33,10 +33,11 @@ scope:
   path: scripts/kpi-catalogue.adversary-test.sh
 - confidence: cited
   path: scripts/kpi-ci-span.sh
-revision: 16
+revision: 17
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T10:27:36Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":23}}}
 - {from: "proposed", to: "active", at: "2026-11-30T10:27:36Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":23}}}
+- {from: "active", to: "implemented", at: "2026-11-30T17:58:18Z", actor: "human:operator", revision: 17, decided_on: {"recorded":{"test_result":2,"review_outcome":27}}}
 ---
 # Each required job holds its own wall time against the baseline in its wall step
 

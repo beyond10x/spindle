@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-11-30
+
 ### Added
 
 - Bounds that were fixed in code are read from where their owner already reads its settings, each

@@ -1,6 +1,6 @@
 # Wave 53
 
-**In progress.** Planned by the coordinator on 2026-11-30. The last lane story of `epic:kpi-ratchet`
+**Delivered.** Planned by the coordinator on 2026-11-30. The last lane story of `epic:kpi-ratchet`
 (U1): the Gate, macOS and Build documentation jobs each hold their own wall time against
 `kpi/baseline/ci.json`. U2 is a defect of the same epic, taken before the next feature wave: a
 sampled figure's band must hold the runner spread its own seed shows, so that a Gate does not fail
