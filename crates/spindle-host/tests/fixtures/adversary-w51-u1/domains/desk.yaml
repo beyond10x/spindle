@@ -1,0 +1,139 @@
+domain: org.desk
+summary: Items, each of a kind, some of a session, some with a note and some with labels.
+types:
+  - name: org.desk.ItemId
+    kind: newtype
+    of: String
+entities:
+  - name: org.desk.Item
+    identity:
+      name: item_id
+      type: org.desk.ItemId
+    fields:
+      - name: kind
+        type: String
+      - name: session_id
+        type: Optional<String>
+      - name: note
+        type: Optional<String>
+      - name: labels
+        type: Optional<List<String>>
+    lifecycle:
+      initial: Open
+      states: [Open]
+      terminal: [Open]
+commands:
+  - name: org.desk.AddItem
+    input:
+      - name: item_id
+        type: org.desk.ItemId
+      - name: kind
+        type: String
+      - name: session_id
+        type: Optional<String>
+      - name: note
+        type: Optional<String>
+      - name: labels
+        type: Optional<List<String>>
+    outcomes:
+      - name: added
+        creates: org.desk.Item
+        instance: item_id
+        sets:
+          kind: input.kind
+          session_id: input.session_id
+          note: input.note
+          labels: input.labels
+        emits: [org.desk.ItemAdded]
+        payload:
+          org.desk.ItemAdded: {item_id: input.item_id}
+        summary: The item is kept.
+events:
+  - name: org.desk.ItemAdded
+    fields:
+      - name: item_id
+        type: org.desk.ItemId
+views:
+  - name: org.desk.NotOfSession
+    source: org.desk.Item
+    consistency: read_your_writes
+    params:
+      - {name: session_id, type: Optional<String>}
+    filter: {not: session_id == param.session_id}
+    fields: &fields
+      - name: item_id
+        type: org.desk.ItemId
+  - name: org.desk.Nested
+    source: org.desk.Item
+    consistency: read_your_writes
+    params:
+      - {name: session_id, type: Optional<String>}
+    filter: {all: [{not: kind == "z"}, {any: [kind == "b", {not: {any: [note == "n", session_id == param.session_id]}}]}]}
+    fields: *fields
+  - name: org.desk.InSessions
+    source: org.desk.Item
+    consistency: read_your_writes
+    params:
+      - {name: sessions, type: Optional<List<String>>}
+    filter: {exists: {in: param.sessions, as: wanted, that: session_id == wanted}}
+    fields: *fields
+  - name: org.desk.NoteSearch
+    source: org.desk.Item
+    consistency: read_your_writes
+    params:
+      - {name: q, type: Optional<String>}
+    filter: {not: {note: {contains: {param: q}}}}
+    fields: *fields
+  - name: org.desk.SearchOrSession
+    source: org.desk.Item
+    consistency: read_your_writes
+    params:
+      - {name: q, type: Optional<String>}
+      - {name: session_id, type: Optional<String>}
+    filter: {any: [{note: {contains: {param: q}}}, session_id == param.session_id]}
+    fields: *fields
+  - name: org.desk.TwoParams
+    source: org.desk.Item
+    consistency: read_your_writes
+    params:
+      - {name: session_id, type: Optional<String>}
+      - {name: other, type: Optional<String>}
+    filter: {all: [session_id == param.session_id, kind == param.other]}
+    fields: *fields
+  - name: org.desk.BothSides
+    source: org.desk.Item
+    consistency: read_your_writes
+    params:
+      - {name: session_id, type: Optional<String>}
+    filter: {any: [session_id == param.session_id, note == param.session_id]}
+    fields: *fields
+  - name: org.desk.GuardOther
+    source: org.desk.Item
+    consistency: read_your_writes
+    params:
+      - {name: session_id, type: Optional<String>}
+      - {name: other, type: Optional<String>}
+    filter: {any: [{not: defined(param.other)}, session_id == param.session_id]}
+    fields: *fields
+  - name: org.desk.NoteAndGuardedOther
+    source: org.desk.Item
+    consistency: read_your_writes
+    params:
+      - {name: other, type: Optional<String>}
+    filter: {all: [note == "n", {any: [{not: defined(param.other)}, kind == param.other]}]}
+    fields: *fields
+  - name: org.desk.GuardedOtherOrSession
+    source: org.desk.Item
+    consistency: read_your_writes
+    params:
+      - {name: session_id, type: Optional<String>}
+      - {name: other, type: Optional<String>}
+    filter: {any: [{all: [defined(param.other), kind == param.other]}, session_id == param.session_id]}
+    fields: *fields
+  - name: org.desk.GuardedLabels
+    source: org.desk.Item
+    consistency: read_your_writes
+    params:
+      - {name: session_id, type: Optional<String>}
+    filter: {exists: {in: labels, as: label, that: {all: [defined(param.session_id), label == param.session_id]}}}
+    fields: *fields
