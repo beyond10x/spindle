@@ -44,7 +44,14 @@ fn adv_w54_u2_take_on_an_empty_directory_keeps_the_refusal_of_a_baseline_that_do
     // check: the baseline's refusal, not the directory's.
     tree.kpi(
         &[
-            "check", "--job", "gate", "--lane", "test", "--against", "none", "--measured",
+            "check",
+            "--job",
+            "gate",
+            "--lane",
+            "test",
+            "--against",
+            "none",
+            "--measured",
             DOWNLOADED,
         ],
         &[],
@@ -128,7 +135,10 @@ fn adv_w54_u2_the_directory_boundaries_refuse_or_read_as_named() {
 
     // A dangling link is a directory that does not exist.
     std::os::unix::fs::symlink(tree.path("gone"), tree.path("dangling")).unwrap();
-    take("dangling").refused().says("dangling").says("does not exist");
+    take("dangling")
+        .refused()
+        .says("dangling")
+        .says("does not exist");
 
     // A regular file named as the directory is refused, not read as empty.
     tree.write("kpi-measured.zip", "PK\n");
@@ -137,7 +147,9 @@ fn adv_w54_u2_the_directory_boundaries_refuse_or_read_as_named() {
     // A JSON file that is no measurement is refused by its own name.
     empty(&tree, DOWNLOADED);
     tree.write(&format!("{DOWNLOADED}/t.a.json"), "{\"id\": 1}\n");
-    take(DOWNLOADED).refused().says("no spindle.kpi.Measurement");
+    take(DOWNLOADED)
+        .refused()
+        .says("no spindle.kpi.Measurement");
 
     assert_eq!(
         tree.json("kpi/baseline/test.json")["figures"][0]["value"],
@@ -209,9 +221,7 @@ fn adv_w54_u2_the_ci_call_shapes_on_the_committed_lanes_are_not_refused() {
             assert_eq!(run.code(), 0, "record {id}:\n{}", run.text());
         }
         let run = tree.kpi(
-            &[
-                "check", "--job", job, "--lane", lanes, "--against", "none",
-            ],
+            &["check", "--job", job, "--lane", lanes, "--against", "none"],
             &ci,
         );
         assert_ne!(

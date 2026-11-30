@@ -52,6 +52,9 @@ pub fn take(paths: &Paths, take: &Take) -> Result<Vec<String>> {
         let variants = variants(paths, lane)?;
         let catalogue = read_catalogue(paths, lane)?
             .ok_or_else(|| anyhow!("lane {lane} has no catalogue {}", catalogue_path(lane)))?;
+        // Every lane's baseline is read before any refusal, so one that does not parse keeps its
+        // own refusal.
+        let existing = read_baseline(paths, lane)?;
         let mut taken = Vec::new();
         for id in &variants {
             let Some(kpi) = catalogue.figures.iter().find(|k| &k.id.0 == id) else {
@@ -90,7 +93,7 @@ pub fn take(paths: &Paths, take: &Take) -> Result<Vec<String>> {
             }
             taken.push((id.clone(), integer(&m.value, id)?, (*kpi.better).clone()));
         }
-        plans.push((lane.clone(), variants, taken));
+        plans.push((lane.clone(), variants, existing, taken));
     }
     if held == 0 {
         return Err(no_figure_measured(
@@ -106,11 +109,10 @@ pub fn take(paths: &Paths, take: &Take) -> Result<Vec<String>> {
             list.join("\n")
         );
     }
-    for (lane, variants, taken) in plans {
+    for (lane, variants, existing, taken) in plans {
         if taken.is_empty() {
             continue;
         }
-        let existing = read_baseline(paths, &lane)?;
         let created = existing.is_none();
         let mut baseline = existing.unwrap_or(KpiBaseline {
             figures: Vec::new(),
