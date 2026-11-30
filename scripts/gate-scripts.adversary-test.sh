@@ -1081,6 +1081,47 @@ pages_kpi_departures "$pages_yml" "$work/docs.stub.json" >"$work/pages.out"
 grep -q '^kpi-within: docs.typecheck_ms: ' "$work/pages.out" ||
     fail "a catalogue figure on Typecheck the Docusaurus site is not refused with kpi-within: [$(tr '\n' ';' <"$work/pages.out")]"
 
+# --- pages.yml: the docs figures, adversary of wave 52 (story:kpi-docs-figures) ------------------
+
+pages_kpi_baseline=${KPI_DOCS_BASELINE:-$root/kpi/baseline/docs.json}
+
+# A cold cache does not lock the docs figures red. Swatinem/rust-cache saves target/ in its post
+# step only under `post-if: success() || env.CACHE_ON_FAILURE == 'true'` (its action.yml:74 at the
+# pinned commit). A run that restores no cache (the toolchain or a CARGO_/RUST environment variable
+# changed, or the one main cache evicted) compiles spindle-docs cold inside the timed step (286-499
+# s in the 83 cold runs of 2026-11-28/29, main and pull requests), the check fails
+# docs.page_check_ms as worse, the job fails, the post step does not save, and the next run restores
+# nothing again, on main and on every pull request. It holds when the rust-cache step saves on
+# failure, or when spindle-docs is compiled by an untimed step before the timed one.
+cases=$((cases + 1))
+pages_kpi_job=$(awk '/^  [a-z_-]+:$/{name=$0; next} /^    name: Build documentation$/{print name}' "$pages_yml")
+awk -v key="$pages_kpi_job" '$0 == key {on=1; next} on && /^  [^ #]/{on=0} on' "$pages_yml" |
+    awk '
+        /^      - / { step++ }
+        /^ *(- )?uses: *Swatinem\/rust-cache@/ { cache = step }
+        step && step == cache && /^          cache-on-failure: *.?true.? *$/ { saves = 1 }
+        /^ *(- )?name: Check generated pages$/ { timed = step }
+        /^ *(- )?run: .*cargo build .*-p spindle-docs/ && step && !timed { built = 1 }
+        END { exit !(saves || built) }' ||
+    fail "pages.yml: a cold cache fails docs.page_check_ms, and the rust-cache step saves only on success, so no later run restores a cache: no cache-on-failure on the rust-cache step and no untimed cargo build of spindle-docs before Check generated pages"
+
+# The band of a sampled docs figure admits every value its own seed admits. The seed's spread was
+# read from step times of the jobs API (D1), whole seconds: a step of 12 s ran between 11 and 13 s,
+# and within.sh, which the check compares, records milliseconds of the command alone (main run
+# 46338052850: a step of 12 s, within.sh 11.945 s; the band of docs.page_check_ms starts at 11935
+# ms). So the band covers the spread widened by one second on each side.
+cases=$((cases + 1))
+jq -r --slurpfile cat "$pages_kpi_catalogue" '
+    .figures[] | . as $b
+    | ($cat[0].figures[] | select(.id == $b.id)) as $k
+    | select($k.kind == "sampled")
+    | ([((($b.value * ($k.tolerance.percent // 0)) + 99) / 100 | floor), ($k.tolerance.absolute // 0)] | max) as $band
+    | select(($b.value - $band) > ($b.spread.min - 1000) or ($b.value + $band) < ($b.spread.max + 1000))
+    | "\($b.id): band \($b.value - $band)..\($b.value + $band) ms, its seed \($b.spread.min)..\($b.spread.max) ms in whole seconds"' \
+    "$pages_kpi_baseline" >"$work/pages.band.out"
+[ ! -s "$work/pages.band.out" ] ||
+    fail "a docs band excludes values its seed holds at one second of resolution: $(tr '\n' ';' <"$work/pages.band.out")"
+
 rm -rf "$work"
 if [ "$failures" -ne 0 ]; then
     echo "gate-scripts-adversary: $failures of $cases case(s) failed" >&2
