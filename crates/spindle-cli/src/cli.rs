@@ -21,17 +21,26 @@ pub struct Cli {
 }
 
 /// The end of `run --help`: each `CLOUDSPEC_ESS_*` variable a cloudspec-generated Kubernetes
-/// deployment sets, and what `run` does with it (`story:run-reads-cloudspec-environment`, D2, D8).
+/// deployment sets, and what `run` does with it (`story:run-reads-cloudspec-environment`, D2, D8;
+/// `story:run-reads-cloudspec-events-environment`, D6).
 const KUBERNETES_ENVIRONMENT: &str = "\
 Kubernetes environment (cloudspec); a flag given wins over its variable:
-  CLOUDSPEC_ESS_SYSTEM_DIR             <SPEC>
-  CLOUDSPEC_ESS_PORT                   --port
-  CLOUDSPEC_ESS_CALLER_HEADER          --trusted-caller-header
-  CLOUDSPEC_ESS_SECRET_HEADER          --trusted-caller-secret-header
-  CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN   the secret, in place of --trusted-caller-secret
-  CLOUDSPEC_ESS_SYSTEM                 named on stderr
-  CLOUDSPEC_ESS_DOMAIN                 named on stderr
-  CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER  not read; exits 1 without a caller header";
+  CLOUDSPEC_ESS_SYSTEM_DIR                <SPEC>
+  CLOUDSPEC_ESS_PORT                      --port
+  CLOUDSPEC_ESS_CALLER_HEADER             --trusted-caller-header
+  CLOUDSPEC_ESS_SECRET_HEADER             --trusted-caller-secret-header
+  CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN      the secret, in place of --trusted-caller-secret
+  CLOUDSPEC_ESS_STATE_DIR                 --state, where store.durable is bound to sqlite
+  CLOUDSPEC_ESS_EVENTS_URL                the URL the events are posted to, the call cloudspec-events
+  CLOUDSPEC_ESS_EVENTS                    the events: qualified names, comma-separated, or *
+  CLOUDSPEC_ESS_EVENTS_TIMEOUT_MS         the call's timeout_ms, 1 to 30000; 2000 when unset
+  CLOUDSPEC_ESS_EVENTS_CONSUMERS          consumer names, in place of the three above
+  CLOUDSPEC_ESS_EVENTS_<NAME>_URL         as CLOUDSPEC_ESS_EVENTS_URL, the call cloudspec-events-<name>
+  CLOUDSPEC_ESS_EVENTS_<NAME>_EVENTS      as CLOUDSPEC_ESS_EVENTS, for that consumer
+  CLOUDSPEC_ESS_EVENTS_<NAME>_TIMEOUT_MS  as CLOUDSPEC_ESS_EVENTS_TIMEOUT_MS, for that consumer
+  CLOUDSPEC_ESS_SYSTEM                    named on stderr
+  CLOUDSPEC_ESS_DOMAIN                    named on stderr
+  CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER     not read; exits 1 without a caller header";
 
 /// How `run --log-format` writes each line on stderr.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
@@ -281,7 +290,12 @@ pub enum Command {
     /// stops after the post under way. An egress naming an event no component publishes, or one
     /// whose component keeps its state in `memory`, exits 3 before listening; a run reading stdin
     /// refuses an `[egress]`. A reset stops the posting while it empties the stores and goes on
-    /// with the events after it.
+    /// with the events after it. The consumers a cloudspec-generated deployment names in the
+    /// `CLOUDSPEC_ESS_EVENTS*` variables (the table below) are posted as an `[egress]` entry is,
+    /// each as one more call, `POST` to its URL with no secret, named `cloudspec-events`, or
+    /// `cloudspec-events-<name>` for each consumer `CLOUDSPEC_ESS_EVENTS_CONSUMERS` lists: each call
+    /// keeps its own order, retry and saved position, and an event may be posted to several. A
+    /// document call of the same name exits 2.
     ///
     /// A served run on the system clock starts each periodic binding once its stores are open (a
     /// run standing by, once it leads) and fires it on the wall clock, between two requests. Each
@@ -389,7 +403,9 @@ pub enum Command {
         /// The state file where `store.durable` is bound to `sqlite`, refused otherwise; where
         /// `run` serves HTTP, the directory of one state file per component. Without it, state
         /// bound to `sqlite` is kept in a temporary directory, printed on stderr and removed when
-        /// the run ends.
+        /// the run ends. A served run keeping state in `sqlite` reads the directory from
+        /// `CLOUDSPEC_ESS_STATE_DIR` where not given; elsewhere that variable is named on stderr and
+        /// ignored.
         #[arg(long)]
         state: Option<PathBuf>,
         /// Read JSON lines on stdin where a component requires `ingress.network` (`reached_by:

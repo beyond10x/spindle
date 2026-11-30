@@ -347,26 +347,36 @@ impl Environment {
     pub fn egress_of(&self, ir: &ess_compiler::EssIr) -> Result<Vec<Egress>, EnvironmentError> {
         self.egress
             .iter()
-            .map(|(event, call)| {
-                let component = ir
-                    .components()
-                    .values()
-                    .find(|component| {
-                        component
-                            .publishes
-                            .iter()
-                            .any(|published| published.to_string() == *event)
-                    })
-                    .ok_or_else(|| EnvironmentError::EgressUnpublished {
-                        event: event.clone(),
-                    })?;
-                Ok(Egress {
-                    event: event.clone(),
-                    component: component.name.as_str().to_owned(),
-                    call: call.clone(),
-                })
-            })
+            .map(|(event, call)| egress(ir, event, call))
             .collect()
+    }
+
+    /// Each event of `events` posted to `call`, with the component of `ir` that publishes it,
+    /// resolved as an `[egress]` entry is ([`Environment::egress_of`]); `None` stands for `*`,
+    /// every event a component of `ir` publishes. The document is not read: a call named here
+    /// need not be declared in it.
+    ///
+    /// # Errors
+    /// [`EnvironmentError::EgressUnpublished`] for an event no component of `ir` publishes.
+    pub fn egress_to(
+        ir: &ess_compiler::EssIr,
+        events: Option<&[String]>,
+        call: &str,
+    ) -> Result<Vec<Egress>, EnvironmentError> {
+        match events {
+            Some(events) => events.iter().map(|event| egress(ir, event, call)).collect(),
+            None => Ok(ir
+                .components()
+                .values()
+                .flat_map(|component| {
+                    component.publishes.iter().map(|published| Egress {
+                        event: published.to_string(),
+                        component: component.name.as_str().to_owned(),
+                        call: call.to_owned(),
+                    })
+                })
+                .collect()),
+        }
     }
 
     /// Refuses an `[http.<name>]` table no `external.` key and no `[egress]` entry names, one
@@ -437,6 +447,27 @@ impl Environment {
             .max_by_key(|(length, _)| *length)
             .map(|(_, implementations)| implementations.as_slice())
     }
+}
+
+/// `event` posted to `call`, with the component of `ir` that publishes it.
+fn egress(ir: &ess_compiler::EssIr, event: &str, call: &str) -> Result<Egress, EnvironmentError> {
+    let component = ir
+        .components()
+        .values()
+        .find(|component| {
+            component
+                .publishes
+                .iter()
+                .any(|published| published.to_string() == event)
+        })
+        .ok_or_else(|| EnvironmentError::EgressUnpublished {
+            event: event.to_owned(),
+        })?;
+    Ok(Egress {
+        event: event.to_owned(),
+        component: component.name.as_str().to_owned(),
+        call: call.to_owned(),
+    })
 }
 
 /// `error` without the source it quotes: TOML's message, every `"..."` in it and every `` `...` ``

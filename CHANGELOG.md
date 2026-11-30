@@ -6,6 +6,21 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- A served `run` started by a cloudspec-generated Kubernetes deployment posts the events the
+  deployment names: `CLOUDSPEC_ESS_EVENTS_URL` with `CLOUDSPEC_ESS_EVENTS` (a comma list of
+  qualified event names, or `*`) and an optional `CLOUDSPEC_ESS_EVENTS_TIMEOUT_MS` for one
+  consumer, or `CLOUDSPEC_ESS_EVENTS_CONSUMERS` with `CLOUDSPEC_ESS_EVENTS_<NAME>_URL`, `_EVENTS`
+  and `_TIMEOUT_MS` for each of several. Each consumer is posted as an `[egress]` entry is, as its
+  own call `cloudspec-events` or `cloudspec-events-<name>` with its own order, retry and saved
+  position, so a failing consumer holds back only itself. `CLOUDSPEC_ESS_STATE_DIR` keeps the
+  run's SQLite state where `--state` is not given; on a `memory` or `postgres` binding it is named
+  on stderr and ignored. Both forms together, a half-set consumer, a refused name or timeout, a
+  variable with `--stdin`, `--scenario` or `--component`, and a document call of a consumer's name
+  exit 2; a URL off loopback over `http://` exits 1; an event no component publishes, or one kept
+  in `memory`, exits 3. Before, each of these variables was named on stderr and ignored.
+
 ## [0.43.0] - 2026-11-30
 
 ### Added
