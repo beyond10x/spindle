@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-11-30
+
 ### Added
 
 - The Gate, macOS and Build documentation jobs hold their own wall time against
