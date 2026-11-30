@@ -32,11 +32,20 @@ const CREATE: &str = "rekey.tags.CreateTag";
 const RENAME: &str = "rekey.tags.RenameTag";
 const TAGS: &str = "rekey.tags.Tags";
 
+const EACH_TAG: &str = "rekeyeach.tags.Tag";
+const EACH_TAGS: &str = "rekeyeach.tags.Tags";
+
 fn ir() -> spindle_spec::EssIr {
+    ir_of("adversary-re-key")
+}
+
+fn ir_of(fixture: &str) -> spindle_spec::EssIr {
     spindle_spec::load(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/adversary-re-key"),
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(fixture),
     )
-    .expect("the adversary-re-key fixture compiles")
+    .unwrap_or_else(|error| panic!("the {fixture} fixture compiles: {error}"))
     .ir
 }
 
@@ -80,14 +89,16 @@ fn kernel(ir: &spindle_spec::EssIr, store: &mut dyn Store, steps: &[(&str, Value
         .collect()
 }
 
-/// Every stored tag as the view lists it: its identity beside its label.
-fn listed(store: &mut dyn Store) -> Vec<Map<String, Value>> {
+/// Every stored tag of `entity` as the view lists it: its identity beside its fields.
+fn listed(store: &mut dyn Store, entity: &str) -> Vec<Map<String, Value>> {
     store
-        .scan(TAG)
+        .scan(entity)
         .expect("the store scans")
         .into_iter()
         .map(|(identity, stored)| {
-            object(json!({"tag_id": identity, "label": stored.row.fields["label"]}))
+            let mut row: Map<String, Value> = stored.row.fields.into_iter().collect();
+            row.insert("tag_id".to_owned(), identity);
+            row
         })
         .collect()
 }
@@ -99,6 +110,7 @@ fn json_of(node: &Node) -> Value {
 /// What ESS's interpreter answers for each step, and the view's rows after the last.
 fn interpreted(
     ir: &spindle_spec::EssIr,
+    view: &str,
     steps: &[(&str, Value)],
 ) -> (Vec<Answer>, Vec<Map<String, Value>>) {
     let target = Interpreted::for_model(ir.clone());
@@ -149,7 +161,7 @@ fn interpreted(
     }
     let rows = target
         .query_view(SemanticViewRequest {
-            view: ViewRef::new(TAGS.parse().expect("a view name")),
+            view: ViewRef::new(view.parse().expect("a view name")),
             params: BTreeMap::new(),
             consistency: QueryConsistency::Current,
             correlation: context.correlation.clone(),
@@ -159,8 +171,10 @@ fn interpreted(
         .rows
         .into_iter()
         .map(|row| {
+            // A field the row holds nothing in is left out, as the store leaves it out.
             row.iter()
                 .map(|(field, node)| (field.clone(), json_of(node)))
+                .filter(|(_, value)| !value.is_null())
                 .collect()
         })
         .collect();
@@ -184,7 +198,7 @@ fn a_re_key_onto_a_carried_identity_answers_the_collision() {
         rename("t1", "t2"),
         rename("t1", "t1"),
     ];
-    let (ess_answers, ess_rows) = interpreted(&ir, &steps);
+    let (ess_answers, ess_rows) = interpreted(&ir, TAGS, &steps);
     assert_eq!(
         outcomes(&ess_answers),
         [
@@ -203,7 +217,7 @@ fn a_re_key_onto_a_carried_identity_answers_the_collision() {
             "{name}: outcomes, errors and events agree"
         );
         assert_eq!(
-            listed(store),
+            listed(store, TAG),
             ess_rows,
             "{name}: the refused renames wrote nothing"
         );
@@ -214,7 +228,7 @@ fn a_re_key_onto_a_carried_identity_answers_the_collision() {
 fn a_re_keyed_row_keeps_its_other_fields_and_views_list_it_once() {
     let ir = ir();
     let steps = [create("t1", "one"), rename("t1", "t2")];
-    let (ess_answers, ess_rows) = interpreted(&ir, &steps);
+    let (ess_answers, ess_rows) = interpreted(&ir, TAGS, &steps);
     assert_eq!(
         ess_rows,
         [object(json!({"tag_id": "t2", "label": "one"}))],
@@ -227,7 +241,7 @@ fn a_re_keyed_row_keeps_its_other_fields_and_views_list_it_once() {
             ess_answers,
             "{name}: outcomes, errors and events agree"
         );
-        assert_eq!(listed(store), ess_rows, "{name}: one row, under t2");
+        assert_eq!(listed(store, TAG), ess_rows, "{name}: one row, under t2");
         let stored = store
             .load(TAG, &json!("t2"))
             .expect("the store reads")
@@ -399,5 +413,64 @@ fn a_re_key_racing_a_creation_is_refused_whole() {
         label(&mut store, "t2"),
         Some(BTreeMap::from([("label".to_owned(), json!("racer"))])),
         "t2 holds only the racing row"
+    );
+}
+
+/// `tests/fixtures/re-key-each`: `CreateTag t1`, then `command` renaming `t1` to `t2` beside an
+/// `each:` entry over its own entity whose list names `t2`, on each store, compared with ESS's
+/// interpreter, which applies the entry to the state after the re-key. `expected` is the view's
+/// rows the interpreter answers.
+fn re_keyed_beside_each(command: &str, input: Value, expected: &[Value]) {
+    let ir = ir_of("re-key-each");
+    let steps = [
+        (
+            "rekeyeach.tags.CreateTag",
+            json!({"tag_id": "t1", "label": "one"}),
+        ),
+        (command, input),
+    ];
+    let (ess_answers, ess_rows) = interpreted(&ir, EACH_TAGS, &steps);
+    assert_eq!(
+        outcomes(&ess_answers),
+        [("created", None), ("renamed", None)],
+        "ESS's interpreter takes the rename"
+    );
+    let expected: Vec<Map<String, Value>> = expected.iter().cloned().map(object).collect();
+    assert_eq!(ess_rows, expected, "ESS's interpreter's view rows");
+    for (name, mut store, _dir) in stores() {
+        let store = store.as_mut();
+        assert_eq!(
+            kernel(&ir, store, &steps),
+            ess_answers,
+            "{name}: outcomes, errors and events agree"
+        );
+        assert_eq!(
+            listed(store, EACH_TAG),
+            ess_rows,
+            "{name}: the tags agree with the interpreter's view rows"
+        );
+        assert_eq!(
+            store.load(EACH_TAG, &json!("t1")).expect("the store reads"),
+            None,
+            "{name}: t1 names nothing"
+        );
+    }
+}
+
+#[test]
+fn an_updating_each_element_naming_the_new_identity_updates_the_re_keyed_row() {
+    re_keyed_beside_each(
+        "rekeyeach.tags.RenameNoting",
+        json!({"tag_id": "t1", "to": "t2", "note": "n", "tags": [{"tag_id": "t2"}]}),
+        &[json!({"tag_id": "t2", "label": "one", "note": "n"})],
+    );
+}
+
+#[test]
+fn a_deleting_each_element_naming_the_new_identity_removes_the_re_keyed_row() {
+    re_keyed_beside_each(
+        "rekeyeach.tags.RenamePurging",
+        json!({"tag_id": "t1", "to": "t2", "tags": [{"tag_id": "t2"}]}),
+        &[],
     );
 }

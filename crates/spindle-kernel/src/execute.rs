@@ -1999,9 +1999,6 @@ impl<'a, 'ir> Run<'a, 'ir> {
                 self.publish_reads(outcome, Some(&stored.row))?;
                 let sources = self.sources(outcome, &entity.name, None, Some(&stored.row));
                 write(&sources, &outcome.sets, &mut after.fields)?;
-                let affected = self.affect(outcome, entity, &identity, &stored.row)?;
-                self.prepare(outcome)?;
-                let events = self.emit(outcome, Some(&stored.row))?;
                 // A re-key (ess/23): the row comes to rest under the identity `sets:` wrote, taken
                 // out of its fields as a created row holds it, and the old identity is removed
                 // in the same write group. With no value written, the row stays where it is.
@@ -2029,7 +2026,28 @@ impl<'a, 'ir> Run<'a, 'ir> {
                     }
                     None => (identity, Some(stored.version)),
                 };
-                let change = (!matches!(effect, ResolvedEffect::Preserves)).then(|| Change {
+                // The secondary effects read the state after the re-key, as ESS's interpreter
+                // applies them (`set_effects::apply` after the row rests under its new identity):
+                // the old identity names nothing and the new one holds the moved row, which they
+                // then write as one of their own rows: an `each:` element naming it updates it,
+                // or removes it, in place of the subject's own write.
+                let moving = rekeyed.is_some() && !outcome.affects.is_empty();
+                let key = crate::typed::spelled(&identity).into_owned();
+                let affected = self.affect(
+                    outcome,
+                    entity,
+                    rekeyed
+                        .as_ref()
+                        .map_or(&identity, |removal| &removal.identity),
+                    &stored.row,
+                    moving.then_some((&key, &after)),
+                )?;
+                self.prepare(outcome)?;
+                let events = self.emit(outcome, Some(&stored.row))?;
+                // Where the secondary effects took the moved row, it is among `affected`, as
+                // they left it, and checked at rest there.
+                let writes = !moving && !matches!(effect, ResolvedEffect::Preserves);
+                let change = writes.then(|| Change {
                     entity: entity.name.to_string(),
                     identity,
                     expected,

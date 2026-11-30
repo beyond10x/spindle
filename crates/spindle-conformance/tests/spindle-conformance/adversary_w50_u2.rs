@@ -123,20 +123,21 @@ fn agree(steps: &[(&str, Value)]) {
     let ir = load(SHELF);
     let ess = observe(&Interpreted::for_model(ir.clone()), steps);
     let spindle = observe(&HostTarget::new(ir, laptop()), steps);
-    assert_eq!(spindle, ess, "spindle (left) answers as ESS's interpreter (right)");
+    assert_eq!(
+        spindle, ess,
+        "spindle (left) answers as ESS's interpreter (right)"
+    );
 }
 
 fn create(tag: &str, label: &str) -> (&'static str, Value) {
-    ("shelf.tags.CreateTag", json!({"tag_id": tag, "label": label}))
+    (
+        "shelf.tags.CreateTag",
+        json!({"tag_id": tag, "label": label}),
+    )
 }
 
 fn tags(listed: &[&str]) -> Value {
-    Value::Array(
-        listed
-            .iter()
-            .map(|tag| json!({"tag_id": tag}))
-            .collect(),
-    )
+    Value::Array(listed.iter().map(|tag| json!({"tag_id": tag})).collect())
 }
 
 /// The rename's `each:` entry lists the identity the rename writes: ESS's interpreter re-keys
