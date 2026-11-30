@@ -8,6 +8,23 @@ use crate::Capability;
 /// command of a served run until its reply or its timeout.
 pub const MAX_TIMEOUT_MS: u64 = 30_000;
 
+/// The longest pause between two posts of one event to an `[http.<name>]` call, in milliseconds,
+/// where the table names no `backoff_cap_ms`.
+pub const BACKOFF_CAP_MS: u64 = 5_000;
+
+/// The most `backoff_cap_ms` may be, in milliseconds.
+pub const MAX_BACKOFF_CAP_MS: u64 = 60_000;
+
+/// [`BACKOFF_CAP_MS`], for serde.
+const fn backoff_cap_ms() -> u64 {
+    BACKOFF_CAP_MS
+}
+
+/// Whether `value` is [`BACKOFF_CAP_MS`], which a written document leaves out.
+fn is_default_backoff_cap(value: &u64) -> bool {
+    *value == BACKOFF_CAP_MS
+}
+
 /// The format an environment document declares.
 pub const FORMAT: &str = "spindle-environment/1";
 
@@ -152,6 +169,14 @@ pub struct HttpCall {
     /// How long the call may take, connecting to the last byte of its reply, in milliseconds:
     /// 1 to 30000.
     pub timeout_ms: u64,
+    /// The longest pause, in milliseconds, between two posts of one event an `[egress]` entry
+    /// sends to this call while it fails: 1 to 60000, [`BACKOFF_CAP_MS`] (5000) where the table
+    /// names none (`story:test-step-headroom`).
+    #[serde(
+        default = "backoff_cap_ms",
+        skip_serializing_if = "is_default_backoff_cap"
+    )]
+    pub backoff_cap_ms: u64,
     /// The environment variable holding the call's secret, never the secret itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_env: Option<String>,
@@ -218,6 +243,17 @@ pub enum EnvironmentError {
         name: String,
         /// The timeout it declares.
         timeout_ms: u64,
+    },
+    /// An HTTP call whose longest pause between two posts is 0 or over [`MAX_BACKOFF_CAP_MS`].
+    #[error(
+        "[http.{name}] backoff_cap_ms is {backoff_cap_ms}; the longest pause between two posts of \
+         one event may be 1 to 60000 ms"
+    )]
+    HttpBackoffCap {
+        /// The call.
+        name: String,
+        /// The cap it declares.
+        backoff_cap_ms: u64,
     },
     /// A URL carrying userinfo (`user:password@`); the URL is not repeated, as it holds a secret.
     #[error(
@@ -380,9 +416,10 @@ impl Environment {
     }
 
     /// Refuses an `[http.<name>]` table no `external.` key and no `[egress]` entry names, one
-    /// another key names, one with no time to answer or more than [`MAX_TIMEOUT_MS`], a URL
-    /// carrying userinfo, a plain `http://` URL off loopback or with a `ca_file`, and a
-    /// `secret_env` that is no variable name.
+    /// another key names, one with no time to answer or more than [`MAX_TIMEOUT_MS`], one whose
+    /// `backoff_cap_ms` is 0 or over [`MAX_BACKOFF_CAP_MS`], a URL carrying userinfo, a plain
+    /// `http://` URL off loopback or with a `ca_file`, and a `secret_env` that is no variable
+    /// name.
     fn check_http(&self) -> Result<(), EnvironmentError> {
         for (name, call) in &self.http {
             let naming: Vec<&String> = self
@@ -407,6 +444,12 @@ impl Environment {
                 return Err(EnvironmentError::HttpTimeout {
                     name: name.clone(),
                     timeout_ms: call.timeout_ms,
+                });
+            }
+            if !(1..=MAX_BACKOFF_CAP_MS).contains(&call.backoff_cap_ms) {
+                return Err(EnvironmentError::HttpBackoffCap {
+                    name: name.clone(),
+                    backoff_cap_ms: call.backoff_cap_ms,
                 });
             }
             if userinfo(&call.url) {
@@ -594,6 +637,7 @@ mod tests {
                 method: "POST".to_owned(),
                 url: "http://127.0.0.1:8080/approvals".to_owned(),
                 timeout_ms: 2000,
+                backoff_cap_ms: super::BACKOFF_CAP_MS,
                 secret_env: Some("APPROVALS_TOKEN".to_owned()),
                 ca_file: None,
             })

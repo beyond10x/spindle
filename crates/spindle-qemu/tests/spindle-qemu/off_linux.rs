@@ -1,13 +1,41 @@
 //! Off Linux the QEMU launcher and the guest init refuse by name (`story:macos-host-builds`).
+//! On every host, Linux included, the probe binary keeps its product defaults
+//! (`story:test-step-headroom`): it runs no VM.
 
+#[cfg(not(target_os = "linux"))]
 use std::io::ErrorKind;
+#[cfg(not(target_os = "linux"))]
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::process::Command;
 
+#[cfg(not(target_os = "linux"))]
 use spindle_qemu::{
     Artifact, LINUX_ONLY, LaunchError, LaunchPlan, Network, QemuLauncher, Resources,
 };
 
+/// `story:test-step-headroom` (D2): how long `serve` waits for its reply to be acknowledged and
+/// `call` for its end of stream is `--linger`, 5 s unless given, as in a guest.
+#[test]
+fn the_probe_lingers_five_seconds_by_default() {
+    for subcommand in ["serve", "call"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_spindle-qemu-probe"))
+            .args([subcommand, "--help"])
+            .output()
+            .expect("the probe runs");
+        assert!(output.status.success(), "{output:?}");
+        let help = String::from_utf8_lossy(&output.stdout);
+        let linger = help
+            .lines()
+            .find(|line| line.trim_start().starts_with("--linger <SECONDS>"))
+            .unwrap_or_else(|| panic!("{subcommand} takes --linger <SECONDS>: {help}"));
+        assert!(
+            linger.contains("[default: 5]"),
+            "{subcommand} lingers 5 s by default: {linger}"
+        );
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn a_launch_is_refused_as_unsupported_at_its_first_spawn() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
@@ -43,6 +71,7 @@ fn a_launch_is_refused_as_unsupported_at_its_first_spawn() {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn the_guest_init_exits_with_status_2() {
     let output = Command::new(env!("CARGO_BIN_EXE_spindle-qemu-init"))

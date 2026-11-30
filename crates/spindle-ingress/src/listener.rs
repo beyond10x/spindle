@@ -41,8 +41,8 @@ pub const HEADER_READ: Duration = Limits::DEFAULT.head_read;
 
 /// How long a request's whole body may take to arrive once its head has; a slower one is refused
 /// `408`, and so is one that pauses between two pieces for longer than the surface's
-/// [`Limits::head_read`].
-pub const BODY_READ: Duration = Duration::from_secs(10);
+/// [`Limits::head_read`]. The default of [`Limits::body_read`].
+pub const BODY_READ: Duration = Limits::DEFAULT.body_read;
 
 /// How long the listener waits after accepting a connection failed, such as when the process is
 /// out of descriptors, before it accepts again.
@@ -399,11 +399,11 @@ impl Listener {
     /// compared exactly; a path variable that does not decode `400`; a body sent with
     /// `Transfer-Encoding` `411`, since only one announced by `Content-Length` is read; a body
     /// announced over [`BODY_LIMIT`] `413` before it is read; one that does not arrive whole within
-    /// [`BODY_READ`], or pauses between two of its pieces for longer than the surface's
-    /// [`Limits::head_read`], `408`, and one that breaks off `400`. A head not sent within
-    /// [`HEADER_READ`] closes the connection. A failed accept is retried, and the listener goes
-    /// on. The surface's [`Limits`] bound the connections it holds, each head and each request's
-    /// time ([`Surface::limited`]).
+    /// the surface's [`Limits::body_read`] ([`BODY_READ`] by default), or pauses between two of
+    /// its pieces for longer than the surface's [`Limits::head_read`], `408`, and one that breaks
+    /// off `400`. A head not sent within [`HEADER_READ`] closes the connection. A failed accept is
+    /// retried, and the listener goes on. The surface's [`Limits`] bound the connections it holds,
+    /// each head, each body and each request's time ([`Surface::limited`]).
     ///
     /// On a surface made [`Surface::proving_callers`] each request for a command or view is
     /// handed on with the caller its header proves where it also carries the proxy's secret, both
@@ -1221,18 +1221,15 @@ async fn answer(served: &Served, request: Request<Incoming>) -> (Reply, Option<N
         _ => None,
     };
     let path = request.uri().path().to_owned();
-    // Two bounds on the body read: the whole body within `BODY_READ`, and no pause between two of
-    // its pieces longer than the head read time, so a body that stalls holds a place of the cap
-    // no longer than an idle connection (adversary findings F4 of round 2 and of round 3) while
-    // one arriving steadily is read. A pause that would run past the whole body's deadline is
-    // refused as late, so the text does not depend on which timer fires first.
-    let pause = served.surface.limits().head_read;
-    let read = paced(
-        Limited::new(request.into_body(), BODY_LIMIT),
-        pause,
-        BODY_READ,
-    )
-    .await;
+    // Two bounds on the body read: the whole body within `Limits::body_read`, and no pause
+    // between two of its pieces longer than the head read time, so a body that stalls holds a
+    // place of the cap no longer than an idle connection (adversary findings F4 of round 2 and of
+    // round 3) while one arriving steadily is read. A pause that would run past the whole body's
+    // deadline is refused as late, so the text does not depend on which timer fires first.
+    let limits = served.surface.limits();
+    let pause = limits.head_read;
+    let whole = limits.body_read;
+    let read = paced(Limited::new(request.into_body(), BODY_LIMIT), pause, whole).await;
     let body = match read {
         Ok(body) => body,
         Err(Unread::Broken(error)) => {
@@ -1250,7 +1247,7 @@ async fn answer(served: &Served, request: Request<Incoming>) -> (Reply, Option<N
         Err(Unread::Late) => {
             return refused(Answer::refusal(
                 408,
-                format!("the body did not arrive within {BODY_READ:?}"),
+                format!("the body did not arrive within {whole:?}"),
             ));
         }
     };

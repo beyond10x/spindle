@@ -6,7 +6,8 @@
 //! the environment is (`calls.rs`), with an optional `ca_file` of PEM roots for an `https://` one;
 //! `algorithms`, the signature algorithms a token may name, asymmetric only (`RS256` by default);
 //! `leeway_seconds`, the clock skew allowed on `exp` and `nbf` (60 by default, at most 300); and
-//! `refresh_seconds`, how often the key set is fetched again (300 by default, 1 to 86400). Then
+//! `refresh_seconds`, how often the key set is fetched again (300 by default, 1 to 86400); and
+//! `fetch_seconds`, how long one fetch of it may take (10 by default, 1 to 60). Then
 //! `[actor]`: `claim`, the claim naming the caller's role, and `[actor.values]`, each value of it
 //! mapped to a qualified actor of the model; and `[attributes."<actor>"]`, each attribute of that
 //! actor mapped to the top-level claim it is read from.
@@ -55,8 +56,10 @@ use crate::log;
 /// The most bytes of a key set read.
 const JWKS_LIMIT: usize = 1024 * 1024;
 
-/// How long one fetch of the key set may take.
-const FETCH: Duration = Duration::from_secs(10);
+/// How long one fetch of the key set may take where the mapping names no `fetch_seconds`, and the
+/// most it may name.
+const DEFAULT_FETCH: u64 = 10;
+const MOST_FETCH: u64 = 60;
 
 /// The signature algorithm a mapping allows where it names none: OpenID Connect's default.
 const DEFAULT_ALGORITHM: &str = "RS256";
@@ -80,6 +83,7 @@ struct File {
     algorithms: Option<Vec<String>>,
     leeway_seconds: Option<u64>,
     refresh_seconds: Option<u64>,
+    fetch_seconds: Option<u64>,
     actor: ActorFile,
     #[serde(default)]
     attributes: BTreeMap<String, BTreeMap<String, String>>,
@@ -218,6 +222,8 @@ pub(crate) struct Mapping {
     algorithms: Vec<Algorithm>,
     leeway: u64,
     refresh: Duration,
+    /// How long one fetch of the key set may take (`fetch_seconds`).
+    fetch: Duration,
     actor_claim: String,
     actors: BTreeMap<String, String>,
     attributes: BTreeMap<String, BTreeMap<String, String>>,
@@ -280,6 +286,13 @@ impl Mapping {
         if !(1..=MOST_REFRESH).contains(&refresh) {
             bail!("{label}: refresh_seconds is {refresh}, outside 1 to {MOST_REFRESH}");
         }
+        let fetch = file.fetch_seconds.unwrap_or(DEFAULT_FETCH);
+        if !(1..=MOST_FETCH).contains(&fetch) {
+            bail!(
+                "{label}: fetch_seconds is {fetch}, outside 1 to {MOST_FETCH} \
+                 ({DEFAULT_FETCH} where the mapping names none)"
+            );
+        }
         if file.actor.claim.is_empty() {
             bail!("{label}: [actor] claim names no claim");
         }
@@ -305,6 +318,7 @@ impl Mapping {
             algorithms,
             leeway,
             refresh: Duration::from_secs(refresh),
+            fetch: Duration::from_secs(fetch),
             actor_claim: file.actor.claim,
             actors: file.actor.values,
             attributes: file.attributes,
@@ -485,11 +499,13 @@ impl Keys {
     }
 }
 
-/// What fetches the key set: its URL, and the TLS client of an `https://` one.
+/// What fetches the key set: its URL, the TLS client of an `https://` one and how long one fetch
+/// may take.
 struct Fetcher {
     url: Url,
     tls: Option<tokio_rustls::TlsConnector>,
     runtime: tokio::runtime::Runtime,
+    within: Duration,
 }
 
 impl Fetcher {
@@ -522,6 +538,7 @@ impl Fetcher {
             url: mapping.jwks.clone(),
             tls,
             runtime,
+            within: mapping.fetch,
         })
     }
 
@@ -529,8 +546,8 @@ impl Fetcher {
     fn fetch(&self) -> Result<Keys, String> {
         let body = self
             .runtime
-            .block_on(async { tokio::time::timeout(FETCH, self.get()).await })
-            .map_err(|_| format!("it did not answer within {} s", FETCH.as_secs()))??;
+            .block_on(async { tokio::time::timeout(self.within, self.get()).await })
+            .map_err(|_| format!("it did not answer within {} s", self.within.as_secs()))??;
         Keys::read(&body)
     }
 

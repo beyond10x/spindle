@@ -7,7 +7,7 @@
 //!
 //! The VM modules are Linux only: they need KVM, user and network namespaces and vsock.
 //! `off_linux` is the rest: there the launcher and the guest init refuse
-//! (`story:macos-host-builds`).
+//! (`story:macos-host-builds`); its probe case runs on every host (`story:test-step-headroom`).
 
 #[cfg(target_os = "linux")]
 #[path = "../support/rally.rs"]
@@ -31,7 +31,6 @@ mod guest_binaries;
 mod initramfs;
 #[cfg(target_os = "linux")]
 mod microvm;
-#[cfg(not(target_os = "linux"))]
 mod off_linux;
 #[cfg(target_os = "linux")]
 mod probe;

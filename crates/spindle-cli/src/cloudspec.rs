@@ -18,7 +18,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
-use spindle_capability::HttpCall;
+use spindle_capability::{BACKOFF_CAP_MS, HttpCall};
 
 /// The prefix of every variable cloudspec sets for the runtime.
 const PREFIX: &str = "CLOUDSPEC_ESS_";
@@ -106,6 +106,7 @@ impl Consumer {
             method: "POST".to_owned(),
             url: self.url.clone(),
             timeout_ms: self.timeout_ms,
+            backoff_cap_ms: BACKOFF_CAP_MS,
             secret_env: None,
             ca_file: None,
         }

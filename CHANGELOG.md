@@ -8,6 +8,17 @@ are Spindle's releases.
 
 ### Added
 
+- Bounds that were fixed in code are read from where their owner already reads its settings, each
+  keeping its default: the ingress's body read time (`Limits::body_read`, 10 s); a component's
+  settle bound (`spindle_host::LinkSettings`, 10 s and the 5 s link write bound; the setting
+  `settle_within`, `SPINDLE_SETTING_SETTLE_WITHIN`, whole seconds, at least 1); an `[http.<name>]`
+  call's longest pause between two posts of one event (`backoff_cap_ms`, 5000, 1 to 60000); a
+  caller-token mapping's key-set fetch bound (`fetch_seconds`, 10, 1 to 60); and the qemu guest
+  probe's `--linger <SECONDS>` (5) on `serve` and `call`. The tests that waited out those bounds
+  name 1 s or less, and one case per bound holds its default. `ess/`'s conformance suite is
+  synthesised once per test run, not per test: the first test process builds it under an
+  exclusive file lock into `target/` and publishes it by `rename` under the digest of its sources,
+  and the conformance tests and `conform` cases on `ess/` read it (`story:test-step-headroom`).
 - The Gate, macOS and Build documentation jobs hold their own wall time against
   `kpi/baseline/ci.json`: a first step writes the job's start, and a step "Hold the job's wall
   time" records `ci.<job>.wall_ms` and runs `spindle-kpi check --job <job> --lane ci` (the last

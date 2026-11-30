@@ -7,7 +7,7 @@ use ess_compiler::ir::ResolvedMappingValue;
 use serde_json::{Map, Value, json};
 use spindle_channel::{
     Channel, ChannelError, Command, DeliveryId, Envelope, Event, Frame, Receiver, Router, Sender,
-    in_process, tcp::MAX_FRAME, tcp::TcpChannel,
+    in_process, tcp::DEFAULT_WRITE_TIMEOUT, tcp::MAX_FRAME, tcp::TcpChannel,
 };
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -382,10 +382,15 @@ fn at_most_once_with_on_failure_retry_attempts_again_after_a_failed_send() {
     );
 }
 
+/// The send is bounded by the channel's write timeout, 5 s by default; the case names 500 ms
+/// (`story:test-step-headroom`).
 #[test]
 fn a_tcp_send_to_a_peer_that_stopped_reading_returns() {
+    assert_eq!(DEFAULT_WRITE_TIMEOUT, Duration::from_secs(5));
     let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-    let mut near = TcpChannel::connect(listener.local_addr().expect("bound")).expect("connects");
+    let mut near = TcpChannel::connect(listener.local_addr().expect("bound"))
+        .expect("connects")
+        .with_write_timeout(Duration::from_millis(500));
     let (stalled, _) = listener.accept().expect("accepts");
 
     let big = "x".repeat(1024 * 1024);
@@ -413,11 +418,12 @@ fn a_tcp_send_to_a_peer_that_stopped_reading_returns() {
         let _ = done.send(());
     });
 
-    let returned = outcome.recv_timeout(Duration::from_secs(10)).is_ok();
+    let returned = outcome.recv_timeout(Duration::from_secs(3)).is_ok();
     drop(stalled);
     assert!(
         returned,
-        "64 MiB to a peer that reads nothing: the TCP send blocked for 10 s; the in-process send never blocks"
+        "64 MiB to a peer that reads nothing: the TCP send with a 500 ms write timeout blocked \
+         for 3 s; the in-process send never blocks"
     );
 }
 

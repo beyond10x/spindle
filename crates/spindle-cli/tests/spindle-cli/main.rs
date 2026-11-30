@@ -131,6 +131,9 @@ mod state_lock;
 mod state_move;
 mod stdin_bindings;
 mod stdin_lines;
+#[path = "../../../spindle-conformance/tests/support/suite.rs"]
+#[allow(dead_code)]
+mod suite_fixture;
 mod tls_cause;
 mod toolchain;
 mod topology;

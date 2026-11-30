@@ -92,8 +92,7 @@ fn a_failing_scenario_fails_the_gate() {
     let text = std::fs::read_to_string(root().join("examples/environments/laptop.toml"))
         .expect("the laptop environment reads");
     let environment = Environment::parse(&text).expect("the laptop environment parses");
-    let synthesis = spindle_conformance::synthesize(&loaded).expect("the suite synthesises");
-    let suite = AdmittedSuite::from_suite(&synthesis.suite).expect("the suite is admitted");
+    let suite = crate::suite_fixture::ess().admitted();
 
     let right = spindle_conformance::execute(
         &suite,
@@ -152,8 +151,7 @@ fn ess_runs() -> (
     let text = std::fs::read_to_string(root().join("examples/environments/laptop.toml"))
         .expect("the laptop environment reads");
     let environment = Environment::parse(&text).expect("the laptop environment parses");
-    let synthesis = spindle_conformance::synthesize(&loaded).expect("the suite synthesises");
-    let suite = AdmittedSuite::from_suite(&synthesis.suite).expect("the suite is admitted");
+    let suite = crate::suite_fixture::ess().admitted();
     let right = spindle_conformance::execute(
         &suite,
         &HostTarget::new(

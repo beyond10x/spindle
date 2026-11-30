@@ -141,6 +141,7 @@ These are refused when the document is read. The message gives the table's name,
 
 - a table that no `external.` key and no `[egress]` entry uses
 - a `timeout_ms` outside 1 to 30000
+- a `backoff_cap_ms` outside 1 to 60000
 - a `url` carrying userinfo (`user:password@`)
 - an `http://` `url` whose host is not loopback
 - a `ca_file` on an `http://` `url`
@@ -155,7 +156,9 @@ A component run on its own process by `run --component` answers its external cau
 `[decisions]` table answer the others. Only the calls its own causes are bound to are checked and
 their secrets read. A cause nothing answers stops it with exit 1 before it listens. A call blocks
 the component for up to its `timeout_ms`, while a peer waits at most 10 s for what its command led
-to there: a peer that waits longer fails its request, or on a tick exits 1. A view read waits
+to there, or the whole seconds of its setting `settle_within` (`SPINDLE_SETTING_SETTLE_WITHIN`, at
+least 1; another value exits 1 naming the variable): a peer that waits longer fails its request,
+or on a tick exits 1. A view read waits
 behind a call too, since the component answers reads on the thread that runs its commands. On
 SIGINT or SIGTERM a call under way is given up, its command failing as undecided, and the
 process exits 130 or 143. `play --component`
@@ -207,7 +210,7 @@ writes for that binary64 as a JSON number, as ESS's interpreter answers it (`"12
 | Case | What happens |
 |---|---|
 | order | one component's events reach a call in the order their commands committed |
-| a failure | a timeout, a failure or a status other than `2xx` is sent again after a pause that doubles up to 5 s, without end; the component's later events to that call wait for it. A `2xx` is decided on its status: its body is not read |
+| a failure | a timeout, a failure or a status other than `2xx` is sent again after a pause that doubles up to 5 s, or up to the call's `backoff_cap_ms` (1 to 60000) where its table names one, without end; the component's later events to that call wait for it. A `2xx` is decided on its status: its body is not read |
 | a restart | the position up to which the call answered `2xx` is kept in the component's store, and `run` on the same state posts the events after it |
 | at least once | an event answered just before the process is killed may be posted again |
 | a failover | with `database_lease`, a process that takes over the leases ([several processes on one store](#several-processes-on-one-store)) posts from the last position the old leader saved, so it may post again the events the old leader posted after its last save, up to its last unsaved page; the old leader's saves are refused once its lease is taken. A repeat carries the same `component`, `log` and `position`, so a consumer de-duplicates on those three |
