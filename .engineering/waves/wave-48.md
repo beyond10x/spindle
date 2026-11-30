@@ -1,6 +1,6 @@
 # Wave 48
 
-**In progress.** Planned by the coordinator on 2026-11-29. Two stories finish `epic:split-run`'s
+**Delivered.** Planned by the coordinator on 2026-11-29. Two stories finish `epic:split-run`'s
 promise that `run --component` runs one component of any specification, and that `deploy` runs a
 placement of a specification other than rally; the third is the ratchet check of
 `epic:kpi-ratchet`, which every figure story of that epic reads.
