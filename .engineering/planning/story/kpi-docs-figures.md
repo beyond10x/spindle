@@ -24,7 +24,7 @@ scope:
   path: scripts/gate-scripts.adversary-test.sh
 - confidence: cited
   path: scripts/kpi-catalogue.adversary-test.sh
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T08:39:45Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":23}}}
 - {from: "proposed", to: "active", at: "2026-11-30T08:39:46Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"review_outcome":23}}}
@@ -181,3 +181,15 @@ Derived 2026-11-30 by `story-scoper`, lines read at 8b0a42925 (`wave/51`, after
 - **Safety fact:** `pages_departures` accepts new steps only when each step that runs `cargo` carries
   exactly `if: steps.paths.outputs.class != 'planning'`, and the page check's `run:` line is
   unchanged (`scripts/gate-scripts.adversary-test.sh:701-704`, `:726-731`) — step 2, unproven
+
+## Delivered
+
+Wave 52, unit U2, merged into wave/52 at 45cdbafd8 (unit 6e895b7fb, adversary merge cf18be842 of 5d5863669, round 2 1d1302bbe). Build documentation in `.github/workflows/pages.yml` compiles the page generator in its own untimed step, records the time of the generated-page check and of the docs build (`npm ci` and `npm run build` under `within.sh 180` with `timeout-minutes: 4`) into record files under the runner's temporary directory, and holds them with `spindle-kpi check --job docs --lane docs` against `kpi/baseline/docs.json`: the page check at 67 ms, a band of 1669 %, from 15 runs (46303995099 to 46382346208; min 49, max 185), and the docs build at 28000 ms, a band of 175 %, from 44 runs (46239153843 to 46382346208; min 19000, max 76000), both under `approval-record:wave52-approval`.
+
+The adversary found two red cases: a cold Rust cache made the page check fail as worse, and the cache step saves only on success, so every later run stayed cold and red; and both bands sat on the extremes of a seed read in whole seconds, so a run inside the seed's own spread could fail. Round 2 compiles the generator in an untimed step before the check and re-seeds both figures from the record files' millisecond resolution.
+
+Changed from the plan, during the wave:
+
+- The page check now times the run of the built generator alone; its bound moved from 660 s to 60 s with `timeout-minutes: 1`, and the untimed generator step has `timeout-minutes: 11`. The step timeouts of the job sum to 16 minutes against the job's 15.
+- Both bands are wider than the catalogue's first figures and are recorded under `approval-record:wave52-approval`; each band reaches 1 s above its seed's maximum (1185 ms and 77000 ms).
+- `pages_departures` in `scripts/gate-scripts.adversary-test.sh` lists the new steps.

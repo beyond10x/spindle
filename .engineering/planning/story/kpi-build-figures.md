@@ -27,6 +27,10 @@ scope:
 - confidence: inferred
   path: crates/spindle-kpi/tests/samples
 - confidence: cited
+  path: crates/spindle-kpi/tests/spindle-kpi/adversary_w52_u1.rs
+- confidence: cited
+  path: crates/spindle-kpi/tests/spindle-kpi/main.rs
+- confidence: cited
   path: crates/spindle-kpi/tests/spindle-kpi/measure.rs
 - confidence: cited
   path: ess/kpi/build.json
@@ -36,7 +40,9 @@ scope:
   path: kpi/baseline/test.json
 - confidence: cited
   path: scripts/kpi-catalogue.adversary-test.sh
-revision: 14
+- confidence: cited
+  path: scripts/within.sh
+revision: 16
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T08:39:45Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"review_outcome":23}}}
 - {from: "proposed", to: "active", at: "2026-11-30T08:39:45Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"review_outcome":23}}}
@@ -196,3 +202,15 @@ reading that could be wrong).
   (`:255`, `:263`, `:279`, `:297`) skip lines holding `--no-run`, and `scripts/wasm-cache-key.sh:125`
   reads only `within.sh 120`, so a `within.sh 600 cargo nextest run … --no-run` line trips neither —
   step 2, unproven
+
+## Delivered
+
+Wave 52, unit U1, merged into wave/52 at 1949b07c3 (unit b9ad58dfe, adversary merge 7f2235444 of ac6ef245c, round 2 469fd8d68). The `--no-run` build of `check:the_tests_pass_within_the_budget` runs as `rm -f` of its own record file, then `WITHIN_RECORD=target/kpi/within/build.gate.test_build_ms sh scripts/within.sh none cargo nextest run --workspace --locked --no-run`, and `spindle-kpi record build.gate.test_build_ms --from-file` follows on the next line. `spindle-kpi measure lock` reads `Cargo.lock` as TOML and records the package count and the count of names listed more than once (another version or another source); `task kpi:measure:build` runs it in `check`, before the test step. `kpi/baseline/build.json` holds the lock's 336 packages and 14 duplicates exactly and the test-build time at 122744 ms, a band of 39 %, seeded from 20 `main` Gate runs (46239153902 to 46380809662; min 109648, max 170358).
+
+The adversary found no red case and wrote five green ones: one version from a registry and from git is held twice, lock formats 1, 3 and 4 count alike, an empty lock is refused and records nothing, a lock that gains a second version fails `check` as worse, and the record line follows the `--no-run` line that starts with `rm -f`. Two of them fail on mutants of `crates/spindle-kpi/src/measure/lock.rs` that pass the unit's own cases. It found that `within.sh 600` counted the wait in the build pool's queue against the bound, which the pool's 10-minute limit does not.
+
+Changed from the plan, during the wave:
+
+- D1 took option B in round 2: `scripts/within.sh` gained the bound `none`, which times the command, writes `WITHIN_RECORD` and fails only on the command's own exit status. The pool's 10-minute limit bounds the build locally and the job's `timeout-minutes` on CI. `check:within_fails_over_its_bound` holds the new bound; `''`, `-1` and `1.5` are still refused.
+- The output line, the `--duplicates` help and `measured_by` in `ess/kpi/build.json` say "names listed more than once (another version or another source)", as the code counts.
+- The test count was taken after the adversary's cases: 2756; the gate on the merged wave counted 2756.
