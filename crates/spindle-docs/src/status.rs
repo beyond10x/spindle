@@ -2,8 +2,9 @@
 //! `website/docs/status.md`, both from [`CAPABILITIES`].
 //!
 //! Every `shipped` item names the test on `main` that holds it as `file::name`: a Rust `fn`, a
-//! Vitest `test('…')` in a `.ts` file, or a task in `Taskfile.yml`. [`missing_tests`] refuses an
-//! item whose test does not exist. A `planned` item is a story of
+//! Vitest `test('…')` in a `.ts` file, or a task in `Taskfile.yml`; an item held by several names
+//! each, separated by `, ` ([`TESTS`]). [`missing_tests`] refuses an item any of whose tests does
+//! not exist. A `planned` item is a story of
 //! the planning store that is not implemented, or a milestone of the design (§ 12) with no story
 //! yet.
 
@@ -30,8 +31,17 @@ pub struct Capability {
     pub status: &'static str,
     /// The documentation route that explains it, `/docs/...`.
     pub href: &'static str,
-    /// For a shipped item, the test that holds it: `path/to/file.rs::function`.
+    /// For a shipped item, the test that holds it: `path/to/file.rs::function`; several, each
+    /// so, separated by [`TESTS`].
     pub test: Option<&'static str>,
+}
+
+/// What separates the tests of one item that several hold.
+pub const TESTS: &str = ", ";
+
+/// Each test of `c`, as `file::function`; none for a planned item.
+fn tests(c: &Capability) -> impl Iterator<Item = &'static str> {
+    c.test.into_iter().flat_map(|test| test.split(TESTS))
 }
 
 const fn shipped(
@@ -275,9 +285,9 @@ pub const CAPABILITIES: &[Capability] = &[
     shipped(
         "Execution",
         "Values read through two rows",
-        "A value {related: {via: [input.<field>, <field>], field}} in sets: or an event payload reads the field or the state of the row a reference of the row the input names names, each row from the store as it was before the outcome, as ESS's interpreter reads it: an absent Optional reference on the way leaves the value absent, a row none carries gives no value and nothing is written, a field filled through a declared conversion is checked as a one-hop read is, and a row of an entity another component owns is read only where its owner's store is reached. A chain that starts at a field of the subject stays refused.",
+        "A value {related: {via: [input.<field>, <field>], field}} in sets: or an event payload reads the field or the state of the row a reference of the row the input names names, each row from the store as it was before the outcome, as ESS's interpreter reads it: an absent Optional reference on the way leaves the value absent, a row none carries gives no value and nothing is written, a field filled through a declared conversion is checked as a one-hop read is, and a row of an entity another component owns is read only where its owner's store is reached. A value {related: {via: <field>, field}} reads through a reference stored on the subject the same way, one hop, the subject as the store held it before the outcome, and on creates: the input the branch fills the field from; a chain that starts at the subject stays refused.",
         "/docs/concepts/specification",
-        "crates/spindle-kernel/tests/spindle-kernel/related_chain_values.rs::a_value_source_through_two_rows_reads_the_far_row",
+        "crates/spindle-kernel/tests/spindle-kernel/related_chain_values.rs::a_value_source_through_two_rows_reads_the_far_row, crates/spindle-kernel/tests/spindle-kernel/related_subject_values.rs::related_subject_values_agree_with_the_interpreter",
     ),
     shipped(
         "Execution",
@@ -407,6 +417,13 @@ pub const CAPABILITIES: &[Capability] = &[
     ),
     shipped(
         "Execution",
+        "Decimals on the wire",
+        "A command input takes a Decimal as a decimal string, as ESS's published schema types it (\"12.50\"), at any depth, and still as a JSON number; the string is held as the number that text parses to, and a string outside ESS's decimal grammar is refused 400 naming the field. Every Decimal spindle writes on HTTP is answered as a decimal string: view rows, plain and aggregate, a command's response, error fields and published payloads, the console's event list and instance history, and the egress webhook's fields; the string is the decimal text of the value, not the spelling sent: one text per binary64 (\"12.50\" sent is \"12.5\"), an integral value with .0 whatever its spelling (\"100\", 100 and 1e2 are \"100.0\").",
+        "/docs/concepts/specification",
+        "crates/spindle-ingress/tests/spindle-ingress/decimal_wire.rs::a_view_row_answers_a_decimal_as_a_decimal_string",
+    ),
+    shipped(
+        "Execution",
         "View answer forms",
         "A view an ess-http/1 binding answers with body: array, body: single or either under one member, {<member>: array} or {<member>: single}, answers its rows bare, its first row bare, or the same as the one member of an object, as ess generate --kind openapi publishes it; a single view holding no row answers its empty status and body, unwrapped.",
         "/docs/concepts/capabilities",
@@ -464,7 +481,7 @@ pub const CAPABILITIES: &[Capability] = &[
     shipped(
         "Execution",
         "Caller proven by a trusted proxy header",
-        "run --trusted-caller-header reads each request's actor and caller attributes from one JSON header a proxy in front of the ingress sets once it has authenticated the request, so a command that reads its caller runs for that caller and a read-granted view is read as it. The proxy is trusted by a shared secret: --trusted-caller-secret names the file holding it, and the proxy presents it on every request in the Spindle-Proxy-Secret header. A request without a valid caller header or the right secret is refused 403 not granted naming no actor and writes nothing, and so is a console or /__spindle/ request without the secret; the secret is never printed. The ingress must be reachable only through the proxy, which must remove both headers from client requests.",
+        "run --trusted-caller-header reads each request's actor and caller attributes from one JSON header a proxy in front of the ingress sets once it has authenticated the request, so a command that reads its caller runs for that caller and a read-granted view is read as it. The proxy is trusted by a shared secret: --trusted-caller-secret names the file holding it, and the proxy presents it on every request in the Spindle-Proxy-Secret header, or the one --trusted-caller-secret-header names. A request without a valid caller header or the right secret is refused 403 not granted naming no actor and writes nothing, and so is a console or /__spindle/ request without the secret, but the live and ready probes and their aliases /livez and /readyz, which answer without it so a Kubernetes httpGet probe works behind the proxy; the secret is never printed. The ingress must be reachable only through the proxy, which must remove both headers from client requests.",
         "/docs/concepts/capabilities",
         "crates/spindle-cli/tests/spindle-cli/trusted_caller.rs::a_command_reading_the_caller_runs_for_the_caller_the_request_proves",
     ),
@@ -484,6 +501,13 @@ pub const CAPABILITIES: &[Capability] = &[
     ),
     shipped(
         "Execution",
+        "Run configured by a generated Kubernetes deployment",
+        "run reads the CLOUDSPEC_ESS_* variables a cloudspec-generated Kubernetes Deployment sets as defaults of its flags, a flag given winning: the specification directory, the port, the caller header and the header carrying the proxy's secret, and the secret itself in place of the secret file. A pod started with run --environment <file> --address 0.0.0.0 serves the mounted system on the manifest's port behind the trusted proxy's two headers. A variable run does not act on is named in one stderr line, never with its value; the earlier single-header variable is not read, and set without a caller header stops the run.",
+        "/docs/concepts/deployment-targets#running-in-a-kubernetes-pod",
+        "crates/spindle-cli/tests/spindle-cli/cloudspec_environment.rs::a_generated_deployment_environment_serves_the_run",
+    ),
+    shipped(
+        "Execution",
         "Seed at start",
         "run --seed, or the environment's [seed] file, names a JSON array of commands, each with its input, actor, caller and request id, that a served run submits on every start after its stores open: checked against the specification before listening, then one at a time in the file's order beside the listener. Each counts as applied, already there (an existing_instance: outcome, or a request id an earlier applied, already-there or unknown-outcome entry carried), refused (a declared refusing outcome) or rejected (the host or the kernel refused it before an outcome, or its store could not say whether it ran: such an entry may have been written, so it is recorded done and not sent again by a run that keeps a seed record); each is logged and the rest still run, the counts are in one log line and in /__spindle/metrics, and a seed that ends with a rejected entry stops the run with exit 1. On a --state directory, seed.json records the seed file's digest and how many entries are done: a restart with the same file sends only the entries not yet done, and one with another file exits 1 before listening unless the state holds no row; a store kept elsewhere records nothing, and every start sends the whole seed. A reset drops the entries not yet sent; with no world it submits the seed again before it answers, and with a world it loads that world alone and records every entry done. GET /__spindle/seed answers whether the seed is running or ended with its counts, and GET /__spindle/ready answers 503 until it has ended and 200 from then on, with or without --observe, so a readiness probe needs no view row.",
         "/docs/concepts/environment-and-admission#a-seed-submitted-at-start",
@@ -499,7 +523,7 @@ pub const CAPABILITIES: &[Capability] = &[
     shipped(
         "Execution",
         "Published events posted to a webhook",
-        "An environment's [egress] table binds a published event to an [http.<name>] call with method POST; a served run posts each such event there as one spindle-egress/1 JSON body (format, event, component, log, position, fields; component, log and position name one event, the log another once a reset created the store's file again), at least once and in commit order per component store. A post that fails or is answered anything but 2xx is sent again after a pause that doubles up to 5 s, the component's later events waiting for it. The position up to which the call answered 2xx is kept in the component's own store, SQLite or PostgreSQL, as no published event, and a restart posts the events after it. An egress naming an event no component publishes, or one a component kept in memory publishes, exits 3 before listening.",
+        "An environment's [egress] table binds a published event to an [http.<name>] call with method POST; a served run posts each such event there as one spindle-egress/2 JSON body (format, event, component, log, position, fields; component, log and position name one event, the log another once a reset created the store's file again), at least once and in commit order per component store. A post that fails or is answered anything but 2xx is sent again after a pause that doubles up to 5 s, the component's later events waiting for it. The position up to which the call answered 2xx is kept in the component's own store, SQLite or PostgreSQL, as no published event, and a restart posts the events after it. An egress naming an event no component publishes, or one a component kept in memory publishes, exits 3 before listening.",
         "/docs/concepts/environment-and-admission#published-events-posted-to-a-webhook",
         "crates/spindle-cli/tests/spindle-cli/egress.rs::a_posted_event_is_not_posted_again_after_a_restart",
     ),
@@ -591,29 +615,33 @@ pub const CAPABILITIES: &[Capability] = &[
 pub fn missing_tests(root: &Path) -> Vec<String> {
     let mut missing = Vec::new();
     for c in CAPABILITIES {
-        let Some(test) = c.test else {
+        if c.test.is_none() {
             if c.status == "shipped" {
                 missing.push(format!("{}: shipped without a test", c.label));
             }
             continue;
-        };
-        let Some((file, function)) = test.split_once("::") else {
-            missing.push(format!("{}: {test} is not file::function", c.label));
-            continue;
-        };
-        let needle = if file.ends_with(".rs") {
-            format!("fn {function}(")
-        } else if file.ends_with(".ts") {
-            format!("test('{function}'")
-        } else {
-            format!("{function}:")
-        };
-        let found = fs::read_to_string(root.join(file)).is_ok_and(|text| text.contains(&needle));
-        if !found {
-            missing.push(format!("{}: no test {test}", c.label));
+        }
+        for test in tests(c) {
+            missing.extend(missing_test(root, c, test));
         }
     }
     missing
+}
+
+/// Why `test`, one test of `c`, is not a test under `root`; `None` where it is one.
+fn missing_test(root: &Path, c: &Capability, test: &str) -> Option<String> {
+    let Some((file, function)) = test.split_once("::") else {
+        return Some(format!("{}: {test} is not file::function", c.label));
+    };
+    let needle = if file.ends_with(".rs") {
+        format!("fn {function}(")
+    } else if file.ends_with(".ts") {
+        format!("test('{function}'")
+    } else {
+        format!("{function}:")
+    };
+    let found = fs::read_to_string(root.join(file)).is_ok_and(|text| text.contains(&needle));
+    (!found).then(|| format!("{}: no test {test}", c.label))
 }
 
 /// `website/data/status.json`.
@@ -666,7 +694,7 @@ pub fn page() -> String {
     }
     page.push_str("\n## The tests that hold them\n\n");
     for c in CAPABILITIES {
-        if let Some((file, function)) = c.test.and_then(|test| test.split_once("::")) {
+        for (file, function) in tests(c).filter_map(|test| test.split_once("::")) {
             page.push_str(&format!(
                 "- {}: `{function}` in [`{file}`]({}/{file})\n",
                 cell(c.label),
@@ -680,6 +708,27 @@ pub fn page() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An item held by several tests has each checked: a missing second one is refused by name.
+    #[test]
+    fn every_test_an_item_names_is_checked() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let held = "crates/spindle-docs/src/status.rs::every_test_an_item_names_is_checked";
+        let absent = "crates/spindle-docs/src/status.rs::no_such_test";
+        let item = Capability {
+            area: "Docs",
+            label: "Two tests",
+            detail: "",
+            status: "shipped",
+            href: "/docs/",
+            test: Some(Box::leak(format!("{held}{TESTS}{absent}").into_boxed_str())),
+        };
+        assert_eq!(tests(&item).collect::<Vec<_>>(), [held, absent]);
+        let missing: Vec<_> = tests(&item)
+            .filter_map(|test| missing_test(&root, &item, test))
+            .collect();
+        assert_eq!(missing, [format!("Two tests: no test {absent}")]);
+    }
 
     #[test]
     fn every_shipped_item_names_a_test_that_exists() {

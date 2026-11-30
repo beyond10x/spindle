@@ -38,6 +38,7 @@ mod adversary_postgres_named;
 mod adversary_postgres_scan;
 mod adversary_rally;
 mod adversary_related_guards;
+mod adversary_related_subject;
 mod adversary_related_values;
 mod adversary_responses;
 mod adversary_row_set;
@@ -84,12 +85,14 @@ mod adversary_w33_u4;
 mod adversary_w39_u3_postgres;
 #[cfg(feature = "postgres")]
 mod adversary_w40_u1_postgres;
+mod adversary_w49_u5;
 #[cfg(feature = "sqlite")]
 mod affects_each;
 mod before_row;
 mod caller;
 mod creation_takes_unknown_row;
 mod decimal_identity;
+mod decimal_text;
 #[cfg(feature = "sqlite")]
 mod deletes;
 #[cfg(feature = "sqlite")]
@@ -123,6 +126,7 @@ mod reference_list;
 mod related_chain_values;
 mod related_guards;
 mod related_rows_quantifier;
+mod related_subject_values;
 mod related_values;
 mod response_source;
 mod responses;

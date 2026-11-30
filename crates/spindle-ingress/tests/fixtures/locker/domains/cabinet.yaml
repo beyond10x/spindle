@@ -40,6 +40,11 @@ errors:
   - name: locker.cabinet.NoSuchLocker
     summary: No locker carries the id.
     fields: []
+  - name: locker.cabinet.RentNegative
+    summary: The rent given is below zero.
+    fields:
+      - name: rent
+        type: Decimal
 commands:
   - name: locker.cabinet.RentLocker
     input:
@@ -73,7 +78,7 @@ commands:
           badge: input.badge
         emits: [locker.cabinet.LockerRented]
         payload:
-          locker.cabinet.LockerRented: {locker_id: input.locker_id}
+          locker.cabinet.LockerRented: {locker_id: input.locker_id, rent: input.rent}
         summary: The locker is rented with the values given.
   - name: locker.cabinet.TouchLocker
     input:
@@ -94,6 +99,12 @@ commands:
       - name: badge
         type: locker.cabinet.Badge
     outcomes:
+      - name: rent-negative
+        when: rent < 0
+        error: locker.cabinet.RentNegative
+        payload:
+          locker.cabinet.RentNegative: {rent: input.rent}
+        summary: A rent below zero is refused, naming it.
       - name: no-such-locker
         unknown_instance: true
         error: locker.cabinet.NoSuchLocker
@@ -118,6 +129,8 @@ events:
     fields:
       - name: locker_id
         type: locker.cabinet.LockerId
+      - name: rent
+        type: Decimal
   - name: locker.cabinet.LockerTouched
     fields:
       - name: locker_id
@@ -133,12 +146,19 @@ views:
         type: locker.cabinet.LockerCode
       - name: open
         type: Boolean
+      - name: rent
+        type: Decimal
       - name: since
         type: Timestamp
       - name: term
         type: Duration
       - name: serial
         type: Uuid
+  - name: locker.cabinet.TotalRent
+    source: locker.cabinet.Locker
+    consistency: read_your_writes
+    fields:
+      - {name: total, type: Decimal, aggregate: {sum: rent}}
   - name: locker.cabinet.LockerById
     source: locker.cabinet.Locker
     consistency: read_your_writes

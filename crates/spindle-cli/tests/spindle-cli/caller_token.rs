@@ -808,6 +808,23 @@ fn the_console_routes_are_off_on_a_token_run() {
     assert_eq!(status, 404, "no reset on a token run: {body}");
 }
 
+/// `a_token_run_answers_the_aliases_without_a_token`: on a `--caller-token` run `/livez` and
+/// `/readyz` answer `200` without a token, as `/__spindle/live` and `/__spindle/ready` do, and
+/// `/__spindle/requests` still answers `401` (`story:probes-answer-without-a-caller`).
+#[test]
+fn a_token_run_answers_the_aliases_without_a_token() {
+    let signer = Signer::new("k1");
+    let jwks = Jwks::serving(vec![signer.jwk()]);
+    let mapping = Mapping::new(&jwks.url(), 300);
+    let served = token_run(&mapping, &["--observe"]);
+    for alias in ["/livez", "/readyz"] {
+        let (status, _, body) = get_with(served.address, "GET", alias, None, None);
+        assert_eq!(status, 200, "{alias} answers without a token: {body}");
+    }
+    let (status, _, body) = get_with(served.address, "GET", "/__spindle/requests", None, None);
+    assert_eq!(status, 401, "/__spindle/requests needs a token: {body}");
+}
+
 /// F2 of the correction round: a token that verifies and maps to no caller of the mapping reads
 /// none of the run's own routes but the probes; it is answered `403` "not granted" naming no
 /// actor, and is neither recorded nor counted.

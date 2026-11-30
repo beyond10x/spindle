@@ -6,6 +6,100 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- A value source that reads a field or the state of a row through a reference stored on the
+  subject (`{related: {via: <field>, field: …}}`, such as the caller of the campaign an item's
+  `campaign_id` names) runs in `run` and `conform` in `sets:` and event payloads, as ESS's
+  interpreter reads it: one hop, the reference as the subject row held it before the outcome, and
+  on a `creates:` branch the input the branch fills the field from, the named row as the store held
+  it then. An absent `Optional` reference leaves the value absent; a reference that names no row
+  gives `no_value` and nothing is written. Before, it was refused `unsupported: the value source …
+  of the row subject.<field> names`; a chain that starts at the subject, and the read in an error's
+  fields, stay refused (`story:value-source-through-a-stored-reference`).
+
+### Changed
+
+- **Breaking:** a served `run` answers `GET /__spindle/live` and `GET /__spindle/ready` without a
+  caller in every caller mode, `--trusted-caller-header` included: without the proxy's secret,
+  off loopback too, so a Kubernetes `httpGet` probe works behind the trusted proxy instead of
+  falling back to `tcpSocket`. `GET /livez` and `GET /readyz`, the paths cloudspec's
+  `ess_runtime` contract names, answer as aliases of the two, unrecorded and uncounted.
+  `/__spindle/seed`, every other route under `/__spindle/`, the console routes and the model's
+  routes keep their guard; under `--tls-client-ca` the handshake still covers every path. A model
+  whose binding serves a route at `/livez` or `/readyz` is refused before listening from now on,
+  and a templated route such as `GET /{id}` no longer takes `livez` or `readyz` as a value. The
+  release's `image-answers` check asks `/__spindle/live`, `/livez` and `/readyz` `200` without the
+  secret and `/__spindle/seed` `403` without it and `200` with it.
+- A view read refused `501` because its filter compares an `Optional` field the row does not hold
+  (`session_id == param.session_id`) now names the guard that answers the rows, where that
+  comparison is the whole filter (`{all: [defined(session_id), session_id == param.session_id]}`)
+  or a conjunct of its top-level `all:` (`defined(session_id)` as one more term). The read stays
+  refused, as ESS's interpreter refuses it; under `any:`, `not:`, a quantifier or deeper nesting,
+  and for a parameter left out or a `now` with no clock, the text is unchanged. The page on view
+  filters names the `defined` guard.
+- **Breaking:** a `Decimal` is read and written on the wire as the decimal string ESS publishes
+  (`"12.50"`, ESS's grammar `^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`), as ESS's generated Go and
+  TypeScript clients read and write it. A command input admits the string at any depth (a
+  newtype, a `List` element, a `Map` value, a struct member, a union's payload) and still a JSON
+  number; the string is held as the number that text parses to, so the stored form, ranks,
+  identities and the conformance comparison, which keeps sending numbers, do not change. A
+  string outside the grammar (`"1e2"`, `"01.5"`, `".5"`) is refused `400` naming the field.
+  Departing from ESS's interpreter, which reads a `Decimal` as a number only. Every `Decimal`
+  spindle writes on HTTP is the string: view rows, plain and aggregate (an `avg` in Rust's
+  shortest round-trip spelling), a command's response, error fields and published payloads,
+  the console's event list and instance history, and the egress webhook's `fields`. The string
+  is the decimal text of the value, not the spelling sent: one text per binary64, the text
+  serde_json writes for that binary64 as a JSON number, as ESS's interpreter answers it
+  (`"12.50"` sent is `"12.5"`). An integral value carries `.0` whatever its spelling (`"100"`,
+  `100` and `1e2` are `"100.0"`, an aggregate's `13` is `"13.0"`), an integer no binary64
+  carries is the one it rounds to (`9007199254740993` is `"9007199254740992.0"`), and where the
+  text would hold an exponent it is ESS's exact text (`1e20` is `"100000000000000000000"`). A
+  header an outcome reads from a `Decimal` input carries the same text. Breaks a
+  client that read a `Decimal` from an answer as a JSON number, and every receiver of the egress
+  webhook: the body's format is now `spindle-egress/2`, its shape otherwise unchanged
+  (`story:command-input-decimal-text`).
+- `run` reads the `CLOUDSPEC_ESS_*` variables a cloudspec-generated Kubernetes deployment sets:
+  `CLOUDSPEC_ESS_SYSTEM_DIR` as `<SPEC>`, `CLOUDSPEC_ESS_PORT` as `--port`,
+  `CLOUDSPEC_ESS_CALLER_HEADER` as `--trusted-caller-header` and `CLOUDSPEC_ESS_SECRET_HEADER` as
+  the new `--trusted-caller-secret-header` (the header the proxy's secret arrives in,
+  `Spindle-Proxy-Secret` by default; `Surface::secret_header` in `spindle-ingress`), each a flag's
+  default that the flag given wins over. A set variable counts as its flag, conflicts included:
+  with `CLOUDSPEC_ESS_PORT` set, `run --stdin`, `--scenario` and `--component` exit 2 naming
+  `--port`. `CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN` is the proxy's secret in place of
+  `--trusted-caller-secret <FILE>`, checked as the file is; `CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER`
+  is not read and, set without a caller header, exits 1; every other `CLOUDSPEC_ESS_*` variable
+  is named in one stderr line and ignored. With `--stdin`, `--scenario` or `--component` the token
+  exits 2, as the secret file does. Neither header may be one no proxy forwards as it came or the
+  listener reads itself (`Connection`, `Transfer-Encoding`, `Content-Length`, `Host` and the
+  like): `Surface::proving_callers` and `Surface::secret_header` refuse it, and `run` exits 1.
+  `deploy`'s process launcher hands its instances no `CLOUDSPEC_ESS_*` variable of its own.
+  `run --help` lists the variables; the gate's, the PostgreSQL lane's and the macOS lane's test
+  commands unset them (`story:run-reads-cloudspec-environment`).
+
+### Fixed
+
+- The test step of `task check` (`check:the_tests_pass_within_the_budget`) runs the default
+  profile's 8 test threads wherever it runs, and so ends within its 120 s on a busy build node.
+  slot gives a job on a build node `NEXTEST_TEST_THREADS` equal to the node's free cores when the
+  job starts, which beats the profile's `test-threads`; on a busy node that was 1 or 2, and the
+  step's 2640 tests, about 700 s of test time of which under 300 s is CPU, ran 156 to 347 s. The
+  step, `check:macos` and `check:vm` now drop that variable, as `check:postgres` already did,
+  and `scripts/gate-scripts.adversary-test.sh` refuses a nextest run of the Taskfile that keeps it.
+  On the build node at load 43 to 54 of 32 CPUs, the step took 347 s before and 94 s after.
+  The two seeded walks of `explore::` compile `ess/` once per test instead of once per target
+  they open (two or three per seed): 14.3 s and 12.8 s before, 6.3 s and 4.7 s after.
+- `BrowserStore` no longer loses the writes of a handle opened while a dropped handle's writes
+  on the same database were still queued. In Firefox the new connection could be handed a stale
+  key generator for the `events` object store; an event it then recorded took a key an event of
+  the dropped handle already held, and that write, and every write after it on the handle,
+  aborted with a `ConstraintError` nobody read once the handle was dropped too, so the next
+  reopen read the database without them. `BrowserStore::open` (and `open_apart`) now waits until
+  the last write of every handle of its global scope dropped on that database has settled before
+  it opens a connection. The seeded adversary case failed this way now and then on a loaded
+  machine; `adversary::a_chain_of_reopens_each_after_an_unflushed_write_keeps_every_write` reopens
+  after each of 100 unflushed writes.
+
 ## [0.42.0] - 2026-11-30
 
 ### Added

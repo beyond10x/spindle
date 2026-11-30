@@ -1,0 +1,309 @@
+domain: dial.desk
+summary: An item stores the campaign it is dialled for and an optional backup campaign; dialling, moving or creating it takes the caller and the state of the campaign the stored reference names.
+types:
+  - name: dial.desk.OwnerId
+    kind: newtype
+    of: String
+  - name: dial.desk.CampaignId
+    kind: newtype
+    of: String
+  - name: dial.desk.CallerId
+    kind: newtype
+    of: String
+entities:
+  - name: dial.desk.Owner
+    identity:
+      name: owner_id
+      type: dial.desk.OwnerId
+    fields:
+      - name: name
+        type: String
+    lifecycle:
+      initial: Active
+      states: [Active]
+      terminal: [Active]
+  - name: dial.desk.Campaign
+    identity:
+      name: campaign_id
+      type: dial.desk.CampaignId
+    fields:
+      - name: caller_id
+        type: dial.desk.CallerId
+      - name: owner_id
+        type: Optional<dial.desk.OwnerId>
+    relations:
+      - {name: owner, kind: references, target: dial.desk.Owner, cardinality: one, via: owner_id}
+    lifecycle:
+      initial: Draft
+      states: [Draft, Live]
+      terminal: [Live]
+      transitions:
+        - {name: launch, from: [Draft], to: Live}
+  - name: dial.desk.Item
+    identity:
+      name: item_id
+      type: String
+    fields:
+      - name: campaign_id
+        type: dial.desk.CampaignId
+      - name: backup_id
+        type: Optional<dial.desk.CampaignId>
+        presence: null_when_absent
+      - name: caller_id
+        type: Optional<dial.desk.CallerId>
+        presence: null_when_absent
+      - name: backup_caller
+        type: Optional<dial.desk.CallerId>
+        presence: null_when_absent
+      - name: owner_name
+        type: Optional<String>
+        presence: null_when_absent
+    relations:
+      - {name: campaign, kind: references, target: dial.desk.Campaign, cardinality: one, via: campaign_id}
+      - {name: backup, kind: references, target: dial.desk.Campaign, cardinality: one, via: backup_id}
+    lifecycle:
+      initial: Open
+      states: [Open]
+      terminal: [Open]
+errors:
+  - name: dial.desk.NoSuchItem
+    summary: No item carries the id.
+    fields: []
+  - name: dial.desk.NoSuchCampaign
+    summary: No campaign carries the id.
+    fields: []
+commands:
+  - name: dial.desk.RegisterOwner
+    input:
+      - name: owner_id
+        type: dial.desk.OwnerId
+      - name: name
+        type: String
+    outcomes:
+      - name: registered
+        creates: dial.desk.Owner
+        instance: owner_id
+        sets:
+          name: input.name
+        emits: [dial.desk.OwnerRegistered]
+        payload:
+          dial.desk.OwnerRegistered: {owner_id: input.owner_id}
+        summary: The owner is registered.
+  - name: dial.desk.RegisterCampaign
+    input:
+      - name: campaign_id
+        type: dial.desk.CampaignId
+      - name: caller_id
+        type: dial.desk.CallerId
+      - name: owner_id
+        type: Optional<dial.desk.OwnerId>
+    outcomes:
+      - name: registered
+        creates: dial.desk.Campaign
+        instance: campaign_id
+        sets:
+          caller_id: input.caller_id
+          owner_id: input.owner_id
+        emits: [dial.desk.CampaignRegistered]
+        payload:
+          dial.desk.CampaignRegistered: {campaign_id: input.campaign_id}
+        summary: The campaign is registered as a draft with the caller it dials from.
+  - name: dial.desk.LaunchCampaign
+    input:
+      - name: campaign_id
+        type: dial.desk.CampaignId
+    outcomes:
+      - name: no-such-campaign
+        unknown_instance: true
+        error: dial.desk.NoSuchCampaign
+        summary: No campaign carries the id.
+      - name: launched
+        moves: dial.desk.Campaign.launch
+        instance: campaign_id
+        emits: [dial.desk.CampaignLaunched]
+        payload:
+          dial.desk.CampaignLaunched: {campaign_id: input.campaign_id}
+        summary: The campaign goes live.
+  - name: dial.desk.DeleteCampaign
+    input:
+      - name: campaign_id
+        type: dial.desk.CampaignId
+    outcomes:
+      - name: no-such-campaign
+        unknown_instance: true
+        error: dial.desk.NoSuchCampaign
+        summary: No campaign carries the id.
+      - name: deleted
+        deletes: dial.desk.Campaign
+        instance: campaign_id
+        emits: [dial.desk.CampaignDeleted]
+        payload:
+          dial.desk.CampaignDeleted: {campaign_id: input.campaign_id}
+        summary: The campaign is removed.
+  - name: dial.desk.CreateItem
+    input:
+      - name: item_id
+        type: String
+      - name: campaign_id
+        type: dial.desk.CampaignId
+    outcomes:
+      - name: created
+        creates: dial.desk.Item
+        instance: item_id
+        sets:
+          campaign_id: input.campaign_id
+          caller_id: {related: {via: campaign_id, field: caller_id}}
+        emits: [dial.desk.ItemCreated]
+        payload:
+          dial.desk.ItemCreated:
+            item_id: input.item_id
+            caller_id: {related: {via: campaign_id, field: caller_id}}
+        summary: The item is created for the campaign the input names, with that campaign's caller; it names no backup campaign yet.
+  - name: dial.desk.SetBackup
+    input:
+      - name: item_id
+        type: String
+      - name: backup_id
+        type: Optional<dial.desk.CampaignId>
+    outcomes:
+      - name: no-such-item
+        unknown_instance: true
+        error: dial.desk.NoSuchItem
+        summary: No item carries the id.
+      - name: set
+        updates: dial.desk.Item
+        instance: item_id
+        sets:
+          backup_id: input.backup_id
+        emits: [dial.desk.BackupSet]
+        payload:
+          dial.desk.BackupSet: {item_id: input.item_id}
+        summary: The item names the backup campaign, or none.
+  - name: dial.desk.Dial
+    input:
+      - name: item_id
+        type: String
+    outcomes:
+      - name: no-such-item
+        unknown_instance: true
+        error: dial.desk.NoSuchItem
+        summary: No item carries the id.
+      - name: dialled
+        updates: dial.desk.Item
+        instance: item_id
+        sets:
+          caller_id: {related: {via: campaign_id, field: caller_id}}
+          backup_caller: {related: {via: backup_id, field: caller_id}}
+        emits: [dial.desk.ItemDialled]
+        payload:
+          dial.desk.ItemDialled:
+            item_id: input.item_id
+            caller_id: {related: {via: campaign_id, field: caller_id}}
+            campaign_state: {related: {via: campaign_id, field: state}}
+            backup_caller: {related: {via: backup_id, field: caller_id}}
+        summary: The item is dialled with the caller and the state of its campaign, and the caller of its backup campaign if it names one.
+  - name: dial.desk.Move
+    input:
+      - name: item_id
+        type: String
+      - name: campaign_id
+        type: dial.desk.CampaignId
+    outcomes:
+      - name: no-such-item
+        unknown_instance: true
+        error: dial.desk.NoSuchItem
+        summary: No item carries the id.
+      - name: moved
+        updates: dial.desk.Item
+        instance: item_id
+        sets:
+          campaign_id: input.campaign_id
+          caller_id: {related: {via: campaign_id, field: caller_id}}
+        emits: [dial.desk.ItemMoved]
+        payload:
+          dial.desk.ItemMoved:
+            item_id: input.item_id
+            caller_id: {related: {via: campaign_id, field: caller_id}}
+        summary: The item moves to the campaign the input names, and keeps the caller of the campaign it named before.
+  - name: dial.desk.DialOwner
+    input:
+      - name: item_id
+        type: String
+    outcomes:
+      - name: no-such-item
+        unknown_instance: true
+        error: dial.desk.NoSuchItem
+        summary: No item carries the id.
+      - name: dialled
+        updates: dial.desk.Item
+        instance: item_id
+        sets:
+          owner_name: {related: {via: [campaign_id, owner_id], field: name}}
+        emits: [dial.desk.OwnerDialled]
+        payload:
+          dial.desk.OwnerDialled: {item_id: input.item_id}
+        summary: The item takes the name of its campaign's owner.
+events:
+  - name: dial.desk.OwnerRegistered
+    fields:
+      - name: owner_id
+        type: dial.desk.OwnerId
+  - name: dial.desk.CampaignRegistered
+    fields:
+      - name: campaign_id
+        type: dial.desk.CampaignId
+  - name: dial.desk.CampaignLaunched
+    fields:
+      - name: campaign_id
+        type: dial.desk.CampaignId
+  - name: dial.desk.CampaignDeleted
+    fields:
+      - name: campaign_id
+        type: dial.desk.CampaignId
+  - name: dial.desk.ItemCreated
+    fields:
+      - name: item_id
+        type: String
+      - name: caller_id
+        type: dial.desk.CallerId
+  - name: dial.desk.BackupSet
+    fields:
+      - name: item_id
+        type: String
+  - name: dial.desk.ItemDialled
+    fields:
+      - name: item_id
+        type: String
+      - name: caller_id
+        type: dial.desk.CallerId
+      - name: campaign_state
+        type: dial.desk.Campaign.State
+      - name: backup_caller
+        type: Optional<dial.desk.CallerId>
+  - name: dial.desk.ItemMoved
+    fields:
+      - name: item_id
+        type: String
+      - name: caller_id
+        type: dial.desk.CallerId
+  - name: dial.desk.OwnerDialled
+    fields:
+      - name: item_id
+        type: String
+views:
+  - name: dial.desk.Items
+    source: dial.desk.Item
+    consistency: read_your_writes
+    fields:
+      - name: item_id
+        type: String
+      - name: campaign_id
+        type: dial.desk.CampaignId
+      - name: backup_id
+        type: Optional<dial.desk.CampaignId>
+      - name: caller_id
+        type: Optional<dial.desk.CallerId>
+      - name: backup_caller
+        type: Optional<dial.desk.CallerId>
+      - name: owner_name
+        type: Optional<String>

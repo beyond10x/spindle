@@ -409,7 +409,9 @@ impl Listener {
     /// handed on with the caller its header proves where it also carries the proxy's secret, both
     /// read once and never printed; the router refuses one that proves none. A console route or
     /// one under `/__spindle/` answers the proxy's secret alone, and without it is refused `403`
-    /// `{"refused": "not granted", "actor": null}` before anything is read.
+    /// `{"refused": "not granted", "actor": null}` before anything is read; the probes
+    /// `/__spindle/live` and `/__spindle/ready`, and their aliases `/livez` and `/readyz`, answer
+    /// without it.
     ///
     /// # Errors
     /// When the socket cannot be bound or the server thread cannot start.
@@ -506,8 +508,9 @@ impl Listener {
 
     /// As [`Listener::bind_reading`], bound to `ip`, IPv4 or IPv6, instead of 127.0.0.1. Off
     /// loopback ([`exposed`]) the surface must be made [`Surface::proving_callers`], and is served
-    /// [`Surface::requiring_secret`]: every request without the proxy's secret is refused `403`
-    /// before anything else of it is read. A surface made [`Surface::verifying_tokens`] is served
+    /// [`Surface::requiring_secret`]: every request without the proxy's secret but the probes
+    /// (`/__spindle/live`, `/__spindle/ready`, `/livez`, `/readyz`) is refused `403` before
+    /// anything else of it is read. A surface made [`Surface::verifying_tokens`] is served
     /// off loopback only over TLS ([`Listener::bind_reading_on_tls`]). On loopback each request is
     /// checked as on 127.0.0.1.
     ///
@@ -1091,17 +1094,24 @@ async fn answer(served: &Served, request: Request<Incoming>) -> (Reply, Option<N
     }
     // On a surface whose requests prove their caller, the run's own routes are operator tooling
     // behind the proxy: they answer the proxy's secret alone.
-    let unproxied = served
-        .surface
-        .caller_secret()
-        .is_some_and(|secret| !presents(request.headers(), secret.expose()));
+    let unproxied = served.surface.caller_secret().is_some_and(|secret| {
+        !presents(
+            request.headers(),
+            served.surface.proxy_secret_header(),
+            secret.expose(),
+        )
+    });
+    // The probes answer without the secret, off loopback too, as a platform's `httpGet` probe
+    // sends no header it could keep secret; their answer holds nothing of the request
+    // (`story:probes-answer-without-a-caller`).
+    let probe = crate::surface::health(reserved);
     // Off loopback, or wherever the surface requires it, nothing of a request without the secret
     // is read: not its route, its method, its body or its caller. It is neither recorded nor
     // counted, so a caller on the network cannot evict the operator's records.
-    if unproxied && served.surface.secret_required() {
+    if unproxied && !probe && served.surface.secret_required() {
         return (Answer::not_proven().into(), None);
     }
-    if reserved.is_some() && unproxied {
+    if reserved.is_some() && unproxied && !probe {
         return (Answer::not_proven().into(), None);
     }
     // Once the run stops taking work, a request arriving is answered at once and never queued
@@ -1202,9 +1212,12 @@ async fn answer(served: &Served, request: Request<Incoming>) -> (Reply, Option<N
         served.surface.caller_secret(),
     ) {
         (Asked::Route(_), _, _) if verified.is_some() => verified.flatten(),
-        (Asked::Route(_), Some(header), Some(secret)) => {
-            proven(request.headers(), header, secret.expose())
-        }
+        (Asked::Route(_), Some(header), Some(secret)) => proven(
+            request.headers(),
+            header,
+            served.surface.proxy_secret_header(),
+            secret.expose(),
+        ),
         _ => None,
     };
     let path = request.uri().path().to_owned();
@@ -1308,20 +1321,20 @@ where
 }
 
 /// The caller `headers` prove in `header` ([`Caller::proven`]), where they also carry `secret` in
-/// [`Surface::SECRET_HEADER`], compared in time that depends only on the secret's length
-/// ([`same`]); `None` where either header is absent or given more than once, or the secret is
-/// another. No value is printed.
-fn proven(headers: &HeaderMap, header: &str, secret: &str) -> Option<Caller> {
-    if !presents(headers, secret) {
+/// `secret_header` ([`Surface::proxy_secret_header`]), compared in time that depends only on the
+/// secret's length ([`same`]); `None` where either header is absent or given more than once, or
+/// the secret is another. No value is printed.
+fn proven(headers: &HeaderMap, header: &str, secret_header: &str, secret: &str) -> Option<Caller> {
+    if !presents(headers, secret_header, secret) {
         return None;
     }
     Caller::proven(once(headers, header)?.as_bytes())
 }
 
-/// Whether `headers` carry `secret` once in [`Surface::SECRET_HEADER`], compared in time that
-/// depends only on the secret's length ([`same`]).
-fn presents(headers: &HeaderMap, secret: &str) -> bool {
-    once(headers, Surface::SECRET_HEADER)
+/// Whether `headers` carry `secret` once in `secret_header` ([`Surface::proxy_secret_header`]),
+/// compared in time that depends only on the secret's length ([`same`]).
+fn presents(headers: &HeaderMap, secret_header: &str, secret: &str) -> bool {
+    once(headers, secret_header)
         .and_then(|presented| presented.to_str().ok())
         .is_some_and(|presented| same(presented, secret))
 }

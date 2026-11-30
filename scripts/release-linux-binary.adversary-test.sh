@@ -72,16 +72,24 @@ exit "$(cat "$rec/docker-status")"
 STUB
 chmod 755 "$work/tools/docker"
 
-# curl: answers curl-with when given a header file (`--header @<file>`, kept as header-seen) and
-# curl-without otherwise, with the status in curl-status.
+# curl: answers curl-<route>-with when given a header file (`--header @<file>`, kept as
+# header-seen) and curl-<route>-without otherwise, <route> being live, livez, readyz or seed by
+# the URL's path, with the status in curl-status.
 printf '#!%s\nrec=%s\n' "$shell" "$work/rec" >"$work/tools/curl"
 cat >>"$work/tools/curl" <<'STUB'
 printf '%s\n' "$*" >>"$rec/curl-log"
-answer=$rec/curl-without
+with=without
+route=other
 for arg in "$@"; do
-    case $arg in @*) cp "${arg#@}" "$rec/header-seen"; answer=$rec/curl-with ;; esac
+    case $arg in
+        @*) cp "${arg#@}" "$rec/header-seen"; with=with ;;
+        http://*/__spindle/live) route=live ;;
+        http://*/livez) route=livez ;;
+        http://*/readyz) route=readyz ;;
+        http://*/__spindle/seed) route=seed ;;
+    esac
 done
-cat "$answer"
+cat "$rec/curl-$route-$with"
 exit "$(cat "$rec/curl-status")"
 STUB
 chmod 755 "$work/tools/curl"
@@ -372,26 +380,37 @@ echo 0 >"$work/rec/user-status"
 
 # --- image-answers ---------------------------------------------------------------------------
 # adversary_image_answers_off_container: `run` in the container listens on 0.0.0.0 with a trusted
-# caller header and secret, and a request sent to the published port from outside the container
-# is answered 200 with the secret and 403 without it.
+# caller header and secret, and requests sent to the published port from outside the container
+# are answered: the probes /__spindle/live, /livez and /readyz 200 without the secret, as a
+# Kubernetes httpGet probe sends them, and /__spindle/seed 403 without it and 200 with it.
 
 spec=$work/spec
 mkdir -p "$spec"
 environment=$work/laptop.toml
 printf 'format = "spindle-environment/1"\n' >"$environment"
+# answer <route> <with|without> <status>: what curl answers for that route.
+answer() {
+    printf '%s' "$3" >"$work/rec/curl-$1-$2"
+}
 answers_ok() {
     printf 'c0ffee\n' >"$work/rec/run-id"
     echo 0 >"$work/rec/run-status"
     printf '127.0.0.1:49153\n' >"$work/rec/port-out"
     echo 0 >"$work/rec/port-status"
-    printf '200' >"$work/rec/curl-with"
-    printf '403' >"$work/rec/curl-without"
+    answer live without 200
+    answer live with 200
+    answer livez without 200
+    answer livez with 200
+    answer readyz without 200
+    answer readyz with 200
+    answer seed without 403
+    answer seed with 200
     echo 0 >"$work/rec/curl-status"
     rm -f "$work/rec/docker-log" "$work/rec/curl-log" "$work/rec/removed" "$work/rec/secret-seen" "$work/rec/header-seen"
 }
 
 answers_ok
-expect pass "adversary_image_answers_off_container: 200 with the secret, 403 without" \
+expect pass "adversary_image_answers_off_container: the probes 200 without the secret, the seed 403 without and 200 with" \
     image-answers "$checked" "$spec" "$environment"
 started=$(grep '^run --detach' "$work/rec/docker-log" || true)
 for want in "--publish 127.0.0.1::8080" "$checked run /spindle/spec --environment /spindle/environment.toml" \
@@ -408,9 +427,17 @@ cases=$((cases + 1))
 [ -s "$work/rec/secret-seen" ] && [ -s "$work/rec/header-seen" ] &&
     [ "$(cat "$work/rec/header-seen")" = "Spindle-Proxy-Secret: $(cat "$work/rec/secret-seen")" ] ||
     fail "image-answers: the request did not carry the secret the container was given"
+for path in /__spindle/live /livez /readyz /__spindle/seed; do
+    cases=$((cases + 1))
+    grep -Eq "http://127\.0\.0\.1:49153$path( |\$)" "$work/rec/curl-log" ||
+        fail "image-answers: no request for $path went to the published port: $(cat "$work/rec/curl-log")"
+done
 cases=$((cases + 1))
-grep -Fq "http://127.0.0.1:49153/__spindle/live" "$work/rec/curl-log" ||
-    fail "image-answers: the request did not go to the published port: $(cat "$work/rec/curl-log")"
+[ -z "$(grep -E '/__spindle/live( |$)|/livez( |$)|/readyz( |$)' "$work/rec/curl-log" | grep -F -- '--header')" ] ||
+    fail "image-answers: a probe was sent with the secret: $(cat "$work/rec/curl-log")"
+cases=$((cases + 1))
+[ "$(grep -F '/__spindle/seed' "$work/rec/curl-log" | grep -c -F -- '--header')" -eq 1 ] ||
+    fail "image-answers: the seed was not asked once with the secret: $(cat "$work/rec/curl-log")"
 cases=$((cases + 1))
 grep -Fqx "rm --force c0ffee" "$work/rec/removed" 2>/dev/null ||
     fail "image-answers: the container was not removed"
@@ -418,8 +445,8 @@ cases=$((cases + 1))
 [ -z "$(ls "$work/tmp")" ] || fail "image-answers: the secret's directory was left behind: $(ls "$work/tmp")"
 
 answers_ok
-printf '403' >"$work/rec/curl-with"
-expect refuse "adversary_image_answers_off_container: refused with the secret" \
+answer live without 403
+expect refuse "adversary_image_answers_off_container: /__spindle/live answers 403 without the secret" \
     image-answers "$checked" "$spec" "$environment"
 cases=$((cases + 1))
 grep -Fqx "rm --force c0ffee" "$work/rec/removed" 2>/dev/null ||
@@ -428,13 +455,37 @@ cases=$((cases + 1))
 [ -z "$(ls "$work/tmp")" ] || fail "image-answers: a refused check left the secret's directory behind"
 
 answers_ok
-printf '200' >"$work/rec/curl-without"
-expect refuse "adversary_image_answers_off_container: answered without the secret" \
+answer livez without 404
+expect refuse "adversary_image_answers_off_container: /livez is not served" \
     image-answers "$checked" "$spec" "$environment"
 
 answers_ok
-printf '000' >"$work/rec/curl-with"
-printf '000' >"$work/rec/curl-without"
+answer livez without 403
+expect refuse "adversary_image_answers_off_container: /livez answers 403 without the secret" \
+    image-answers "$checked" "$spec" "$environment"
+
+for broken in 404 403 503 000; do
+    answers_ok
+    answer readyz without "$broken"
+    expect refuse "adversary_image_answers_off_container: /readyz answers '$broken' without the secret" \
+        image-answers "$checked" "$spec" "$environment"
+done
+
+answers_ok
+answer seed without 200
+expect refuse "adversary_image_answers_off_container: /__spindle/seed answers without the secret" \
+    image-answers "$checked" "$spec" "$environment"
+
+answers_ok
+answer seed with 403
+expect refuse "adversary_image_answers_off_container: /__spindle/seed refused with the secret" \
+    image-answers "$checked" "$spec" "$environment"
+
+answers_ok
+for route in live livez readyz seed; do
+    answer "$route" with 000
+    answer "$route" without 000
+done
 echo 7 >"$work/rec/curl-status"
 expect refuse "adversary_image_answers_off_container: nothing listens on the published port" \
     image-answers "$checked" "$spec" "$environment"

@@ -296,6 +296,19 @@ fn reaching(
         return Err(first);
     }
     let attributes = crate::caller::bind(ir, actor, caller)?;
+    // Every `Decimal` of the input given as the decimal string ESS publishes (`"1.50"`) as the
+    // number that text parses to, before the check, so the check, the invariants and everything
+    // after read the number ESS's interpreter reads (`crate::typed::decimals`).
+    let input = &input
+        .iter()
+        .map(|(name, value)| {
+            let held = match spec.input_field(name) {
+                Some(field) => crate::typed::decimals(ir, &field.type_ref, value),
+                None => value.clone(),
+            };
+            (name.clone(), held)
+        })
+        .collect::<Map<String, Value>>();
     check_input(ir, spec, input)?;
     // Every `Integer` of the input as the integer, so `1.0` and `1` address, hold and publish one
     // value, as ESS reads both as one (`crate::typed::integers`).
@@ -370,7 +383,13 @@ fn reaching(
         }
         None => None,
     };
-    run.related = crate::values::related(ir, spec, input, &mut *run.store)?;
+    let held = run.held.as_ref().and_then(|held| {
+        held.stored.as_ref().map(|stored| crate::values::Held {
+            identity: &held.identity,
+            row: &stored.row,
+        })
+    });
+    run.related = crate::values::related(ir, spec, input, held, &mut *run.store)?;
     match run.select()? {
         Selected::Outcome(outcome) => run.take(outcome),
         Selected::Answered(executed) => Ok(executed),
@@ -2255,6 +2274,7 @@ impl<'a, 'ir> Run<'a, 'ir> {
             input: self.input,
             caller: self.caller,
             before,
+            addressed: self.held.as_ref().map(|held| &held.identity),
             related: &self.related,
             selected: &self.selected,
             error: false,

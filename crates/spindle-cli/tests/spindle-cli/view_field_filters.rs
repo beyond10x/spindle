@@ -42,6 +42,15 @@ const SETTLED: &str = "cards.tray.Settled";
 const KEPT: &str = "cards.tray.Kept";
 const NOTED: &str = "cards.tray.Noted";
 const NOTED_KEEP: &str = "cards.tray.NotedKeep";
+/// `{all: [defined(note), note == param.wanted]}`, and the same two terms in the other order.
+const NOTED_AS: &str = "cards.tray.NotedAs";
+const AS_NOTED: &str = "cards.tray.AsNoted";
+/// `note == param.wanted`, and `{all: [archived == false, note == param.wanted]}`.
+const NOTE_IS: &str = "cards.tray.NoteIs";
+const OPEN_NOTE_IS: &str = "cards.tray.OpenNoteIs";
+/// `{any: [note == "keep", priority >= 5]}`, and `{not: note == "keep"}`.
+const KEEP_OR_URGENT: &str = "cards.tray.KeepOrUrgent";
+const NOT_KEEP: &str = "cards.tray.NotKeep";
 const FLAGGED: &str = "cards.tray.Flagged";
 const FRESH: &str = "cards.tray.Fresh";
 const TAGGED_WITH: &str = "cards.tray.TaggedWith";
@@ -49,10 +58,12 @@ const TAGGED_ANY: &str = "cards.tray.TaggedAny";
 /// The view whose filter mixes admitted leaves with one still unread (`kind.count`, a text's
 /// length): still refused whole.
 const DRAFT_LIKE: &str = "cards.tray.DraftLike";
+/// The page that says which filters are read.
+const FILTER_PAGE: &str = "website/docs/concepts/specification.md";
 
 /// Every view read with each set of parameters it is read with here: the query string and the
 /// same values as ESS parameters. A view without parameters is read once, with none.
-const READS: [(&str, &str, &str); 17] = [
+const READS: [(&str, &str, &str); 27] = [
     (CURRENT, "", "{}"),
     (FINAL, "", "{}"),
     (URGENT, "", "{}"),
@@ -62,6 +73,16 @@ const READS: [(&str, &str, &str); 17] = [
     (KEPT, "", "{}"),
     (NOTED, "", "{}"),
     (NOTED_KEEP, "", "{}"),
+    (NOTED_AS, "wanted=keep", r#"{"wanted": "keep"}"#),
+    (NOTED_AS, "wanted=toss", r#"{"wanted": "toss"}"#),
+    (NOTED_AS, "wanted=none", r#"{"wanted": "none"}"#),
+    (AS_NOTED, "wanted=keep", r#"{"wanted": "keep"}"#),
+    (AS_NOTED, "wanted=toss", r#"{"wanted": "toss"}"#),
+    (AS_NOTED, "wanted=none", r#"{"wanted": "none"}"#),
+    (NOTE_IS, "wanted=keep", r#"{"wanted": "keep"}"#),
+    (OPEN_NOTE_IS, "wanted=keep", r#"{"wanted": "keep"}"#),
+    (KEEP_OR_URGENT, "", "{}"),
+    (NOT_KEEP, "", "{}"),
     (FLAGGED, "", "{}"),
     (FRESH, "", "{}"),
     (TAGGED_WITH, "wanted=stale", r#"{"wanted": "stale"}"#),
@@ -427,6 +448,10 @@ fn an_absent_optional_field_is_decided_as_ess_decides_it() {
         text.contains("note == keep") || text.contains("note == \"keep\""),
         "the refusal names the filter it cannot decide: {text}"
     );
+    assert!(
+        text.contains("{all: [defined(note), "),
+        "the refusal names the guarded form of the whole filter: {text}"
+    );
 }
 
 #[test]
@@ -499,4 +524,108 @@ fn field_filters_agree_with_the_interpreter() {
             }
         }
     }
+}
+
+#[test]
+fn a_guarded_parameter_comparison_answers_the_rows_holding_the_value() {
+    let tray = Tray::open();
+    for view in [NOTED_AS, AS_NOTED] {
+        tray.agrees(view, "wanted=keep", r#"{"wanted": "keep"}"#, &["c2", "c4"]);
+        tray.agrees(view, "wanted=toss", r#"{"wanted": "toss"}"#, &["c3"]);
+        tray.agrees(view, "wanted=none", r#"{"wanted": "none"}"#, &[]);
+    }
+}
+
+#[test]
+fn a_bare_comparison_on_an_optional_field_names_the_guard() {
+    let tray = Tray::open();
+    assert_eq!(
+        tray.interpreted(NOTE_IS, r#"{"wanted": "keep"}"#),
+        None,
+        "ESS's interpreter leaves `note == param.wanted` unknown for a card without a note, and \
+         refuses the read"
+    );
+    let (status, answer) = tray.read(NOTE_IS, "wanted=keep");
+    let text = refused(status, &answer);
+    assert!(
+        text.contains("is unknown for a row"),
+        "the refusal keeps today's start: {text}"
+    );
+    assert!(
+        text.contains("a row that holds no note is left out where the filter guards it")
+            && text.contains("{all: [defined(note), note == param.wanted]}"),
+        "the refusal names the guarded form of the whole filter: {text}"
+    );
+}
+
+#[test]
+fn a_conjunct_comparison_names_the_extra_term() {
+    let tray = Tray::open();
+    assert_eq!(
+        tray.interpreted(OPEN_NOTE_IS, r#"{"wanted": "keep"}"#),
+        None,
+        "ESS's interpreter leaves the filter unknown for `c1`, not archived and without a note, \
+         and refuses the read"
+    );
+    let (status, answer) = tray.read(OPEN_NOTE_IS, "wanted=keep");
+    let text = refused(status, &answer);
+    assert!(
+        text.contains("is unknown for a row"),
+        "the refusal keeps today's start: {text}"
+    );
+    assert!(
+        text.contains(
+            "a row that holds no note is left out where defined(note) is one more term of the \
+             filter's all:"
+        ),
+        "the refusal names the term to add to the filter's all: {text}"
+    );
+}
+
+/// `view`, read with `query`, is refused by ESS's interpreter and by `run` with today's text: it
+/// names no guard, since wrapping the filter in `all: [defined(…), …]` would change rows it holds.
+fn keeps_today_s_refusal(tray: &Tray, view: &str, query: &str, params: &str) {
+    assert_eq!(
+        tray.interpreted(view, params),
+        None,
+        "ESS's interpreter leaves {view}'s filter unknown for `c1`, and refuses the read"
+    );
+    let (status, answer) = tray.read(view, query);
+    let text = refused(status, &answer);
+    assert!(
+        text.contains("is unknown for a row"),
+        "the refusal keeps today's text: {text}"
+    );
+    assert!(
+        !text.contains("defined("),
+        "the refusal names no guard for this shape: {text}"
+    );
+}
+
+#[test]
+fn an_any_filter_keeps_today_s_refusal() {
+    let tray = Tray::open();
+    keeps_today_s_refusal(&tray, KEEP_OR_URGENT, "", "{}");
+}
+
+#[test]
+fn a_negated_comparison_keeps_today_s_refusal() {
+    let tray = Tray::open();
+    keeps_today_s_refusal(&tray, NOT_KEEP, "", "{}");
+}
+
+#[test]
+fn the_filter_docs_name_the_defined_guard() {
+    let page = std::fs::read_to_string(root().join(FILTER_PAGE)).expect("the page reads");
+    let paragraph = page
+        .split("\n\n")
+        .map(|paragraph| paragraph.split_whitespace().collect::<Vec<_>>().join(" "))
+        .find(|paragraph| paragraph.contains("A filter ESS leaves unknown for a row"))
+        .unwrap_or_else(|| {
+            panic!("{FILTER_PAGE} says a filter ESS leaves unknown refuses the read")
+        });
+    assert!(
+        paragraph.contains("defined(<field>)"),
+        "the paragraph names the `defined` guard: {paragraph}"
+    );
 }

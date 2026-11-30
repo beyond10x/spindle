@@ -4,7 +4,9 @@
 //! Only the sources Spindle's own specification and the `rally` example use,
 //! `{append: input.<path>}`, and a field or the state of the row an input field names
 //! (`{related: {via: input.<field>, field: …}}`), or of the row a reference of that row names
-//! (`{related: {via: [input.<field>, <field>], field: …}}`), and what a set outcome changed
+//! (`{related: {via: [input.<field>, <field>], field: …}}`), or of the row a reference stored on
+//! the subject names, one hop (`{related: {via: <field>, field: …}}`, outside an error's fields),
+//! and what a set outcome changed
 //! (`{count: changed}`, `{changed: …}`), a value an expression computes (`{expr: …}`, outside
 //! an error), a field of the response the run answers (`{response: …}`, in an event payload),
 //! the first element of a list of references that names no row (`{missing: input.<list>}`),
@@ -19,11 +21,13 @@ use std::collections::BTreeMap;
 
 use ess_compiler::EssIr;
 use ess_compiler::ir::{
-    EntityHandle, EventHandle, ResolvedCommand, ResolvedCondition, ResolvedEntity,
-    ResolvedFallback, ResolvedOutcome, ResolvedPayloadField, ResolvedPayloadValue,
-    ResolvedRelatedHop, ResolvedRelatedVia, ResolvedRowSelection, ResolvedTypeRef,
+    EntityHandle, EventHandle, ResolvedCommand, ResolvedCondition, ResolvedEffect, ResolvedEntity,
+    ResolvedFallback, ResolvedInstance, ResolvedOutcome, ResolvedPayloadField,
+    ResolvedPayloadValue, ResolvedRelatedHop, ResolvedRelatedVia, ResolvedRowSelection,
+    ResolvedTypeRef,
 };
 use ess_domain::QualifiedName;
+use ess_domain::entity::{Cardinality, RelationKind};
 use ess_domain::types::Primitive;
 use ess_primitives::expr::{Evaluated, Expr, Reading};
 use ess_primitives::facts::{FactPath, Number};
@@ -39,6 +43,14 @@ use crate::store::{Row, Store};
 /// by the entity's name and the identity's JSON text, `None` where no row carries the identity.
 pub(crate) type Related = BTreeMap<(String, String), Option<Row>>;
 
+/// The instance a command addresses, as the store held it before the outcome: its identity, as
+/// the store keys it, and its row.
+#[derive(Clone, Copy)]
+pub(crate) struct Held<'a> {
+    pub(crate) identity: &'a Value,
+    pub(crate) row: &'a Row,
+}
+
 /// Reads, before anything is selected or written, every row a `{related: {via: input.<field>,
 /// …}}` value of `command` names, in any outcome, struct members included, and through a chain
 /// (`via: [input.<field>, <field>]`, ess/22) every row the reference a row read holds names in
@@ -47,15 +59,24 @@ pub(crate) type Related = BTreeMap<(String, String), Option<Row>>;
 /// that names no row, being absent or `null`, reads nothing, and so does a row that is not held or
 /// a reference a row holds none in.
 ///
+/// A `{related: {via: <field>, …}}` value reads through a reference stored on the subject: the
+/// row the `held` subject's field names, and on a creating branch the row the input the branch
+/// fills that field from names ([`creation_input`]).
+///
 /// # Errors
 /// [`ExecuteError::Store`] where the store does not read.
 pub(crate) fn related(
     ir: &EssIr,
     command: &ResolvedCommand,
     input: &Map<String, Value>,
+    held: Option<Held<'_>>,
     store: &mut dyn Store,
 ) -> Result<Related, ExecuteError> {
-    type Read<'f> = (&'f str, &'f [ResolvedRelatedHop], &'f EntityHandle);
+    type Read<'f> = (
+        &'f ResolvedRelatedVia,
+        &'f [ResolvedRelatedHop],
+        &'f EntityHandle,
+    );
     fn reads<'f>(
         fields: impl IntoIterator<Item = &'f ResolvedPayloadField>,
         found: &mut Vec<Read<'f>>,
@@ -63,17 +84,17 @@ pub(crate) fn related(
         for field in fields {
             match &field.value {
                 ResolvedPayloadValue::RelatedField {
-                    via: ResolvedRelatedVia::Input { field, .. },
+                    via,
                     through,
                     entity,
                     ..
                 }
                 | ResolvedPayloadValue::RelatedState {
-                    via: ResolvedRelatedVia::Input { field, .. },
+                    via,
                     through,
                     entity,
                     ..
-                } => found.push((field, through, entity)),
+                } => found.push((via, through, entity)),
                 ResolvedPayloadValue::Struct { fields } => reads(fields, found),
                 _ => {}
             }
@@ -97,33 +118,42 @@ pub(crate) fn related(
     }
     let mut found = Vec::new();
     for outcome in &command.outcomes {
+        let mut read = Vec::new();
         reads(
             outcome
                 .sets
                 .iter()
                 .chain(outcome.payload.iter().flat_map(|payload| &payload.fields))
                 .chain(&outcome.error_payload),
-            &mut found,
+            &mut read,
         );
+        found.extend(read.into_iter().map(|read| (outcome, read)));
     }
     let mut related = Related::new();
-    for (field, through, last) in found {
-        let Some(mut address) = read_input(input, field) else {
-            continue;
+    for (outcome, (via, through, last)) in found {
+        let addresses = match via {
+            ResolvedRelatedVia::Input { field, .. } => Vec::from_iter(read_input(input, field)),
+            ResolvedRelatedVia::Subject { field, .. } => held
+                .and_then(|held| stored(ir, outcome, field, held))
+                .into_iter()
+                .chain(creation_input(ir, outcome, field).and_then(|read| read_input(input, read)))
+                .collect(),
         };
-        let (first, named) = chain(through, last);
-        let mut entity = ir.entity(first);
-        let mut row = load(&mut related, store, &entity.name.to_string(), &address)?;
-        for (hop, next) in through.iter().zip(named) {
-            let Some(held) = row
-                .as_ref()
-                .and_then(|row| reference(entity, hop, &address, row))
-            else {
-                break;
-            };
-            entity = ir.entity(next);
-            address = held;
-            row = load(&mut related, store, &entity.name.to_string(), &address)?;
+        for mut address in addresses.into_iter().filter(|address| !address.is_null()) {
+            let (first, named) = chain(through, last);
+            let mut entity = ir.entity(first);
+            let mut row = load(&mut related, store, &entity.name.to_string(), &address)?;
+            for (hop, next) in through.iter().zip(named) {
+                let Some(held) = row
+                    .as_ref()
+                    .and_then(|row| reference(entity, hop, &address, row))
+                else {
+                    break;
+                };
+                entity = ir.entity(next);
+                address = held;
+                row = load(&mut related, store, &entity.name.to_string(), &address)?;
+            }
         }
     }
     for (field, entity) in missing_reads(command) {
@@ -176,6 +206,58 @@ fn reference(
         .get(&hop.field)
         .filter(|value| !value.is_null())
         .cloned()
+}
+
+/// What the reference `field` stored on `outcome`'s subject holds in the `held` row, as the store
+/// held it before the outcome: the identity itself where `field` is the identity field, as ESS's
+/// interpreter holds it among the row's fields (`determined::selected_subject`), else the field's
+/// value, `null` included; `None` where the row holds none.
+fn stored(ir: &EssIr, outcome: &ResolvedOutcome, field: &str, held: Held<'_>) -> Option<Value> {
+    let identity = outcome
+        .subject
+        .as_ref()
+        .is_some_and(|subject| ir.entity(&subject.entity).identity.name == field);
+    if identity {
+        return Some(held.identity.clone());
+    }
+    held.row.fields.get(field).cloned()
+}
+
+/// The input field a creating branch fills its subject's field `field` from, as ESS's interpreter
+/// reads a stored reference on a branch that holds no row before it
+/// (`determined::Reads::creation_input`): the branch's `sets:` entry for the field, or, where
+/// `field` is the identity and references another entity, the creating event's field that
+/// publishes it. `None` where `outcome` creates nothing, or fills the field from anything but an
+/// input field.
+fn creation_input<'o>(ir: &EssIr, outcome: &'o ResolvedOutcome, field: &str) -> Option<&'o str> {
+    let subject = outcome
+        .subject
+        .as_ref()
+        .filter(|subject| subject.effect == ResolvedEffect::Creates)?;
+    let entity = ir.entity(&subject.entity);
+    let source = if entity.identity.name == field {
+        entity.relations.iter().find(|relation| {
+            relation.kind == RelationKind::References
+                && relation.cardinality == Cardinality::One
+                && relation.via == field
+                && *relation.target.name() != entity.name
+        })?;
+        let ResolvedInstance::Observed { event, field } = &subject.instance else {
+            return None;
+        };
+        outcome
+            .payload
+            .iter()
+            .filter(|payload| payload.event == *event)
+            .flat_map(|payload| &payload.fields)
+            .find(|source| source.target == field.name)?
+    } else {
+        outcome.sets.iter().find(|set| set.target == field)?
+    };
+    match &source.value {
+        ResolvedPayloadValue::InputField { field, .. } => Some(field),
+        _ => None,
+    }
 }
 
 /// What one `{related: {entity, where, field}}` selector (ess/22) selects among the rows the store
@@ -282,6 +364,9 @@ pub(crate) struct Sources<'a, 'm> {
     /// The attributes of the caller the command is sent as; `None` for no caller.
     pub(crate) caller: Option<&'a Map<String, Value>>,
     pub(crate) before: Option<&'a Row>,
+    /// The identity of the instance the command addresses, as the store keys it, where one is
+    /// held: what a reference stored on the subject holds where it is the identity field.
+    pub(crate) addressed: Option<&'a Value>,
     /// The rows the command's related values name, read before the command ran ([`related`]).
     pub(crate) related: &'a Related,
     /// What the command's selectors select, read before the command ran ([`Selections`]).
@@ -442,7 +527,7 @@ impl<'a> Sources<'a, '_> {
                 type_ref,
             } => self.caller_value(attribute, type_ref),
             ResolvedPayloadValue::RelatedField {
-                via: ResolvedRelatedVia::Input { field: via, .. },
+                via,
                 through,
                 entity,
                 field: read,
@@ -452,7 +537,7 @@ impl<'a> Sources<'a, '_> {
                 self.checked(field, type_ref, value)
             }
             ResolvedPayloadValue::RelatedState {
-                via: ResolvedRelatedVia::Input { field: via, .. },
+                via,
                 through,
                 entity,
                 type_ref,
@@ -611,20 +696,30 @@ impl<'a> Sources<'a, '_> {
     /// nothing; a held reference that is not a value of its type is refused as the request's, as
     /// ESS refuses it (`Undetermined::Request`). A field that is the row's identity reads the
     /// identity itself.
+    ///
+    /// `{related: {via: <via>, …}}` reads the first address from a reference stored on the
+    /// subject instead ([`Self::stored_reference`]).
     fn related(
         &self,
         field: &ResolvedPayloadField,
-        via: &str,
+        via: &ResolvedRelatedVia,
         through: &[ResolvedRelatedHop],
         entity: &EntityHandle,
         read: Option<&str>,
     ) -> Result<Option<Value>, ExecuteError> {
-        let Some(mut address) = read_input(self.input, via) else {
+        let first = match via {
+            ResolvedRelatedVia::Input { field: via, .. } => read_input(self.input, via),
+            ResolvedRelatedVia::Subject {
+                field: via,
+                type_ref,
+            } => self.stored_reference(field, via, type_ref)?,
+        };
+        let Some(mut address) = first else {
             return Ok(None);
         };
         let (first, named) = chain(through, entity);
         let mut entity = self.ir.entity(first);
-        let mut row = self.row(field, entity, &address, &format!("input.{via}"))?;
+        let mut row = self.row(field, entity, &address, &via.to_string())?;
         for (hop, next) in through.iter().zip(named) {
             let Some(held) = reference(entity, hop, &address, row) else {
                 if hop.type_ref.is_optional() {
@@ -645,12 +740,7 @@ impl<'a> Sources<'a, '_> {
                 ))
             })?;
             entity = self.ir.entity(next);
-            row = self.row(
-                field,
-                entity,
-                &held,
-                &format!("input.{via} through `{hop}`"),
-            )?;
+            row = self.row(field, entity, &held, &format!("{via} through `{hop}`"))?;
             address = held;
         }
         Ok(match read {
@@ -658,6 +748,48 @@ impl<'a> Sources<'a, '_> {
             Some(read) if read == entity.identity.name => Some(address),
             Some(read) => row.fields.get(read).cloned(),
         })
+    }
+
+    /// The identity a reference stored on the subject (`{related: {via: <via>, …}}`) names, as
+    /// ESS reads it (`determined::Reads::related`): the subject row's field as the store held it
+    /// before the outcome ([`stored`]); on a creating branch, which holds no row before, the input
+    /// the branch fills the field from ([`creation_input`]). An `Optional` reference that holds
+    /// no value, or `null`, names no row and the value is absent; a required one that holds none
+    /// determines nothing; one that is not a value of its type is refused as the request's
+    /// (`stored_reference`, `sent_reference`, `Undetermined::Request`).
+    fn stored_reference(
+        &self,
+        field: &ResolvedPayloadField,
+        via: &str,
+        type_ref: &ResolvedTypeRef,
+    ) -> Result<Option<Value>, ExecuteError> {
+        let held = match (self.before, self.addressed) {
+            (Some(row), Some(identity)) => {
+                stored(self.ir, self.outcome, via, Held { identity, row })
+            }
+            (Some(row), None) => row.fields.get(via).cloned(),
+            (None, _) => creation_input(self.ir, self.outcome, via)
+                .and_then(|read| borrowed_input(self.input, read))
+                .cloned(),
+        };
+        match held {
+            Some(held) if !(held.is_null() && type_ref.is_optional()) => {
+                crate::typed::validate(self.ir, type_ref, &held).map_err(|error| {
+                    ExecuteError::InvalidInput(format!(
+                        "`{}`, which reads the row `subject.{via}` names: {error}",
+                        field.target
+                    ))
+                })?;
+                Ok(Some(held))
+            }
+            _ if type_ref.is_optional() => Ok(None),
+            _ => Err(ExecuteError::NoValue {
+                what: format!(
+                    "`{}`, which reads the row `subject.{via}` names, and it holds none",
+                    field.target
+                ),
+            }),
+        }
     }
 
     /// The row of `entity` that `address` names, read before the command ran ([`related`]), for

@@ -25,9 +25,11 @@
 #       the image's configured user is a numeric UID other than 0 (and a GID other than 0)
 #   release-linux-binary.sh image-answers <image> <specification> <environment>
 #       `run` in the container on 0.0.0.0, with --trusted-caller-header and a fresh
-#       --trusted-caller-secret, answers GET /__spindle/live on the port published on the host's
-#       127.0.0.1 with 200 when the request carries the secret and 403 when it does not; tried
-#       RELEASE_IMAGE_ATTEMPTS times (30), a second apart, until it answers 200
+#       --trusted-caller-secret, answers on the port published on the host's 127.0.0.1 GET
+#       /__spindle/live, GET /livez and GET /readyz with 200 without the secret, as a Kubernetes
+#       httpGet probe asks, and GET /__spindle/seed with 403 without it and 200 with it; the run
+#       has no seed, so it is ready once it listens; /__spindle/live is
+#       tried RELEASE_IMAGE_ATTEMPTS times (30), a second apart, until it answers 200
 #   release-linux-binary.sh manifest-list <image@sha256:digest> [<amd64 digest> <arm64 digest>]
 #       the digest resolves to a manifest list of exactly linux/amd64 and linux/arm64, each entry
 #       naming a platform; given the two digests, the linux/amd64 entry names the first and the
@@ -338,21 +340,33 @@ image_answers() {
     case $port in
         '' | *[!0-9]*) refuse "docker published port 8080 of $image as '$published'" ;;
     esac
-    url=http://127.0.0.1:$port/__spindle/live
-    with=""
+    base=http://127.0.0.1:$port
+    # The probes answer without the secret, as a Kubernetes httpGet probe sends them; the seed's
+    # state, operator data, answers the proxy's secret alone.
+    live=$base/__spindle/live
+    probed=""
     tried=0
     while [ "$tried" -lt "$attempts" ]; do
         tried=$((tried + 1))
-        with=$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code}' \
-            --header "@$secrets/header" "$url") || true
-        [ "$with" != 200 ] || break
+        probed=$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code}' "$live") || true
+        [ "$probed" != 200 ] || break
         [ "$tried" -ge "$attempts" ] || sleep 1
     done
-    [ "$with" = 200 ] ||
-        refuse "$url answered '$with' with the secret after $tried attempts, not 200; the container's log: $(${DOCKER:-docker} logs "$container" 2>&1 | tail -n 20)"
-    without=$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code}' "$url") || true
-    [ "$without" = 403 ] || refuse "$url answered '$without' without the secret, not 403"
-    echo "$image: run on 0.0.0.0 answers $url 200 with the proxy secret and 403 without it"
+    [ "$probed" = 200 ] ||
+        refuse "$live answered '$probed' without the secret after $tried attempts, not 200; the container's log: $(${DOCKER:-docker} logs "$container" 2>&1 | tail -n 20)"
+    livez=$base/livez
+    aliased=$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code}' "$livez") || true
+    [ "$aliased" = 200 ] || refuse "$livez answered '$aliased' without the secret, not 200"
+    readyz=$base/readyz
+    readied=$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code}' "$readyz") || true
+    [ "$readied" = 200 ] || refuse "$readyz answered '$readied' without the secret, not 200"
+    seed=$base/__spindle/seed
+    without=$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code}' "$seed") || true
+    [ "$without" = 403 ] || refuse "$seed answered '$without' without the secret, not 403"
+    with=$(curl --silent --max-time 5 --output /dev/null --write-out '%{http_code}' \
+        --header "@$secrets/header" "$seed") || true
+    [ "$with" = 200 ] || refuse "$seed answered '$with' with the secret, not 200"
+    echo "$image: run on 0.0.0.0 answers $live, $livez and $readyz 200 without the proxy secret, and $seed 403 without it and 200 with it"
 }
 
 manifest_list() {

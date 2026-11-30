@@ -20,6 +20,19 @@ pub struct Cli {
     pub command: Command,
 }
 
+/// The end of `run --help`: each `CLOUDSPEC_ESS_*` variable a cloudspec-generated Kubernetes
+/// deployment sets, and what `run` does with it (`story:run-reads-cloudspec-environment`, D2, D8).
+const KUBERNETES_ENVIRONMENT: &str = "\
+Kubernetes environment (cloudspec); a flag given wins over its variable:
+  CLOUDSPEC_ESS_SYSTEM_DIR             <SPEC>
+  CLOUDSPEC_ESS_PORT                   --port
+  CLOUDSPEC_ESS_CALLER_HEADER          --trusted-caller-header
+  CLOUDSPEC_ESS_SECRET_HEADER          --trusted-caller-secret-header
+  CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN   the secret, in place of --trusted-caller-secret
+  CLOUDSPEC_ESS_SYSTEM                 named on stderr
+  CLOUDSPEC_ESS_DOMAIN                 named on stderr
+  CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER  not read; exits 1 without a caller header";
+
 /// How `run --log-format` writes each line on stderr.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum LogFormat {
@@ -157,8 +170,9 @@ pub enum Command {
     /// stdin, unless `--stdin` is given; only `http-loopback` is served, and any other binding exits 1 before listening. Prints
     /// `{"listening": "<address>", "components": [...]}` once listening and serves until SIGINT
     /// or SIGTERM (exit 130 or 143), or until a seed that rejected an entry ends (exit 1,
-    /// `--seed`). On the signal `GET /__spindle/ready` answers `503` and every request that
-    /// arrives is answered `503` at once; the request under way finishes, and those already
+    /// `--seed`). On the signal `GET /__spindle/ready` and `GET /readyz` answer `503` and every
+    /// other request that arrives outside `/__spindle/` and the probes' aliases `/livez` and
+    /// `/readyz` is answered `503` at once; the request under way finishes, and those already
     /// waiting are answered in arrival order for up to `--drain` seconds. A read of the events or
     /// a history beside it that completes is answered normally; one still waiting for the store,
     /// for its feed or its turn, is cut off and answered `503`. Then, as when the seed
@@ -172,7 +186,8 @@ pub enum Command {
     /// has done neither, with or without `--observe`. On a store kept in PostgreSQL with the
     /// setting `database_lease` a run that finds another process holding the lease of a
     /// component's tables stands by: it prints its listening line, answers `GET /__spindle/live`
-    /// `200`, `GET /__spindle/ready` `503` with `"standby": true` and every other request `503`,
+    /// `200`, `GET /__spindle/ready` `503` with `"standby": true` (`/livez` and `/readyz` as
+    /// those two) and every other request `503`,
     /// writes nothing, and serves once it takes every lease; a run whose lease another process
     /// took exits 1. The lease takes one connection of the serving role beyond components x
     /// `database_pool`. Without `database_lease` it takes no lease, and two runs on one store
@@ -252,7 +267,7 @@ pub enum Command {
     ///
     /// A served run posts each published event the environment's `[egress]` table binds to an
     /// `[http.<name>]` call (`"<qualified event>" = "<name>"`, the call's method `POST`) to that
-    /// call, beside the run's thread: one `spindle-egress/1` JSON body per event (`format`,
+    /// call, beside the run's thread: one `spindle-egress/2` JSON body per event (`format`,
     /// `event`, `component`, `log`, the id of the component's event log, another once a reset
     /// created the store's file again, `position`, the event's store position, rising from one
     /// event to the next, and `fields`, as published; `component`, `log` and `position` name one
@@ -362,8 +377,11 @@ pub enum Command {
     /// `\n` and `\r`, any other control character and U+2028 and U+2029 as `\u{..}`, a tab as it
     /// is. A store with rows and no record, as an earlier release wrote it, records the
     /// specification unchecked and logs one line saying so.
+    #[command(after_help = KUBERNETES_ENVIRONMENT)]
     Run {
-        /// The specification directory.
+        /// The specification directory. Read from `CLOUDSPEC_ESS_SYSTEM_DIR` where not given, as a
+        /// cloudspec-generated Kubernetes deployment sets it.
+        #[arg(env = "CLOUDSPEC_ESS_SYSTEM_DIR")]
         spec: PathBuf,
         /// The `spindle-environment/1` document.
         #[arg(long)]
@@ -379,7 +397,8 @@ pub enum Command {
         /// and its event bindings fire as on any other stdin run; no periodic binding fires. Given
         /// with a flag only a served run reads (`--http`, `--port`, `--address`, `--tls-cert`,
         /// `--tls-key`, `--tls-client-ca`, `--fixed-actor`, `--fixed-caller`,
-        /// `--trusted-caller-header`, `--trusted-caller-secret`, `--caller-token`, `--observe`,
+        /// `--trusted-caller-header`, `--trusted-caller-secret`, `--trusted-caller-secret-header`,
+        /// `--caller-token`, `--observe`,
         /// `--observe-requests`, `--observe-series`, `--seed`, `--drain` or `--log-format json`),
         /// exits 2 before anything is loaded. Where no component requires `ingress.network`, `run`
         /// reads stdin with or without it.
@@ -397,6 +416,7 @@ pub enum Command {
                 "fixed_caller",
                 "trusted_caller_header",
                 "trusted_caller_secret",
+                "trusted_caller_secret_header",
                 "caller_token",
                 "observe",
                 "observe_requests",
@@ -417,8 +437,10 @@ pub enum Command {
         #[arg(long, conflicts_with = "scenario")]
         http: Option<PathBuf>,
         /// The port to serve HTTP on, on 127.0.0.1 or `--address`; `0`, the default, lets the
-        /// system choose. Only where `run` serves HTTP.
-        #[arg(long, conflicts_with = "scenario")]
+        /// system choose. Read from `CLOUDSPEC_ESS_PORT` where not given, which then counts as
+        /// the flag: with it set, `--stdin`, `--scenario` and `--component` exit 2 naming
+        /// `--port`, and an empty one exits 2 as `--port ''` does. Only where `run` serves HTTP.
+        #[arg(long, env = "CLOUDSPEC_ESS_PORT", conflicts_with = "scenario")]
         port: Option<u16>,
         /// The IP address to serve HTTP on, IPv4 or IPv6 (`::1`, no brackets), instead of
         /// 127.0.0.1, the default; a host name or a value with a port exits 2 before listening.
@@ -428,9 +450,10 @@ pub enum Command {
         /// `--fixed-actor` is not enough, since it proves nobody. With the header there every
         /// request without the proxy's secret is refused `403` `{"refused": "not granted",
         /// "actor": null}` before anything of it is read, on every route, the console routes and
-        /// `/__spindle/` included. Off loopback the console routes are off unless `--console on`
-        /// is given. On loopback `run` serves as without `--address`. Only where `run` serves
-        /// HTTP.
+        /// `/__spindle/` included, but the probes `/__spindle/live` and `/__spindle/ready` and
+        /// their aliases `/livez` and `/readyz`. Off loopback the console routes are off unless
+        /// `--console on` is given. On loopback `run` serves as without `--address`. Only where
+        /// `run` serves HTTP.
         #[arg(long, value_name = "IP", conflicts_with = "scenario")]
         address: Option<std::net::IpAddr>,
         #[command(flatten)]
@@ -485,29 +508,33 @@ pub enum Command {
         /// ingress sets once it has authenticated the request: one JSON object, `{"actor":
         /// "<qualified actor>", "caller": {"<attribute>": <value>}}` (`caller` left out for an
         /// actor with no attribute), bound against the model as `--fixed-caller` is. The proxy
-        /// is trusted by the secret of `--trusted-caller-secret`, which it sends on every request
-        /// in the header `Spindle-Proxy-Secret`. A command that reads its caller then runs for
-        /// that caller, and a read-granted view is read as it. A request for a command or view
+        /// is trusted by the secret of `--trusted-caller-secret` (or
+        /// `CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN`), which it sends on every request in the header
+        /// `--trusted-caller-secret-header` names, `Spindle-Proxy-Secret` by default. A command
+        /// that reads its caller then runs for that caller, and a read-granted view is read as
+        /// it. A request for a command or view
         /// without the header, with it twice, with a value that proves no caller of the model, or
         /// without the right secret is refused `403` `{"refused": "not granted", "actor": null}`
         /// and writes nothing; no default caller is taken. A value naming any member twice proves
-        /// no caller. The console routes (`/api/*`) and `/__spindle/*` require the secret alone,
-        /// and without it are refused the same way, doing nothing. No value of either header is
-        /// printed.
+        /// no caller. The probes `/__spindle/live` and `/__spindle/ready`, and their aliases
+        /// `/livez` and `/readyz`, answer without the secret, as a platform's `httpGet` probe
+        /// asks them; the console routes (`/api/*`) and every other route under `/__spindle/`
+        /// require the secret alone, and without it are refused the same way, doing nothing. No
+        /// value of either header is printed.
         /// The headers are trusted only because the proxy sets them: the ingress must be
         /// reachable only through that proxy, and the proxy must remove both from every client
-        /// request. Given with `--fixed-actor`, or without `--trusted-caller-secret`, `run` exits
-        /// 1. Only where `run` serves HTTP.
-        #[arg(long, value_name = "NAME", conflicts_with = "scenario")]
+        /// request. Read from `CLOUDSPEC_ESS_CALLER_HEADER` where not given. Given with
+        /// `--fixed-actor`, or without `--trusted-caller-secret`, `run` exits 1. Only where `run`
+        /// serves HTTP.
+        #[arg(
+            long,
+            value_name = "NAME",
+            env = "CLOUDSPEC_ESS_CALLER_HEADER",
+            conflicts_with = "scenario"
+        )]
         trusted_caller_header: Option<String>,
-        /// The file holding the secret the proxy of `--trusted-caller-header` presents on every
-        /// request in the header `Spindle-Proxy-Secret`, compared in time that depends only on
-        /// its length; read once at start, one trailing newline dropped. Required with
-        /// `--trusted-caller-header` and refused without it; a file that cannot be read, is
-        /// empty, or holds anything but visible ASCII exits 1. The startup line names the file,
-        /// never the secret. Only where `run` serves HTTP.
-        #[arg(long, value_name = "FILE", conflicts_with = "scenario")]
-        trusted_caller_secret: Option<PathBuf>,
+        #[command(flatten)]
+        proxy_secret: Box<ProxySecret>,
         /// Verify each request's caller from the signed token it carries, `Authorization: Bearer
         /// <JWT>`, as the TOML mapping `FILE` says: `issuer`, `audience`, `jwks` (the issuer's
         /// key set, `https://`, or `http://` to a loopback host only), `ca_file` (PEM roots for
@@ -525,7 +552,8 @@ pub enum Command {
         /// `401` with `WWW-Authenticate: Bearer` before anything of it is read, and is neither
         /// recorded nor counted; one whose claims map to no caller of the model is refused `403`
         /// `{"refused": "not granted", "actor": null}` and writes nothing. Only
-        /// `/__spindle/live`, `/__spindle/ready` and `/__spindle/seed` answer without a token;
+        /// `/__spindle/live`, `/__spindle/ready` and `/__spindle/seed`, and the aliases `/livez`
+        /// and `/readyz`, answer without a token;
         /// every other route under `/__spindle/` needs a token whose claims map to a caller of
         /// the model, and answers any other `403` the same way, unrecorded. The console routes
         /// are off, and `--console on` exits 2. A role mapped to an actor, or an attribute, the
@@ -540,8 +568,9 @@ pub enum Command {
         /// `run` serves HTTP.
         #[arg(long, value_name = "FILE", conflicts_with = "scenario")]
         caller_token: Option<PathBuf>,
-        /// Record every request the listener answers outside `/__spindle/`, timed from its head
-        /// read to its answer handed back, and answer `GET /__spindle/requests` with a
+        /// Record every request the listener answers outside `/__spindle/`, but the probes'
+        /// aliases `/livez` and `/readyz`, which are neither recorded nor counted, timed from its
+        /// head read to its answer handed back, and answer `GET /__spindle/requests` with a
         /// `spindle-requests/1` log: the totals per class since start (`served`, `refused`,
         /// `not-granted`, `not-served`, `failed`, `unrouted`) and the last records, newest first;
         /// `?class=<class>`, repeatable, keeps only those classes; answer `GET /__spindle/metrics`
@@ -553,9 +582,9 @@ pub enum Command {
         /// log; a `POST /api/reset` keeps every count and the log. Without it every path under
         /// `/__spindle/` answers `404` but `GET /__spindle/seed`, `GET /__spindle/ready` and
         /// `GET /__spindle/live`, which every served run answers (`--seed`, `--drain`); with it or
-        /// without, a binding route under that prefix exits 1 before listening. The listening line
-        /// is the same either way. Only where `run`
-        /// serves HTTP.
+        /// without, a binding route under that prefix, or at `/livez` or `/readyz`, which answer
+        /// as `GET /__spindle/live` and `GET /__spindle/ready`, exits 1 before listening. The
+        /// listening line is the same either way. Only where `run` serves HTTP.
         #[arg(long, conflicts_with = "scenario")]
         observe: bool,
         /// How many request records `--observe` keeps, from 1 to 10000; the oldest is dropped
@@ -649,8 +678,10 @@ pub enum Command {
         /// How many seconds a served run goes on answering, after SIGINT or SIGTERM, the requests
         /// already waiting for it, in arrival order, counted from when the request under way, if
         /// any, has finished; `0` answers none of them. From the signal on, `GET
-        /// /__spindle/ready` answers `503` and every request that arrives outside `/__spindle/` is
-        /// answered `503` at once, the probes there answering as always; the request under way always finishes, and so does one taken within the bound,
+        /// /__spindle/ready` answers `503` and every request that arrives outside `/__spindle/`,
+        /// but the probes' aliases `/livez` and `/readyz`, is answered `503` at once, the probes
+        /// and their aliases answering as always (`/readyz` `503` as `/__spindle/ready`); the
+        /// request under way always finishes, and so does one taken within the bound,
         /// but a `POST /api/reset`, answered `503` with nothing emptied. A bound too large for the
         /// clock sets none: the drain ends once no request is waiting. Each request still waiting
         /// once the bound has passed is answered `503`, then the run exits 130 or 143, within
@@ -670,8 +701,8 @@ pub enum Command {
         /// idle or stalled one holds its place for at most that long. A body that pauses for
         /// longer than 10 s, or takes over 10 s in all, is refused `408`. When the run stops,
         /// each connection still waiting at the cap is taken and its request answered as during
-        /// the drain: `503` outside `/__spindle/`, the probes there as always. Only where `run`
-        /// serves HTTP.
+        /// the drain: `503` outside `/__spindle/` but at the probes' aliases `/livez` and
+        /// `/readyz`, the probes and their aliases as always. Only where `run` serves HTTP.
         #[arg(
             long,
             value_name = "COUNT",
@@ -1029,6 +1060,41 @@ impl std::str::FromStr for Release {
     }
 }
 
+/// The proxy's secret of `run --trusted-caller-header` and the header it arrives in
+/// (`story:run-reads-cloudspec-environment`), flattened into `run` and boxed, so `Command` stays
+/// within the size clippy allows a variant.
+#[derive(Debug, clap::Args)]
+pub struct ProxySecret {
+    /// The file holding the secret the proxy of `--trusted-caller-header` presents on every
+    /// request in its secret header (`--trusted-caller-secret-header`), compared in time that
+    /// depends only on its length; read once at start, one trailing newline dropped. Required
+    /// with `--trusted-caller-header` and refused without it; a file that cannot be read, is
+    /// empty, or holds anything but visible ASCII exits 1. The startup line names the file,
+    /// never the secret. Where not given, the secret is the value of
+    /// `CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN`, checked as the file's text is, and the startup
+    /// line names that variable; the file given wins. Only where `run` serves HTTP.
+    #[arg(long, value_name = "FILE", conflicts_with = "scenario")]
+    pub trusted_caller_secret: Option<PathBuf>,
+    /// The header the proxy of `--trusted-caller-header` presents its secret in,
+    /// `Spindle-Proxy-Secret` where neither this flag nor `CLOUDSPEC_ESS_SECRET_HEADER` is
+    /// given; a request with the secret in another header, `Spindle-Proxy-Secret` included,
+    /// presents none. A name that is no HTTP field name, a header no proxy forwards as it came or
+    /// the listener reads itself (`Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`,
+    /// `Trailer`, `Transfer-Encoding`, `Upgrade`, `Proxy-Authenticate`, `Proxy-Authorization`,
+    /// `Content-Length`, `Content-Type`, `Host`, `Expect`; refused as the caller's header too), or
+    /// the caller's header case aside, exits 1 before listening, naming both flags; a caller
+    /// header spelled
+    /// `Spindle-Proxy-Secret` stays refused whatever this names. Given without
+    /// `--trusted-caller-header`, `run` exits 1. Only where `run` serves HTTP.
+    #[arg(
+        long,
+        value_name = "NAME",
+        env = "CLOUDSPEC_ESS_SECRET_HEADER",
+        conflicts_with = "scenario"
+    )]
+    pub trusted_caller_secret_header: Option<String>,
+}
+
 /// The flags `run` serves TLS with (`story:listener-tls`), flattened into `run` and boxed, so
 /// `Command` stays within the size clippy allows a variant.
 #[derive(Debug, clap::Args)]
@@ -1059,8 +1125,9 @@ pub struct ListenerTls {
     /// Require every client, the proxy in front, to present a certificate one of the PEM CA
     /// certificates in `FILE` signed (mTLS): a client without one, or with one another CA
     /// signed, fails the handshake and gets no answer. This holds on every route,
-    /// `/__spindle/live` and `/__spindle/ready` included: an `httpGet` probe cannot connect, so
-    /// the probes are `tcpSocket` probes on the port. Requires `--tls-cert` and `--tls-key`.
+    /// `/__spindle/live`, `/__spindle/ready`, `/livez` and `/readyz` included: an `httpGet` probe
+    /// cannot connect, so the probes are `tcpSocket` probes on the port. Requires `--tls-cert`
+    /// and `--tls-key`.
     /// Off loopback `--trusted-caller-header` and `--trusted-caller-secret`, or
     /// `--caller-token`, are still required. A file that cannot be read or holds no certificate
     /// exits 2 before listening.
@@ -1231,6 +1298,7 @@ pub struct RunComponent {
             "fixed_caller",
             "trusted_caller_header",
             "trusted_caller_secret",
+            "trusted_caller_secret_header",
             "caller_token",
             "observe",
             "observe_requests",

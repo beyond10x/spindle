@@ -1,0 +1,41 @@
+format: ess/34
+system: probe
+version: v1
+summary: Items, profiles and campaigns that read through a reference stored on the subject, probed by the adversary of the stored-reference read.
+domains:
+  - probe.desk
+components:
+  - component: desk
+    summary: Registers campaigns and creates, puts, reassigns, stamps, peers and removes the items and profiles that name one.
+    owns:
+      domains:
+        - probe.desk
+    accepts:
+      commands:
+        - probe.desk.RegisterCampaign
+        - probe.desk.LaunchCampaign
+        - probe.desk.DeleteCampaign
+        - probe.desk.CreateItem
+        - probe.desk.PutItem
+        - probe.desk.Reassign
+        - probe.desk.Stamp
+        - probe.desk.SetPeer
+        - probe.desk.Peer
+        - probe.desk.CreateProfile
+        - probe.desk.TouchProfile
+        - probe.desk.RekeyProfile
+    publishes:
+      events:
+        - probe.desk.CampaignRegistered
+        - probe.desk.CampaignLaunched
+        - probe.desk.CampaignDeleted
+        - probe.desk.ItemCreated
+        - probe.desk.ItemPut
+        - probe.desk.ItemReassigned
+        - probe.desk.ItemStamped
+        - probe.desk.PeerSet
+        - probe.desk.ItemPeered
+        - probe.desk.ProfileCreated
+        - probe.desk.ProfileTouched
+        - probe.desk.ProfileRekeyed
+    reached_by: in_process
