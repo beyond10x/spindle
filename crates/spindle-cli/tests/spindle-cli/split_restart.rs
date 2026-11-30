@@ -455,10 +455,22 @@ pub(crate) fn sent_but_not_run(
     directory: &Path,
     deadline: Instant,
 ) -> (Vec<Running>, Running, SocketAddr) {
+    sent_but_not_run_holding(split, directory, deadline, || None::<()>)
+}
+
+/// [`sent_but_not_run`], with `hold` called once desk reads ready, before the `FileReport` is
+/// sent: what it answers is held until [`HELD`] after desk's restart began, then dropped.
+pub(crate) fn sent_but_not_run_holding<H: Send + 'static>(
+    split: &Split<'_>,
+    directory: &Path,
+    deadline: Instant,
+    hold: impl FnOnce() -> Option<H>,
+) -> (Vec<Running>, Running, SocketAddr) {
     let (socket, frames) = collector(directory, deadline);
     let (mut archive, address) = split.archive(deadline);
     let ingress = free_ingress();
     let mut desk = split.desk(address, ingress, Some(&socket), deadline);
+    let held = hold();
     archive.signal(rustix::process::Signal::STOP);
     let _unanswered = file(ingress, "r-1");
     loop {
@@ -480,9 +492,19 @@ pub(crate) fn sent_but_not_run(
     assert_eq!(archive.ran(KEEP_COPY), 0, "the stopped archive ran nothing");
     let (restarted, address) = split.archive(deadline);
     let ingress = free_ingress();
+    if let Some(held) = held {
+        std::thread::spawn(move || {
+            std::thread::sleep(HELD);
+            drop(held);
+        });
+    }
     let desk = split.desk(address, ingress, None, deadline);
     (vec![archive, restarted], desk, ingress)
 }
+
+/// How long [`sent_but_not_run_holding`] holds what its `hold` answered once desk's restart
+/// began: longer than a restarted desk takes to read its log.
+const HELD: Duration = Duration::from_secs(1);
 
 /// `desk` and `archive` with a state directory each, on `laptop-processes.toml`.
 fn kept<'a>(desk: &'a Path, archive: &'a Path) -> Split<'a> {
