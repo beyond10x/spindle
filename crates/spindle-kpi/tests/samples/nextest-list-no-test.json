@@ -1,0 +1,17 @@
+{
+  "test-count": 0,
+  "rust-suites": {
+    "spindle-kpi": {
+      "package-name": "spindle-kpi",
+      "binary-id": "spindle-kpi",
+      "binary-name": "spindle_kpi",
+      "package-id": "path+file:///work/spindle/crates/spindle-kpi#0.43.0",
+      "kind": "lib",
+      "binary-path": "/work/spindle/target/debug/deps/spindle_kpi-0000000000000001",
+      "build-platform": "target",
+      "cwd": "/work/spindle/crates/spindle-kpi",
+      "status": "listed",
+      "testcases": {}
+    }
+  }
+}
