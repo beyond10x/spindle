@@ -24,7 +24,7 @@ scope:
   path: kpi/baseline/ci.json
 - confidence: inferred
   path: scripts/gate-scripts.adversary-test.sh
-revision: 7
+revision: 8
 ---
 # Each required job holds its own wall time against the baseline in its last step
 
@@ -107,13 +107,13 @@ Build documentation 408 / 343 / 557 s. Nothing holds a job time today; the job t
   source and no generated output, and of `ess/` only its own catalogue `ess/kpi/ci.json`, whose
   bands `kpi:seed` sets. A figure id it finds it needs beyond those three is added to
   `ess/domains/kpi-ci.yaml` and `ess/kpi/ci.json` with a regeneration, and to the table of
-  `scripts/kpi-catalogue.adversary-test.sh`, whose count check (`[ "$n" -eq 35 ]`, line 89) and
-  per-lane enum comparison (lines 95-99) move with it; the report states it as a departure.
+  `scripts/kpi-catalogue.adversary-test.sh`, whose count check (`[ "$n" -eq 37 ]`, line 91) and
+  per-lane enum comparison (lines 97-101) move with it; the report states it as a departure.
 - D9 (round 3, coordinator's decision; `story:kpi-test-figures` D9): `check:kpi-catalogue-adversary`
   in `task check` compares `ess/kpi/ci.json` with the table in
-  `scripts/kpi-catalogue.adversary-test.sh` (compared at line 102), which pins the three figures as
-  `p20`, `empty` and `p37` (lines 60-62). In the same change as the seed, this story edits lines
-  60-62 to the tolerances `kpi:seed` wrote (`ci.macos.wall_ms` goes from `empty` to a percent).
+  `scripts/kpi-catalogue.adversary-test.sh` (compared at line 104), which pins the three figures as
+  `p20`, `empty` and `p37` (lines 62-64). In the same change as the seed, this story edits lines
+  62-64 to the tolerances `kpi:seed` wrote (`ci.macos.wall_ms` goes from `empty` to a percent).
   It lands last of the lane stories (`depends_on` on test, build, docs), so the table's other
   lanes are already final when it edits these lines.
 
@@ -131,7 +131,7 @@ The Gate, macOS and Build documentation jobs each hold their own wall time in th
   holds; each last step holds the lane (no "not held" line for `ci`).
 - On the pull request, each job log shows its wall figure compared and passing; the report names
   the three values beside the inventory medians and lists the runs each was seeded from.
-- After the seed, lines 60-62 of the table in `scripts/kpi-catalogue.adversary-test.sh` carry the
+- After the seed, lines 62-64 of the table in `scripts/kpi-catalogue.adversary-test.sh` carry the
   tolerances `ess/kpi/ci.json` holds and `task check:kpi-catalogue-adversary` passes.
 - `task check` passes and does not compare lane `ci`; its test step stays within 120 s.
 
@@ -142,7 +142,7 @@ Lines read at 49631a56b. Every line is **cited** or **inferred**.
 - `.github/workflows/ci.yml`: Gate steps `:24-136`, macOS steps `:236-298` — cited
 - `.github/workflows/pages.yml`: steps `:21-62` — cited
 - `scripts/gate-scripts.adversary-test.sh` (the workflow case) — inferred
-- `scripts/kpi-catalogue.adversary-test.sh` lines 60-62, the ci lane's tolerances (D9), after the
+- `scripts/kpi-catalogue.adversary-test.sh` lines 62-64, the ci lane's tolerances (D9), after the
   test, build and docs stories edit their lines (`depends_on`) — cited
 - `kpi/baseline/ci.json` (new); `ess/kpi/ci.json`, the bands (D8) — cited
 - `CHANGELOG.md` one line, not a scope entry — inferred
