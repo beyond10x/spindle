@@ -64,11 +64,45 @@ fn measure_nextest_list_refuses_a_list_with_no_test() {
     tree.kpi(&args("none.json"), &[]).refused().says("no test");
     tree.write(
         "no-match.json",
-        r#"{ "rust-suites": { "b": { "testcases": { "t": { "ignored": false } } } } }"#,
+        r#"{ "rust-suites": { "b": { "status": "listed", "testcases": { "t": { "ignored": false } } } } }"#,
     );
     tree.kpi(&args("no-match.json"), &[])
         .refused()
         .says("filter-match");
+    // Every test the list names is counted as run or as skipped, or the list is refused.
+    let case = |reason: &str| {
+        format!(
+            r#"{{ "rust-suites": {{ "b": {{ "status": "listed", "testcases": {{
+                "a": {{ "ignored": false, "filter-match": {{ "status": "matches" }} }},
+                "t": {{ "ignored": false, "filter-match": {{ "status": "mismatch"{reason} }} }} }} }} }} }}"#
+        )
+    };
+    for (file, reason, says) in [
+        ("partition.json", r#", "reason": "partition""#, "partition"),
+        (
+            "expression.json",
+            r#", "reason": "expression""#,
+            "expression",
+        ),
+        ("no-reason.json", "", "no reason"),
+    ] {
+        tree.write(file, &case(reason));
+        tree.kpi(&args(file), &[]).refused().says(says);
+    }
+    tree.write(
+        "no-status.json",
+        r#"{ "rust-suites": { "b::b": { "testcases": { "t": { "ignored": false, "filter-match": { "status": "matches" } } } } } }"#,
+    );
+    tree.kpi(&args("no-status.json"), &[])
+        .refused()
+        .says("b::b has no status");
+    tree.write(
+        "no-testcases.json",
+        r#"{ "rust-suites": { "b::b": { "status": "listed" } } }"#,
+    );
+    tree.kpi(&args("no-testcases.json"), &[])
+        .refused()
+        .says("testcases");
     tree.write("not-json.json", "not json\n");
     tree.kpi(&args("not-json.json"), &[]).refused();
     tree.kpi(&args("absent.json"), &[]).refused();
@@ -92,7 +126,7 @@ fn measure_junit_records_the_slowest_test_and_its_time() {
     // A self-closing case in single quotes; a time past milliseconds is rounded half up.
     tree.write(
         "round.xml",
-        "<testsuites><testsuite name='s'><testcase name='a' classname='b' time='2.9995'/></testsuite></testsuites>\n",
+        "<testsuites tests='1'><testsuite name='s'><testcase name='a' classname='b' time='2.9995'/></testsuite></testsuites>\n",
     );
     tree.kpi(
         &["measure", "junit", "round.xml", "--slowest", "t.slowest"],
@@ -120,5 +154,39 @@ fn measure_junit_refuses_a_report_with_no_test() {
     );
     tree.kpi(&args("bad-time.xml"), &[]).refused().says("1e3");
     tree.kpi(&args("absent.xml"), &[]).refused();
+    // A report that is not whole: no header, no tests count, a count the cases do not reach, or no
+    // closing tag after the last case.
+    let case =
+        "<testsuite name=\"s\"><testcase name=\"a\" classname=\"b\" time=\"0.100\"/></testsuite>";
+    for (file, text, says) in [
+        (
+            "no-header.xml",
+            format!("{case}\n"),
+            "no <testsuites> start tag",
+        ),
+        (
+            "no-count.xml",
+            format!("<testsuites>{case}</testsuites>\n"),
+            "no tests count",
+        ),
+        (
+            "short.xml",
+            format!("<testsuites tests=\"2\">{case}</testsuites>\n"),
+            "counts 2 tests and 1 test cases",
+        ),
+        (
+            "open.xml",
+            format!("<testsuites tests=\"1\">{case}\n"),
+            "cut short",
+        ),
+        (
+            "case-after-close.xml",
+            format!("<testsuites tests=\"1\"></testsuites>{case}\n"),
+            "cut short",
+        ),
+    ] {
+        tree.write(file, &text);
+        tree.kpi(&args(file), &[]).refused().says(says);
+    }
     assert_eq!(value(&tree, "t.slowest"), None);
 }

@@ -248,16 +248,17 @@ pub fn seed(paths: &Paths, seed: &Seed) -> Result<Vec<String>> {
     let old = existing.as_ref().and_then(|b| entry(b, id));
     let mut needs = Vec::new();
     let mut keep_decision = EssPresence::Absent;
+    // The band is held against the catalogue's own, whether or not the baseline has an entry yet.
+    if had_percent && percent > old_percent {
+        needs.push(format!(
+            "the band {percent} % is wider than the catalogue's {old_percent} %"
+        ));
+    }
     if let Some(old) = old {
         let old_value = integer(&old.value, id)?;
         if worse_by(median, old_value, &kpi.better) > 0 {
             needs.push(format!(
                 "the median {median} is worse than the baseline {old_value}"
-            ));
-        }
-        if had_percent && percent > old_percent {
-            needs.push(format!(
-                "the band {percent} % is wider than {old_percent} %"
             ));
         }
         if old_value == median {

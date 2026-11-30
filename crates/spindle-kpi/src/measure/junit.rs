@@ -3,7 +3,7 @@
 //! dependency. Text, comments and CDATA sections are skipped, so an escaped `&lt;testcase` in a
 //! test's output is no test case.
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 
 /// One test case of a report.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,11 +24,14 @@ pub struct Slowest {
 }
 
 /// Reads every test case of a report and answers the slowest, the first of equal times. Refuses a
-/// report that names no test case and a case without a `time` of decimal seconds.
+/// report that names no test case, a case without a `time` of decimal seconds, and a report that
+/// is not whole: one with no `<testsuites>` start tag holding a `tests` count, one not closed by
+/// `</testsuites>`, and one whose cases read differ in number from its `tests` count.
 pub fn slowest(text: &str, what: &str) -> Result<Slowest> {
+    let report = tags(text, what)?;
     let mut slowest: Option<Case> = None;
     let mut cases = 0;
-    for tag in testcases(text, what)? {
+    for tag in &report.cases {
         let attribute = |key: &str| attribute(tag, key, what);
         let name = attribute("name")?.unwrap_or_default();
         let classname = attribute("classname")?.unwrap_or_default();
@@ -50,12 +53,37 @@ pub fn slowest(text: &str, what: &str) -> Result<Slowest> {
         }
     }
     let case = slowest.ok_or_else(|| anyhow!("{what} names no test"))?;
+    let header = report
+        .header
+        .ok_or_else(|| anyhow!("{what} has no <testsuites> start tag: no nextest JUnit report"))?;
+    let tests = attribute(header, "tests", what)?
+        .ok_or_else(|| anyhow!("{what}: <testsuites> has no tests count"))?;
+    let tests: usize = tests
+        .parse()
+        .map_err(|_| anyhow!("{what}: <testsuites> has the tests count {tests:?}, no integer"))?;
+    if !report.closed {
+        bail!("{what} does not close with </testsuites> after its last test case: cut short");
+    }
+    if tests != cases {
+        bail!("{what}: <testsuites> counts {tests} tests and {cases} test cases are read");
+    }
     Ok(Slowest { case, cases })
 }
 
-/// The attribute text of each `<testcase ...>` start tag, in order.
-fn testcases<'a>(text: &'a str, what: &str) -> Result<Vec<&'a str>> {
-    let mut tags = Vec::new();
+/// The start tags of a report: the first `<testsuites ...>`, each `<testcase ...>` as its
+/// attribute text, and whether a `</testsuites>` follows the last test case.
+struct Tags<'a> {
+    header: Option<&'a str>,
+    cases: Vec<&'a str>,
+    closed: bool,
+}
+
+fn tags<'a>(text: &'a str, what: &str) -> Result<Tags<'a>> {
+    let mut tags = Tags {
+        header: None,
+        cases: Vec::new(),
+        closed: false,
+    };
     let mut rest = text;
     while let Some(at) = rest.find('<') {
         rest = &rest[at..];
@@ -74,13 +102,23 @@ fn testcases<'a>(text: &'a str, what: &str) -> Result<Vec<&'a str>> {
         }
         let close = tag_end(rest).ok_or_else(|| anyhow!("{what}: a tag that does not close"))?;
         let tag = &rest[1..close];
-        if let Some(attributes) = tag.strip_prefix("testcase")
-            && attributes
-                .chars()
-                .next()
-                .is_none_or(|c| c.is_whitespace() || c == '/')
-        {
-            tags.push(attributes.trim_end_matches('/'));
+        let named = |name: &str| {
+            tag.strip_prefix(name).filter(|after| {
+                after
+                    .chars()
+                    .next()
+                    .is_none_or(|c| c.is_whitespace() || c == '/')
+            })
+        };
+        if let Some(attributes) = named("testcase") {
+            tags.cases.push(attributes.trim_end_matches('/'));
+            tags.closed = false;
+        } else if let Some(attributes) = named("testsuites") {
+            if tags.header.is_none() {
+                tags.header = Some(attributes.trim_end_matches('/'));
+            }
+        } else if named("/testsuites").is_some() {
+            tags.closed = true;
         }
         rest = &rest[close + 1..];
     }
@@ -110,7 +148,7 @@ fn attribute(attributes: &str, key: &str, what: &str) -> Result<Option<String>> 
             return Ok(None);
         }
         let eq = rest.find('=').ok_or_else(|| {
-            anyhow!("{what}: an attribute without a value in <testcase{attributes}>")
+            anyhow!("{what}: an attribute without a value in the start tag {attributes:?}")
         })?;
         let name = rest[..eq].trim();
         let after = rest[eq + 1..].trim_start();
