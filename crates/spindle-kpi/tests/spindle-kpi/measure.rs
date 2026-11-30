@@ -1,6 +1,7 @@
 //! `spindle-kpi measure nextest-list` and `measure junit` (story:kpi-test-figures): the counts of
-//! a `cargo nextest list --message-format json` and the slowest test of a nextest JUnit report,
-//! each recorded through `record`, on the committed samples under `tests/samples/`.
+//! a `cargo nextest list --message-format json` and the slowest test of a nextest JUnit report;
+//! `measure lock` (story:kpi-build-figures): the packages of a `Cargo.lock` and the names it holds
+//! more than once. Each recorded through `record`, on the committed samples under `tests/samples/`.
 
 use crate::support::Tree;
 
@@ -8,12 +9,88 @@ const LIST: &str = include_str!("../samples/nextest-list.json");
 const LIST_NO_TEST: &str = include_str!("../samples/nextest-list-no-test.json");
 const JUNIT: &str = include_str!("../samples/junit.xml");
 const JUNIT_NO_TEST: &str = include_str!("../samples/junit-no-test.xml");
+const LOCK: &str = include_str!("../samples/lock.toml");
+const LOCK_MALFORMED: &str = include_str!("../samples/lock-malformed.toml");
 
 fn tree(name: &str) -> Tree {
     let tree = Tree::new(name);
     tree.lane("test", &["t.tests", "t.skipped", "t.slowest"]);
+    tree.lane("build", &["b.packages", "b.duplicates"]);
     tree.commit("lane");
     tree
+}
+
+fn lock_args(file: &str) -> [&str; 7] {
+    [
+        "measure",
+        "lock",
+        file,
+        "--packages",
+        "b.packages",
+        "--duplicates",
+        "b.duplicates",
+    ]
+}
+
+#[test]
+fn measure_lock_records_the_packages_and_the_names_held_more_than_once() {
+    let tree = tree("measure-lock");
+    tree.write("Cargo.lock", LOCK);
+    // Seven entries; beta has two versions and gamma three, and each counts once.
+    tree.kpi(&lock_args("Cargo.lock"), &[]).ok().says(
+        "7 packages, 2 names listed more than once (another version or another source): beta gamma",
+    );
+    assert_eq!(value(&tree, "b.packages"), Some(7));
+    assert_eq!(value(&tree, "b.duplicates"), Some(2));
+
+    // One version of each name: no duplicate, and the count is recorded as 0, not left out.
+    tree.write(
+        "single.lock",
+        "version = 4\n\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\n\n[[package]]\nname = \"b\"\nversion = \"1.0.0\"\n",
+    );
+    tree.kpi(&lock_args("single.lock"), &[])
+        .ok()
+        .says("2 packages, 0 names listed more than once (another version or another source)");
+    assert_eq!(value(&tree, "b.packages"), Some(2));
+    assert_eq!(value(&tree, "b.duplicates"), Some(0));
+}
+
+#[test]
+fn measure_lock_refuses_a_lock_it_cannot_count() {
+    let tree = tree("measure-lock-refused");
+    tree.write("malformed.lock", LOCK_MALFORMED);
+    tree.kpi(&lock_args("malformed.lock"), &[])
+        .refused()
+        .says("malformed.lock is not TOML");
+    for (file, text, says) in [
+        ("empty.lock", "version = 4\n", "no [[package]]"),
+        (
+            "table.lock",
+            "version = 4\n[package]\nname = \"a\"\nversion = \"1.0.0\"\n",
+            "no [[package]]",
+        ),
+        (
+            "no-name.lock",
+            "version = 4\n[[package]]\nversion = \"1.0.0\"\n",
+            "package 1 has no name",
+        ),
+        (
+            "no-version.lock",
+            "version = 4\n[[package]]\nname = \"a\"\n",
+            "package 1 (a) has no version",
+        ),
+        (
+            "twice.lock",
+            "version = 4\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\n",
+            "a 1.0.0 is listed twice",
+        ),
+    ] {
+        tree.write(file, text);
+        tree.kpi(&lock_args(file), &[]).refused().says(says);
+    }
+    tree.kpi(&lock_args("absent.lock"), &[]).refused();
+    assert_eq!(value(&tree, "b.packages"), None);
+    assert_eq!(value(&tree, "b.duplicates"), None);
 }
 
 fn value(tree: &Tree, id: &str) -> Option<i64> {

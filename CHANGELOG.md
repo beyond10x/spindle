@@ -6,6 +6,25 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- `task check:kpi` holds the build figures against `kpi/baseline/build.json`: the time of the
+  Gate's test build, timed without a bound into a file of its own and compared on CI within the
+  band seeded from 20 `main` runs, and the packages of `Cargo.lock` and the names it lists more
+  than once (another version or another source), exactly (a dependency that adds a package or a
+  second version fails the Gate). `scripts/within.sh none` times and records a command without a
+  bound; `spindle-kpi measure lock` reads the lock, and `task kpi:measure:build` runs it in
+  `task check` (`story:kpi-build-figures`).
+
+- Build documentation holds two of its step times against `kpi/baseline/docs.json`: the
+  generated-page check and the docs build (`npm ci` and `npm run build`, now under a bound of 180 s
+  and a step timeout of 4 minutes) are timed by `scripts/within.sh`, recorded, and compared by
+  `spindle-kpi check --job docs --lane docs` after the provenance step. A new untimed step "Build
+  the page generator" compiles `spindle-docs` first, so the page check (now under a bound of 60 s)
+  times generation alone and a cold cache cannot fail it. The bands are seeded from the 15 warm runs
+  since the cache landed (generation in milliseconds, read from their logs) and from the 44 runs of
+  the build since 2026-11-29, each widened by one second (`story:kpi-docs-figures`).
+
 ## [0.45.0] - 2026-11-30
 
 ### Added

@@ -56,7 +56,7 @@ test test.workspace.skipped gate count lower exact 0
 test test.workspace.step_ms gate ms lower sampled p27
 test test.workspace.slowest_ms gate ms lower sampled p74
 test test.postgres.run_ms postgres ms lower sampled p23
-build build.gate.test_build_ms gate ms lower sampled p45
+build build.gate.test_build_ms gate ms lower sampled p39
 build build.lock.packages gate count lower exact 0
 build build.lock.duplicates gate count lower exact 0
 ci ci.gate.wall_ms gate ms lower sampled p20
@@ -71,8 +71,8 @@ artefact artefact.release.ui.dist_bytes release bytes lower exact p1
 artefact artefact.release.ui.panel_bytes release bytes lower exact p1
 artefact artefact.release.image.linux-amd64.bytes release-image bytes lower exact p1
 artefact artefact.release.image.linux-arm64.bytes release-image bytes lower exact p1
-docs docs.page_check_ms docs ms lower sampled empty
-docs docs.build_ms docs ms lower sampled empty
+docs docs.page_check_ms docs ms lower sampled p1669
+docs docs.build_ms docs ms lower sampled p175
 EOF
 
 # The catalogue of a lane as table lines, the tolerance normalised as in the table.
