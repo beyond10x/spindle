@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-11-30
+
 ### Added
 
 - `spindle-kpi` (`crates/spindle-kpi`) records every key-figure measurement and holds it against

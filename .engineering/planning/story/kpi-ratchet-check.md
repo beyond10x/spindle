@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:kpi-ratchet-check
 kind: story
-status: active
+status: implemented
 title: task check:kpi holds every measured figure against the committed baseline
 relations:
 - decomposes: epic:kpi-ratchet
@@ -22,10 +22,11 @@ scope:
   path: Taskfile.yml
 - confidence: inferred
   path: crates/spindle-kpi
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T19:52:04Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-29T19:52:04Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":8}}}
+- {from: "active", to: "implemented", at: "2026-11-30T01:33:23Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":2,"review_outcome":9}}}
 ---
 # task check:kpi holds every measured figure against the committed baseline
 
