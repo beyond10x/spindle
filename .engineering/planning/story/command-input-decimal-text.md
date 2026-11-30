@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:command-input-decimal-text
 kind: story
-status: active
+status: implemented
 title: A Decimal is read and written on the wire as the decimal string ESS publishes
 tags:
 - from-finding
@@ -72,10 +72,11 @@ scope:
   path: website/docs/reference/cli.md
 - confidence: cited
   path: website/docs/status.md
-revision: 17
+revision: 18
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T20:40:20Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"review_outcome":10}}}
 - {from: "proposed", to: "active", at: "2026-11-29T20:40:21Z", actor: "human:operator", revision: 15, decided_on: {"recorded":{"review_outcome":10}}}
+- {from: "active", to: "implemented", at: "2026-11-30T03:59:31Z", actor: "human:operator", revision: 18, decided_on: {"recorded":{"test_result":2,"review_outcome":11}}}
 ---
 # A Decimal is read and written on the wire as the decimal string ESS publishes
 

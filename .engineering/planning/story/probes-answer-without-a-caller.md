@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:probes-answer-without-a-caller
 kind: story
-status: active
+status: implemented
 title: The liveness and readiness routes answer a probe that carries no caller
 relations:
 - serves: vision:spindle
@@ -55,10 +55,11 @@ scope:
   path: website/docs/reference/cli.md
 - confidence: inferred
   path: website/docs/status.md
-revision: 23
+revision: 24
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T20:40:19Z", actor: "human:operator", revision: 20, decided_on: {"recorded":{"review_outcome":10}}}
 - {from: "proposed", to: "active", at: "2026-11-29T20:40:19Z", actor: "human:operator", revision: 21, decided_on: {"recorded":{"review_outcome":10}}}
+- {from: "active", to: "implemented", at: "2026-11-30T03:59:27Z", actor: "human:operator", revision: 24, decided_on: {"recorded":{"test_result":2,"review_outcome":11}}}
 ---
 # The liveness and readiness routes answer a probe that carries no caller
 

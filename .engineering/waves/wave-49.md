@@ -1,6 +1,6 @@
 # Wave 49
 
-**In progress.** Planned by the coordinator on 2026-11-29 for a consumer that runs spindle on
+**Delivered.** Planned by the coordinator on 2026-11-29 for a consumer that runs spindle on
 Kubernetes behind a generated deployment and calls it from an ESS-generated client. Each story is
 one gap that consumer named, checked against the code at 8e674418b. The repository's rule orders a
 wave for a waiting consumer by that consumer's gaps.

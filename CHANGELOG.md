@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-11-30
+
 ### Added
 
 - A value source that reads a field or the state of a row through a reference stored on the

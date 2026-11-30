@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:value-source-through-a-stored-reference
 kind: story
-status: active
+status: implemented
 title: A value source reads through a reference stored on the subject row
 relations:
 - serves: vision:spindle
@@ -33,10 +33,11 @@ scope:
   path: website/data/status.json
 - confidence: cited
   path: website/docs/status.md
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T20:40:20Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":10}}}
 - {from: "proposed", to: "active", at: "2026-11-29T20:40:20Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":10}}}
+- {from: "active", to: "implemented", at: "2026-11-30T03:59:29Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":2,"review_outcome":11}}}
 ---
 # A value source reads through a reference stored on the subject row
 
