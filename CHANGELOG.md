@@ -6,17 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
-## [0.42.0] - 2026-11-30
-
 ### Added
 
-- `spindle-kpi` (`crates/spindle-kpi`) records every key-figure measurement and holds it against
-  the committed baseline: `record` writes `target/kpi/measured/<id>.json` with its commit and CI
-  run; `task check` removes that directory first and runs `task check:kpi` last, which fails on a
-  figure worse than its band, an improvement not taken into the baseline, a missing or stale
-  measurement, a baseline worse than on the compared revision without `authorized_by`, and a lane
-  whose enum, catalogue and baseline disagree; `task kpi:take` and `task kpi:seed` write the
-  baseline. No lane has a baseline yet, so the check holds nothing today.
 - A value source that reads a field or the state of a row through a reference stored on the
   subject (`{related: {via: <field>, field: …}}`, such as the caller of the campaign an item's
   `campaign_id` names) runs in `run` and `conform` in `sets:` and event payloads, as ESS's
@@ -29,28 +20,6 @@ are Spindle's releases.
 
 ### Changed
 
-- `run --component` answers a component's external causes as a served `run` answers them: a cause
-  the environment binds to an `[http.<name>]` call is asked of that call, and `--decisions`,
-  `--answer-default` and the environment's `[decisions]` table answer the others; before, it
-  refused every external cause and clap refused both flags beside `--component`. Only the calls
-  the component's own causes are bound to are checked and their secrets read. A cause nothing
-  answers exits 1 before listening, with the host's message, "this host answers no external
-  cause". `play --component` still refuses every external cause and a `[decisions]` table. The
-  `run` help says that a call blocks the component for up to its `timeout_ms`, at most 30 s, while
-  a peer waits at most 10 s for what its command led to there, and that a view read waits behind
-  a call too. On SIGINT or SIGTERM a call under way is given up, its command failing as
-  undecided, and the process exits 130 or 143 within the launcher's 5 s grace instead of after
-  the call. `Host::component_deciding` opens a
-  component with a decider (`story:run-component-answers-external-causes`).
-- `deploy` launches each placed instance as `b10x-spindle run <spec> --environment <file>`, its
-  component in `SPINDLE_COMPONENT`, instead of `play`, so a placement of any specification runs
-  under `run --component`: its periodic bindings start from the instance's `host_context_<field>`
-  settings and a request waits until every link is up. An instance answers only the external
-  causes the environment binds to an `[http.<name>]` call. A deployed rally no longer opens or
-  plays a match: `examples/placements/rally-processes.toml` gives `rally-table-0` the setting
-  `host_context_match_id = "rally"`, and its tick, once a second, is refused `no-such-match` until
-  a `rally.table.OpenMatch` reaches the table's ingress, so the observe page's board stays empty
-  (`story:deploy-launches-any-model`).
 - **Breaking:** a served `run` answers `GET /__spindle/live` and `GET /__spindle/ready` without a
   caller in every caller mode, `--trusted-caller-header` included: without the proxy's secret,
   off loopback too, so a Kubernetes `httpGet` probe works behind the trusted proxy instead of
@@ -110,12 +79,6 @@ are Spindle's releases.
 
 ### Fixed
 
-- A leader on PostgreSQL with `database_lease` renews its leases a fifth of the lease after the
-  take that won them began, at once where the take took longer, as on a busy server or behind a
-  row lock. Before, the first renewal came a fifth of the lease after the takes ended, so a run
-  whose takes and store opening took two thirds of the lease began serving with its first
-  component's lease not known still held: its egress printed "cannot read the store" and posted
-  nothing until that renewal landed, and a request waited for it.
 - The test step of `task check` (`check:the_tests_pass_within_the_budget`) runs the default
   profile's 8 test threads wherever it runs, and so ends within its 120 s on a busy build node.
   slot gives a job on a build node `NEXTEST_TEST_THREADS` equal to the node's free cores when the
@@ -136,6 +99,52 @@ are Spindle's releases.
   it opens a connection. The seeded adversary case failed this way now and then on a loaded
   machine; `adversary::a_chain_of_reopens_each_after_an_unflushed_write_keeps_every_write` reopens
   after each of 100 unflushed writes.
+
+## [0.42.0] - 2026-11-30
+
+### Added
+
+- `spindle-kpi` (`crates/spindle-kpi`) records every key-figure measurement and holds it against
+  the committed baseline: `record` writes `target/kpi/measured/<id>.json` with its commit and CI
+  run; `task check` removes that directory first and runs `task check:kpi` last, which fails on a
+  figure worse than its band, an improvement not taken into the baseline, a missing or stale
+  measurement, a baseline worse than on the compared revision without `authorized_by`, and a lane
+  whose enum, catalogue and baseline disagree; `task kpi:take` and `task kpi:seed` write the
+  baseline. No lane has a baseline yet, so the check holds nothing today.
+
+### Changed
+
+- `run --component` answers a component's external causes as a served `run` answers them: a cause
+  the environment binds to an `[http.<name>]` call is asked of that call, and `--decisions`,
+  `--answer-default` and the environment's `[decisions]` table answer the others; before, it
+  refused every external cause and clap refused both flags beside `--component`. Only the calls
+  the component's own causes are bound to are checked and their secrets read. A cause nothing
+  answers exits 1 before listening, with the host's message, "this host answers no external
+  cause". `play --component` still refuses every external cause and a `[decisions]` table. The
+  `run` help says that a call blocks the component for up to its `timeout_ms`, at most 30 s, while
+  a peer waits at most 10 s for what its command led to there, and that a view read waits behind
+  a call too. On SIGINT or SIGTERM a call under way is given up, its command failing as
+  undecided, and the process exits 130 or 143 within the launcher's 5 s grace instead of after
+  the call. `Host::component_deciding` opens a
+  component with a decider (`story:run-component-answers-external-causes`).
+- `deploy` launches each placed instance as `b10x-spindle run <spec> --environment <file>`, its
+  component in `SPINDLE_COMPONENT`, instead of `play`, so a placement of any specification runs
+  under `run --component`: its periodic bindings start from the instance's `host_context_<field>`
+  settings and a request waits until every link is up. An instance answers only the external
+  causes the environment binds to an `[http.<name>]` call. A deployed rally no longer opens or
+  plays a match: `examples/placements/rally-processes.toml` gives `rally-table-0` the setting
+  `host_context_match_id = "rally"`, and its tick, once a second, is refused `no-such-match` until
+  a `rally.table.OpenMatch` reaches the table's ingress, so the observe page's board stays empty
+  (`story:deploy-launches-any-model`).
+
+### Fixed
+
+- A leader on PostgreSQL with `database_lease` renews its leases a fifth of the lease after the
+  take that won them began, at once where the take took longer, as on a busy server or behind a
+  row lock. Before, the first renewal came a fifth of the lease after the takes ended, so a run
+  whose takes and store opening took two thirds of the lease began serving with its first
+  component's lease not known still held: its egress printed "cannot read the store" and posted
+  nothing until that renewal landed, and a request waited for it.
 
 ## [0.41.0] - 2026-11-29
 
