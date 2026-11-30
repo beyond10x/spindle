@@ -1,0 +1,19 @@
+format: ess/34
+system: org
+version: v1
+summary: Items a desk keeps, each of a kind and some of a session, read by views whose filters compare the session with an optional parameter.
+domains:
+  - org.desk
+components:
+  - component: desk
+    summary: Adds items for callers outside the process and answers their views.
+    owns:
+      domains:
+        - org.desk
+    accepts:
+      commands:
+        - org.desk.AddItem
+    publishes:
+      events:
+        - org.desk.ItemAdded
+    reached_by: network

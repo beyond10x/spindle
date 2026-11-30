@@ -45,6 +45,20 @@ are Spindle's releases.
   identity updates or removes the moved row. The removal and the creation commit in one write
   group, so a row created under the new identity in between refuses the command with the store's
   conflict and writes nothing (`story:an-update-that-writes-the-identity-moves-the-row`).
+- A view read that leaves out an `Optional` parameter its filter compares with
+  (`session_id == param.session_id`, no `session_id` sent) is refused `400` where every row the
+  read leaves undecided is so only without it (sending it decides the row), whatever order the
+  rows come in, as a refusal of the read's parameters (`HostError::Parameters` from
+  `Host::list_with`), on the memory, SQLite and PostgreSQL stores. The refusal names the parameter
+  and the two guarded forms of the filter: `{all: [defined(param.session_id), …]}` answers no rows
+  without it, `{any: [{not: defined(param.session_id)}, …]}` every row. Before, the read was
+  answered `501`, "not implemented". ESS's interpreter refuses the read too, so conformance is
+  unchanged; only the HTTP status departs from the `501` it maps every unknown filter to. A row
+  the filter decides without the parameter is answered, a source without rows answers `200` with
+  none, a parameter only `contains`, `starts_with` or `ends_with` reads is neither named nor
+  guarded, and a filter unknown for another cause on any row (an `Optional` field the row does
+  not hold, a quantifier over one) stays `501`. `Host::view`, which reads one row and carries no
+  parameter, names only the guarded forms (`story:view-filter-on-an-omitted-parameter`).
 
 ## [0.43.0] - 2026-11-30
 

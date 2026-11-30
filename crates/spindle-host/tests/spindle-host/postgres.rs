@@ -243,6 +243,76 @@ fn text_filters_agree_with_the_interpreter() {
     crate::text_filters::agree_on("postgres", Box::new(store));
 }
 
+/// `story:view-filter-on-an-omitted-parameter` on PostgreSQL
+/// ([`crate::omitted_parameter::holds_on`]): a filter compared with an `Optional` parameter the
+/// read left out is refused as a refusal of the read's parameters, naming the two guarded forms,
+/// and every other read of the fixture answers what ESS's interpreter answers. Each host keeps
+/// `desk` in a store of its own.
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn an_omitted_parameter_is_refused_as_a_parameter() {
+    let url = std::env::var("SPINDLE_TEST_DATABASE_URL")
+        .expect("SPINDLE_TEST_DATABASE_URL names a loopback PostgreSQL (task check:postgres)");
+    let database = Database::new(url);
+    crate::omitted_parameter::holds_on("postgres", &|| {
+        let component = fresh();
+        Box::new(
+            PostgresStore::open(&database, &component, 1)
+                .unwrap_or_else(|error| panic!("the store of {component} opens: {error}")),
+        )
+    });
+}
+
+/// [`crate::omitted_parameter::class_does_not_follow_row_order`] on PostgreSQL: a read refused
+/// as unsupported or for its parameters is so whichever identity a row of each cause has.
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn the_refusal_class_of_an_omitted_parameter_does_not_follow_row_order() {
+    let url = std::env::var("SPINDLE_TEST_DATABASE_URL")
+        .expect("SPINDLE_TEST_DATABASE_URL names a loopback PostgreSQL (task check:postgres)");
+    let database = Database::new(url);
+    crate::omitted_parameter::class_does_not_follow_row_order("postgres", &|| {
+        let component = fresh();
+        Box::new(
+            PostgresStore::open(&database, &component, 1)
+                .unwrap_or_else(|error| panic!("the store of {component} opens: {error}")),
+        )
+    });
+}
+
+/// Adversary, wave 51 U1, on PostgreSQL: `case` of [`crate::adversary_w51_u1`], each host
+/// keeping `desk` in a store of its own.
+fn adversary_w51_u1_on(case: fn(&str, &dyn Fn() -> Box<dyn Store>)) {
+    let url = std::env::var("SPINDLE_TEST_DATABASE_URL")
+        .expect("SPINDLE_TEST_DATABASE_URL names a loopback PostgreSQL (task check:postgres)");
+    let database = Database::new(url);
+    case("postgres", &|| {
+        let component = fresh();
+        Box::new(
+            PostgresStore::open(&database, &component, 1)
+                .unwrap_or_else(|error| panic!("the store of {component} opens: {error}")),
+        )
+    });
+}
+
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn adversary_w51_u1_omitted_parameters_are_named_as_on_memory() {
+    adversary_w51_u1_on(crate::adversary_w51_u1::naming_cases_on);
+}
+
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn adversary_w51_u1_a_text_parameter_the_interpreter_excuses_is_not_named() {
+    adversary_w51_u1_on(crate::adversary_w51_u1::a_text_parameter_is_not_named);
+}
+
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn adversary_w51_u1_a_quantifier_unknown_for_its_row_stays_unsupported() {
+    adversary_w51_u1_on(crate::adversary_w51_u1::a_quantifier_unknown_for_its_row);
+}
+
 /// Adversary, wave 40 U6: the least time each round trip to PostgreSQL takes on a runner as
 /// loaded as 0.33.0's pull request's, where the case with 500 loans and no deadline took 15.7 s
 /// (`story:small-view-writer-test-within-lane-bound`): its reset made two round trips a loan (a
