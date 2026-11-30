@@ -3,12 +3,18 @@
 //! measurements (`spindle_kpi::record`), which `task check:kpi` holds against
 //! `kpi/baseline/runtime.json`.
 //!
-//! - rally: the match `rally.rs` plays, on `examples/rally/ess` and the laptop environment (a
-//!   SQLite store per component, its three components in this process over the in-process
-//!   channel), on a manual clock standing at a fixed civil time: `OpenMatch`, then the `tick`
-//!   binding until a tick's commands publish `rally.table.MatchWon`.
+//! - rally: the match `rally.rs` plays, on `examples/rally/ess`, its three components in this
+//!   process over the in-process channel, on a manual clock standing at a fixed civil time:
+//!   `OpenMatch`, then the `tick` binding until a tick's commands publish `rally.table.MatchWon`.
 //! - notes: [`NOTES`], each written with `notes.pad.WriteNote` on
-//!   `crates/spindle-control/tests/fixtures/notes`, every store in memory, on the same clock.
+//!   `crates/spindle-control/tests/fixtures/notes`, on the same clock.
+//!
+//! Both run on memory stores ([`memory`]), so each workload runs on this thread alone. On the
+//! laptop environment's SQLite stores each log call is handed to a blocking thread of the store's
+//! own runtime, which that runtime starts or reuses as the threads' timing falls: 25 runs of rally
+//! there counted 14 different allocation counts on this thread, from 123,025 to 123,073. What the
+//! SQLite store costs is held by `runtime.bulk_write.log_calls`
+//! (`spindle_kernel::sqlite::tests::a_bulk_write_reads_versions_in_one_batch`).
 //!
 //! What each figure counts, over the workload's commands only (loading the specification and
 //! opening the host are not counted):
@@ -22,8 +28,6 @@
 //!   channel writes, each envelope as its sender stamped it (its id, its first attempt, the
 //!   clock's civil time when it was flushed);
 //! - `allocations`: the allocations this thread made inside those calls (`crate::allocations`).
-//!   The SQLite stores' log calls run on the blocking threads of each store's own runtime, whose
-//!   allocations are not counted.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -233,11 +237,6 @@ impl<'a> Counting<'a> {
     }
 }
 
-fn environment(path: &str) -> Environment {
-    let text = std::fs::read_to_string(root().join(path)).expect("the environment reads");
-    Environment::parse(&text).expect("an environment")
-}
-
 fn memory() -> Environment {
     Environment::parse(concat!(
         "format = \"spindle-environment/1\"\n",
@@ -260,16 +259,15 @@ fn memory() -> Environment {
 }
 
 fn rally() -> Figures {
+    rally_on(&memory())
+}
+
+fn rally_on(environment: &Environment) -> Figures {
     let loaded = spindle_spec::load(&root().join("examples/rally/ess")).expect("rally compiles");
     let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state directory");
     let clock = clock();
-    let mut host = Host::new(
-        loaded.ir,
-        &environment("examples/environments/laptop.toml"),
-        clock.clone(),
-        state.path(),
-    )
-    .expect("laptop admits rally");
+    let mut host = Host::new(loaded.ir, environment, clock.clone(), state.path())
+        .expect("the environment admits rally");
     let mut counting = Counting::new(&mut host, clock.clone());
     counting.call(|host| {
         host.submit(
