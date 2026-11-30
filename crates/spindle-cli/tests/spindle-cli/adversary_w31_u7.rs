@@ -1373,3 +1373,43 @@ fn the_log_changes_on_a_sqlite_reset_and_is_kept_after_it() {
     assert_ne!(logs[0], logs[1], "the reset made a new log: {accepted:#?}");
     assert_eq!(logs[1], logs[2], "the restart keeps it: {accepted:#?}");
 }
+
+/// Adversary of wave 54 U1 (`story:test-step-headroom`): `backoff_cap_ms` is "the longest pause
+/// between two posts of one event", 1 to 60000 (`HttpCall::backoff_cap_ms`, the refusal text,
+/// `environment-and-admission.md`). A cap of 1 ms is in that range, so no pause may exceed it by
+/// more than a post's own round trip on loopback. The first pause is the egress's fixed first
+/// pause of 100 ms, whatever the cap, so a cap under 100 ms does not bound the first pause.
+#[test]
+fn adversary_w54_u1_a_cap_under_the_first_pause_bounds_the_first_pause_too() {
+    const CAP: Duration = Duration::from_millis(1);
+    /// A post's own round trip to the stub on loopback, well over what it takes.
+    const SLACK: Duration = Duration::from_millis(50);
+    let stub = Stub::start(|index, _| {
+        if index < 3 {
+            Reply::Status(503)
+        } else {
+            Reply::Status(200)
+        }
+    });
+    let directory = scratch();
+    let environment = environment(directory.path(), &stub.url(), &[OPENED], "POST", 2000);
+    let mut text = std::fs::read_to_string(&environment).expect("the environment");
+    text.push_str(&format!("backoff_cap_ms = {}\n", CAP.as_millis()));
+    std::fs::write(&environment, text).expect("the cap is written");
+    let served = tasks(&environment, &directory.path().join("state"));
+    open(&served, "t1");
+    let got = stub.wait("the fourth post", Duration::from_secs(10), |got| {
+        got.len() >= 4
+    });
+    let gaps: Vec<Duration> = got
+        .windows(2)
+        .map(|pair| pair[1].at.duration_since(pair[0].at))
+        .collect();
+    drop(served);
+    assert!(
+        gaps.iter().all(|gap| *gap <= CAP + SLACK),
+        "backoff_cap_ms = {} is the longest pause between two posts of one event, yet the \
+         pauses were {gaps:?}",
+        CAP.as_millis()
+    );
+}
