@@ -37,6 +37,10 @@ are Spindle's releases.
 
 ### Fixed
 
+- `spindle-kpi check` raises `improved-not-taken` for an exact figure with a band only when the
+  value is better than the baseline by more than that band, as for a sampled figure; a figure with
+  band 0 still raises it on any improvement. Before, the release image sizes (exact, 1 %) failed
+  the release workflow's `kpi` job on a build a few thousand bytes smaller than the last one.
 - An `updates:` outcome whose `sets:` writes the subject's identity (ess/23) re-keys the row in
   `run`, `play`, `deploy` and `conform`, as ESS's interpreter does: the row comes to rest under the
   identity written with every other field, and the old identity names nothing. Before, the command

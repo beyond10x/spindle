@@ -38,7 +38,8 @@ enum Command {
         #[arg(long, num_args = 1.., conflicts_with = "value")]
         bytes_of: Vec<PathBuf>,
     },
-    /// Hold the measurements of a job and its lanes against the baseline; exit 1 on a violation
+    /// Hold the measurements of a job and its lanes against the baseline; exit 1 on a violation, a
+    /// value worse or better than the baseline by more than its band (band 0: by any unit)
     Check {
         /// The job whose figures are held: gate, macos, docs, postgres, release, release-image
         #[arg(long)]
