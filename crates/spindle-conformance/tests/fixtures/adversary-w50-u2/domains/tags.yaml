@@ -1,0 +1,239 @@
+domain: shelf.tags
+summary: Tags renamed by an update that writes their identity, beside an each-entry over tags; bins keyed by a decimal.
+types:
+  - name: shelf.tags.TagRef
+    kind: struct
+    fields:
+      - name: tag_id
+        type: String
+entities:
+  - name: shelf.tags.Tag
+    identity:
+      name: tag_id
+      type: String
+    fields:
+      - name: label
+        type: String
+      - name: note
+        type: Optional<String>
+    lifecycle:
+      initial: Kept
+      states: [Kept]
+      terminal: [Kept]
+  - name: shelf.tags.Bin
+    identity:
+      name: slot
+      type: Decimal
+    fields:
+      - name: label
+        type: String
+    lifecycle:
+      initial: Filled
+      states: [Filled]
+      terminal: [Filled]
+errors:
+  - name: shelf.tags.NoSuchTag
+    summary: No tag carries the id.
+    fields: []
+  - name: shelf.tags.TagTaken
+    summary: Another tag carries the new id.
+    fields: []
+  - name: shelf.tags.Duplicate
+    summary: The list names one tag twice.
+    fields: []
+  - name: shelf.tags.NoSuchBin
+    summary: No bin carries the slot.
+    fields: []
+  - name: shelf.tags.BinTaken
+    summary: Another bin carries the new slot.
+    fields: []
+commands:
+  - name: shelf.tags.CreateTag
+    input:
+      - name: tag_id
+        type: String
+      - name: label
+        type: String
+    outcomes:
+      - name: created
+        creates: shelf.tags.Tag
+        instance: tag_id
+        sets:
+          label: input.label
+        emits: [shelf.tags.TagCreated]
+        payload:
+          shelf.tags.TagCreated: {tag_id: input.tag_id}
+        summary: The tag is created.
+  - name: shelf.tags.RenameNoting
+    input:
+      - name: tag_id
+        type: String
+      - name: to
+        type: String
+      - name: note
+        type: String
+      - name: tags
+        type: List<shelf.tags.TagRef>
+    outcomes:
+      - name: duplicated
+        when: {not: {distinct: {in: tags, as: d, by: d.tag_id}}}
+        error: shelf.tags.Duplicate
+        summary: The list names one tag twice.
+      - name: no-such-tag
+        unknown_instance: true
+        error: shelf.tags.NoSuchTag
+        summary: No tag carries the id.
+      - name: taken
+        when_related: {entity: shelf.tags.Tag, where: tag_id == input.to, exists: true}
+        error: shelf.tags.TagTaken
+        summary: Another tag carries the new id.
+      - name: renamed
+        updates: shelf.tags.Tag
+        instance: tag_id
+        sets:
+          tag_id: input.to
+        affects:
+          - entity: shelf.tags.Tag
+            each: {in: input.tags, as: r}
+            instance: r.tag_id
+            sets:
+              note: input.note
+        emits: [shelf.tags.TagRenamed]
+        payload:
+          shelf.tags.TagRenamed: {tag_id: input.to}
+        summary: The tag comes to rest under the new id, and every tag listed takes the note.
+  - name: shelf.tags.RenamePurging
+    input:
+      - name: tag_id
+        type: String
+      - name: to
+        type: String
+      - name: tags
+        type: List<shelf.tags.TagRef>
+    outcomes:
+      - name: duplicated
+        when: {not: {distinct: {in: tags, as: d, by: d.tag_id}}}
+        error: shelf.tags.Duplicate
+        summary: The list names one tag twice.
+      - name: no-such-tag
+        unknown_instance: true
+        error: shelf.tags.NoSuchTag
+        summary: No tag carries the id.
+      - name: taken
+        when_related: {entity: shelf.tags.Tag, where: tag_id == input.to, exists: true}
+        error: shelf.tags.TagTaken
+        summary: Another tag carries the new id.
+      - name: renamed
+        updates: shelf.tags.Tag
+        instance: tag_id
+        sets:
+          tag_id: input.to
+        affects:
+          - entity: shelf.tags.Tag
+            each: {in: input.tags, as: r}
+            instance: r.tag_id
+            deletes: shelf.tags.Tag
+        emits: [shelf.tags.TagRenamed]
+        payload:
+          shelf.tags.TagRenamed: {tag_id: input.to}
+        summary: The tag comes to rest under the new id, and every held tag listed is removed.
+  - name: shelf.tags.AddBin
+    input:
+      - name: slot
+        type: Decimal
+      - name: label
+        type: String
+    outcomes:
+      - name: added
+        creates: shelf.tags.Bin
+        instance: slot
+        sets:
+          label: input.label
+        emits: [shelf.tags.BinAdded]
+        payload:
+          shelf.tags.BinAdded: {slot: input.slot}
+        summary: The bin is added.
+  - name: shelf.tags.MoveBin
+    input:
+      - name: slot
+        type: Decimal
+      - name: to
+        type: Decimal
+    outcomes:
+      - name: no-such-bin
+        unknown_instance: true
+        error: shelf.tags.NoSuchBin
+        summary: No bin carries the slot.
+      - name: taken
+        when_related: {entity: shelf.tags.Bin, where: slot == input.to, exists: true}
+        error: shelf.tags.BinTaken
+        summary: Another bin carries the new slot.
+      - name: moved
+        updates: shelf.tags.Bin
+        instance: slot
+        sets:
+          slot: input.to
+        emits: [shelf.tags.BinMoved]
+        payload:
+          shelf.tags.BinMoved: {slot: input.to}
+        summary: The bin comes to rest under the new slot.
+  - name: shelf.tags.RelabelBin
+    input:
+      - name: slot
+        type: Decimal
+      - name: label
+        type: String
+    outcomes:
+      - name: no-such-bin
+        unknown_instance: true
+        error: shelf.tags.NoSuchBin
+        summary: No bin carries the slot.
+      - name: relabelled
+        updates: shelf.tags.Bin
+        instance: slot
+        sets:
+          label: input.label
+        emits: [shelf.tags.BinRelabelled]
+        payload:
+          shelf.tags.BinRelabelled: {slot: input.slot}
+        summary: The bin takes the label.
+events:
+  - name: shelf.tags.TagCreated
+    fields:
+      - name: tag_id
+        type: String
+  - name: shelf.tags.TagRenamed
+    fields:
+      - name: tag_id
+        type: String
+  - name: shelf.tags.BinAdded
+    fields:
+      - name: slot
+        type: Decimal
+  - name: shelf.tags.BinMoved
+    fields:
+      - name: slot
+        type: Decimal
+  - name: shelf.tags.BinRelabelled
+    fields:
+      - name: slot
+        type: Decimal
+views:
+  - name: shelf.tags.Tags
+    source: shelf.tags.Tag
+    consistency: read_your_writes
+    fields:
+      - name: tag_id
+        type: String
+      - name: label
+        type: String
+      - name: note
+        type: Optional<String>
+  - name: shelf.tags.Bins
+    source: shelf.tags.Bin
+    consistency: read_your_writes
+    fields:
+      - name: slot
+        type: Decimal
+      - name: label
+        type: String
