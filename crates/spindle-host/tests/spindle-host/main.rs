@@ -116,6 +116,8 @@ mod adversary_w42_u1;
 mod adversary_w44_u2;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod adversary_w45_u1;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod adversary_w51_u1;
 mod adversary_wasm;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod adversary_world_integers;
@@ -159,6 +161,8 @@ mod list_append;
 mod mint;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod native;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod omitted_parameter;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod parameter_literal_filters;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]

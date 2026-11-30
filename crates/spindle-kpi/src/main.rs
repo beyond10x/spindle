@@ -1,12 +1,13 @@
-//! `spindle-kpi`: record a measurement, check the measurements of a job against the baseline, take
-//! measured values into the baseline, seed a sampled figure. Run from the workspace root. Exit 0
-//! passes, 1 is a violation, 2 a refusal (a document that does not parse, an unknown id, a stale
-//! measurement to take, a worse value without a decision).
+//! `spindle-kpi`: record a measurement, measure a test run's report, check the measurements of a
+//! job against the baseline, take measured values into the baseline, seed a sampled figure. Run
+//! from the workspace root. Exit 0 passes, 1 is a violation, 2 a refusal (a document that does not
+//! parse, an unknown id, a stale measurement to take, a worse value without a decision, a report
+//! that names no test).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 use spindle_kpi::baseline::{Seed, Take};
 use spindle_kpi::rules::Check;
@@ -37,6 +38,11 @@ enum Command {
         /// The bytes of these files, a directory summed
         #[arg(long, num_args = 1.., conflicts_with = "value")]
         bytes_of: Vec<PathBuf>,
+    },
+    /// Read a test run's own report and record its figures
+    Measure {
+        #[command(subcommand)]
+        report: Report,
     },
     /// Hold the measurements of a job and its lanes against the baseline; exit 1 on a violation, a
     /// value worse or better than the baseline by more than its band (band 0: by any unit)
@@ -85,6 +91,70 @@ enum Command {
     },
 }
 
+#[derive(Subcommand)]
+enum Report {
+    /// The output of `cargo nextest list --message-format json`: the tests it runs and the tests
+    /// it skips as ignored
+    NextestList {
+        file: PathBuf,
+        /// The figure of the tests run
+        #[arg(long)]
+        tests: String,
+        /// The figure of the tests skipped as ignored
+        #[arg(long)]
+        skipped: String,
+    },
+    /// A cargo-nextest JUnit report: the time of its slowest test, in milliseconds
+    Junit {
+        file: PathBuf,
+        /// The figure of the slowest test's time
+        #[arg(long)]
+        slowest: String,
+    },
+}
+
+/// Reads a report and records its figures; nothing is recorded when it is refused.
+fn measure(paths: &Paths, report: Report) -> Result<()> {
+    let read = |file: &PathBuf| {
+        std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))
+    };
+    let recorded = match report {
+        Report::NextestList {
+            file,
+            tests,
+            skipped,
+        } => {
+            let what = file.display().to_string();
+            let counts = spindle_kpi::measure::nextest::counts(&read(&file)?, &what)?;
+            println!(
+                "kpi: nextest list {what}: {} tests run, {} skipped",
+                counts.run, counts.skipped
+            );
+            vec![(tests, counts.run), (skipped, counts.skipped)]
+        }
+        Report::Junit { file, slowest } => {
+            let what = file.display().to_string();
+            let found = spindle_kpi::measure::junit::slowest(&read(&file)?, &what)?;
+            let case = &found.case;
+            println!(
+                "kpi: junit {what}: test cases {}, the slowest {} s: {} {}",
+                found.cases, case.time, case.classname, case.name
+            );
+            vec![(slowest, case.ms)]
+        }
+    };
+    for (id, _) in &recorded {
+        if spindle_kpi::lane_of(paths, id)?.is_none() {
+            bail!("{id} is a variant of no lane enum spindle.kpi_<lane>.Figure");
+        }
+    }
+    for (id, value) in recorded {
+        let path = record::record_in(paths, &id, value)?;
+        println!("kpi: recorded {id} {value} in {}", path.display());
+    }
+    Ok(())
+}
+
 /// The run's outcome: true when a check found a violation.
 fn run(cli: Cli) -> Result<bool> {
     let paths = Paths::new(".");
@@ -103,6 +173,10 @@ fn run(cli: Cli) -> Result<bool> {
             };
             let path = record::record_in(&paths, &id, value)?;
             println!("kpi: recorded {id} {value} in {}", path.display());
+            Ok(false)
+        }
+        Command::Measure { report } => {
+            measure(&paths, report)?;
             Ok(false)
         }
         Command::Check {

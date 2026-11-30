@@ -151,8 +151,11 @@ impl Answer {
 /// page its page and size ask for, and `total` beside the rows where it declares `total: true`
 /// ([`spindle_host::Host::listed_with`]). A required parameter left out, one
 /// not of its declared type or breaking its newtype, a page without its size or one the view
-/// refuses, or a malformed query value is refused `400`, naming it. A filter the model leaves unknown for a row is refused `501`, as ESS's interpreter
-/// refuses the read.
+/// refuses, or a malformed query value is refused `400`, naming it. A filter the model leaves
+/// unknown for a row is refused, as ESS's interpreter refuses the read: `400` where an `Optional`
+/// parameter the read left out leaves it unknown, naming the parameter and the two guarded forms
+/// of the filter (`{all: [defined(param.<name>), <filter>]}` and
+/// `{any: [{not: defined(param.<name>)}, <filter>]}`), and `501` for any other cause.
 ///
 /// A body that is not a JSON object, or input the kernel refuses, is refused `400`. A command the
 /// kernel does not run answers `501` with `committed: false`; one whose store did not answer

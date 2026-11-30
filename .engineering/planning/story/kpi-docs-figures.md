@@ -20,7 +20,7 @@ scope:
   path: kpi/baseline/docs.json
 - confidence: inferred
   path: scripts/gate-scripts.adversary-test.sh
-revision: 7
+revision: 8
 ---
 # Build documentation holds the time of the docs build and of the generated-page check
 
@@ -90,14 +90,14 @@ Epic: "Docs figures: the docs build and the generated-page check's time". Measur
   source and no generated output, and of `ess/` only its own catalogue `ess/kpi/docs.json`, whose
   bands `kpi:seed` sets. A figure id it finds it needs beyond those two is added to
   `ess/domains/kpi-docs.yaml` and `ess/kpi/docs.json` with a regeneration, and to the table of
-  `scripts/kpi-catalogue.adversary-test.sh`, whose count check (`[ "$n" -eq 35 ]`, line 89) and
-  per-lane enum comparison (lines 95-99) move with it; the report states it as a departure.
+  `scripts/kpi-catalogue.adversary-test.sh`, whose count check (`[ "$n" -eq 37 ]`, line 91) and
+  per-lane enum comparison (lines 97-101) move with it; the report states it as a departure.
 - D9 (round 3, coordinator's decision; `story:kpi-test-figures` D9): `check:kpi-catalogue-adversary`
   in `task check` compares `ess/kpi/docs.json` with the table in
-  `scripts/kpi-catalogue.adversary-test.sh` (compared at line 102), which holds both figures as
-  `empty` (lines 72-73). In the same change as the seed, this story edits lines 72-73 to the
+  `scripts/kpi-catalogue.adversary-test.sh` (compared at line 104), which holds both figures as
+  `empty` (lines 74-75). In the same change as the seed, this story edits lines 74-75 to the
   tolerances `kpi:seed` wrote. It lands after `story:kpi-test-figures` (`depends_on`) and before
-  `story:kpi-ci-job-figures`, which edits lines 60-62.
+  `story:kpi-ci-job-figures`, which edits lines 62-64.
 - D10 (round 3, out-of-lane note): `pages_departures` in `scripts/gate-scripts.adversary-test.sh`
   (`:695`) requires the "Check generated pages" `run:` line to be exactly `sh scripts/within.sh <n>
   cargo run --locked -p spindle-docs -- generate --check`. That line stays as it is:
@@ -118,7 +118,7 @@ Build documentation times its generated-page check and its docs build, records b
 - A case in `scripts/gate-scripts.adversary-test.sh` (D7) fails on a stub `pages.yml` whose site
   steps do not run under `within.sh` with `WITHIN_RECORD`, or that has no `spindle-kpi check --job
   docs --lane docs` step, and passes on this tree; under 1 s.
-- After the seed, lines 72-73 of the table in `scripts/kpi-catalogue.adversary-test.sh` carry the
+- After the seed, lines 74-75 of the table in `scripts/kpi-catalogue.adversary-test.sh` carry the
   tolerances `ess/kpi/docs.json` holds and `task check:kpi-catalogue-adversary` passes; the
   existing `pages_departures` case still passes on the changed `pages.yml` (D10).
 - `task check` passes; its test step stays within 120 s; no Rust test added runs longer than 60 s.
@@ -130,9 +130,9 @@ Lines read at 49631a56b. Every line is **cited** or **inferred**.
 - `.github/workflows/pages.yml`: `:41-44`, `:45-47`, new check step after `:51-55` — cited
 - `scripts/gate-scripts.adversary-test.sh`: one case in the `pages.yml` section (D7) — inferred
 - `kpi/baseline/docs.json` (new); `ess/kpi/docs.json`, the bands (D8) — cited
-- `scripts/kpi-catalogue.adversary-test.sh` lines 72-73, the docs lane's tolerances (D9), after
-  `story:kpi-test-figures` edits lines 54-56 and before `story:kpi-ci-job-figures` edits lines
-  60-62 (`depends_on`) — cited
+- `scripts/kpi-catalogue.adversary-test.sh` lines 74-75, the docs lane's tolerances (D9), after
+  `story:kpi-test-figures` edits lines 56-58 and before `story:kpi-ci-job-figures` edits lines
+  62-64 (`depends_on`) — cited
 - `CHANGELOG.md` one line, not a scope entry — inferred
 - Not touched (D8): the ESS sources and the generated projections — inferred
 - Would collide with: `story:docs-page-check-cached` (`pages.yml` `:41-44`, the script; ordered
