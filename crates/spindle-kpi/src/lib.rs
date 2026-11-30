@@ -3,8 +3,8 @@
 //! A measurement is one file `target/kpi/measured/<id>.json` (`spindle.kpi.Measurement`), written
 //! by [`record`]. [`rules::check`] holds the measurements of one job and its lanes against each
 //! lane's generated enum `spindle.kpi_<lane>.Figure`, its catalogue `ess/kpi/<lane>.json` and its
-//! baseline `kpi/baseline/<lane>.json`; [`baseline::take`] and [`baseline::seed`] write the
-//! baseline.
+//! baseline `kpi/baseline/<lane>.json`; [`baseline::take`], [`baseline::seed`] and
+//! [`baseline::reband`] write the baseline.
 
 use std::collections::BTreeMap;
 use std::fs;

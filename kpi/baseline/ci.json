@@ -1,6 +1,7 @@
 {
   "figures": [
     {
+      "authorized_by": "approval-record:wave53-approval",
       "id": "ci.gate.wall_ms",
       "spread": {
         "first_run": "46225534845",

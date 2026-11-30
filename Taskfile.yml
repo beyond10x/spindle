@@ -586,8 +586,15 @@ tasks:
       - cargo run -q --locked -p spindle-kpi -- take --lane {{.LANES}} --measured {{.MEASURED}}{{if .JOB}} --job {{.JOB}}{{end}}{{if .COMMIT}} --commit {{.COMMIT}}{{end}}{{if .AUTHORIZED_BY}} --authorized-by {{.AUTHORIZED_BY}}{{end}}
 
   kpi:seed:
-    desc: 'spindle-kpi seed sets the sampled figure FIGURE from RUNS, a file of <run-id> <value> lines read through gh at implementation time: the median as its value and the spread (runs, min, median, max, first and last run id) in kpi/baseline/<lane>.json, ceil(100 * max(max - median, median - min) / median) as its tolerance percent in ess/kpi/<lane>.json; a worse median or a wider band than the one set before only with AUTHORIZED_BY=<decision id>'
+    desc: 'spindle-kpi seed sets the sampled figure FIGURE from RUNS, a file of at least 20 <run-id> <value> lines read through gh at implementation time (fewer are refused): the median as its value and the spread (runs, min, median, max, first and last run id) in kpi/baseline/<lane>.json, ceil(150 * max(max - median, median - min) / median) as its tolerance percent in ess/kpi/<lane>.json; a worse median or a wider band than the one set before only with AUTHORIZED_BY=<decision id> (story:kpi-sampled-band-holds-runner-spread)'
     requires:
       vars: [FIGURE, RUNS]
     cmds:
       - cargo run -q --locked -p spindle-kpi -- seed --figure {{.FIGURE}} --runs {{.RUNS}}{{if .AUTHORIZED_BY}} --authorized-by {{.AUTHORIZED_BY}}{{end}}
+
+  kpi:reband:
+    desc: 'spindle-kpi reband sets the band of the sampled figure FIGURE from its committed spread by the rule of kpi:seed, ceil(150 * max(max - median, median - min) / median) as its tolerance percent in ess/kpi/<lane>.json, without new runs; value and spread stay; a wider band only with AUTHORIZED_BY=<decision id>, written into the entry''s authorized_by in kpi/baseline/<lane>.json; an exact figure, an entry without a spread and a spread of fewer than 20 runs refused (story:kpi-sampled-band-holds-runner-spread)'
+    requires:
+      vars: [FIGURE]
+    cmds:
+      - cargo run -q --locked -p spindle-kpi -- reband --figure {{.FIGURE}}{{if .AUTHORIZED_BY}} --authorized-by {{.AUTHORIZED_BY}}{{end}}

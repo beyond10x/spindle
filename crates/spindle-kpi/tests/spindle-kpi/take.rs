@@ -90,6 +90,21 @@ fn take_writes_improvements_and_a_worse_value_only_with_authorized_by() {
     .ok();
 }
 
+/// 20 runs `r1`..`r20` whose median is 100 and max 120; the first run's value is `low`, the lowest.
+fn twenty_runs(low: i64) -> String {
+    let values = [
+        low, 95, 95, 98, 98, 99, 99, 100, 100, 100, 100, 100, 100, 101, 101, 102, 102, 105, 110,
+        120,
+    ];
+    values
+        .iter()
+        .enumerate()
+        .map(|(n, v)| format!("r{} {v}\n", n + 1))
+        .collect()
+}
+
+/// story:kpi-sampled-band-holds-runner-spread D3: the band is
+/// `ceil(150 * max(max - median, median - min) / median)` of at least 20 runs.
 #[test]
 fn seed_sets_median_spread_and_band() {
     let tree = Tree::new("seed");
@@ -103,24 +118,24 @@ fn seed_sets_median_spread_and_band() {
                 "test",
                 "lower",
                 "sampled",
-                json!({ "percent": 25, "absolute": 1 }),
+                json!({ "percent": 30, "absolute": 1 }),
             ),
         ],
     );
     tree.commit("lane");
     let catalogue_before = tree.read("ess/kpi/test.json");
-    tree.write("runs.txt", "r1 100\nr2 110\nr3 90\n\nr4 105\nr5 120\n");
+    tree.write("runs.txt", &twenty_runs(90).replace("r4 ", "\nr4 "));
     tree.kpi(&["seed", "--figure", "s.a", "--runs", "runs.txt"], &[])
         .ok();
-    // Sorted 90 100 105 110 120: median 105, ceil(100 * 15 / 105) = 15 %.
+    // Median 100, max 120, min 90: ceil(150 * 20 / 100) = 30 %.
     assert_eq!(
         baseline_entry(&tree, "test", "s.a"),
-        json!({ "id": "s.a", "value": 105, "spread": {
-            "runs": 5, "median": 105, "min": 90, "max": 120, "first_run": "r1", "last_run": "r5" } })
+        json!({ "id": "s.a", "value": 100, "spread": {
+            "runs": 20, "median": 100, "min": 90, "max": 120, "first_run": "r1", "last_run": "r20" } })
     );
     assert_eq!(
         tolerance(&tree, "test", "s.a"),
-        json!({ "percent": 15, "absolute": 1 })
+        json!({ "percent": 30, "absolute": 1 })
     );
     assert_eq!(tolerance(&tree, "test", "t.a"), json!({ "absolute": 0 }));
     // Only the tolerance of the seeded figure changed in the catalogue's text.
@@ -131,20 +146,20 @@ fn seed_sets_median_spread_and_band() {
     // A wider band, refused without AUTHORIZED_BY and nothing written.
     let baseline_before = tree.read("kpi/baseline/test.json");
     let catalogue_before = tree.read("ess/kpi/test.json");
-    tree.write("wide.txt", "w1 50\nw2 105\nw3 160\n");
+    tree.write("wide.txt", &twenty_runs(60));
     tree.kpi(&["seed", "--figure", "s.a", "--runs", "wide.txt"], &[])
         .refused()
         .says("AUTHORIZED_BY");
     assert_eq!(tree.read("kpi/baseline/test.json"), baseline_before);
     assert_eq!(tree.read("ess/kpi/test.json"), catalogue_before);
     // A worse median, refused too.
-    tree.write("worse.txt", "x1 200\nx2 200\nx3 200\n");
+    tree.write("worse.txt", &"x 200\n".repeat(20));
     tree.kpi(&["seed", "--figure", "s.a", "--runs", "worse.txt"], &[])
         .refused()
         .says("AUTHORIZED_BY");
     assert_eq!(tree.read("kpi/baseline/test.json"), baseline_before);
 
-    // With it: ceil(100 * 55 / 105) = 53 %.
+    // With it: the same 20 lines with min 60, ceil(150 * 40 / 100) = 60 %.
     tree.kpi(
         &[
             "seed",
@@ -164,8 +179,28 @@ fn seed_sets_median_spread_and_band() {
     );
     assert_eq!(
         tolerance(&tree, "test", "s.a"),
-        json!({ "percent": 53, "absolute": 1 })
+        json!({ "percent": 60, "absolute": 1 })
     );
+
+    // 19 runs are refused, naming 20, and nothing is written, with or without a decision.
+    let baseline_before = tree.read("kpi/baseline/test.json");
+    let catalogue_before = tree.read("ess/kpi/test.json");
+    let nineteen: String = twenty_runs(90)
+        .lines()
+        .skip(1)
+        .map(|l| format!("{l}\n"))
+        .collect();
+    tree.write("nineteen.txt", &nineteen);
+    for decision in [&[][..], &["--authorized-by", "D-10"][..]] {
+        let mut args = vec!["seed", "--figure", "s.a", "--runs", "nineteen.txt"];
+        args.extend(decision);
+        tree.kpi(&args, &[])
+            .refused()
+            .says("19 runs")
+            .says("20 runs");
+        assert_eq!(tree.read("kpi/baseline/test.json"), baseline_before);
+        assert_eq!(tree.read("ess/kpi/test.json"), catalogue_before);
+    }
 
     // An exact figure is not seeded; a malformed runs file is refused.
     tree.kpi(&["seed", "--figure", "t.a", "--runs", "runs.txt"], &[])
@@ -173,6 +208,172 @@ fn seed_sets_median_spread_and_band() {
     tree.write("bad.txt", "r1\n");
     tree.kpi(&["seed", "--figure", "s.a", "--runs", "bad.txt"], &[])
         .refused();
+}
+
+/// story:kpi-sampled-band-holds-runner-spread Why § 3: the 99 Gate test-step times of
+/// 2026-11-28 04:53 to 2026-11-30 11:02 UTC, in run order. A band seeded from each 20 consecutive
+/// runs holds the next run under the rule; the old rule (factor 100) left 4 of 79 outside. No time
+/// is asserted.
+#[test]
+fn the_band_of_twenty_runs_holds_the_next_run_of_the_step_history() {
+    use spindle_kpi::baseline::{BAND_FACTOR, MIN_RUNS, band_percent, spread_of};
+    let history: Vec<i64> = include_str!("../samples/step-history-ms.txt")
+        .lines()
+        .map(|l| l.trim().parse().unwrap())
+        .collect();
+    assert_eq!(history.len(), 99);
+    assert_eq!(MIN_RUNS, 20);
+    let outside = |factor: i64| {
+        let mut out = 0;
+        for (at, next) in history.iter().enumerate().skip(MIN_RUNS) {
+            let (median, min, max) = spread_of(&history[at - MIN_RUNS..at]).unwrap();
+            let percent = band_percent(median, min, max, factor).unwrap();
+            let band = spindle_kpi::band(median, (percent, 0));
+            if (i128::from(*next) - i128::from(median)).abs() > band {
+                out += 1;
+            }
+        }
+        out
+    };
+    assert_eq!(history.len() - MIN_RUNS, 79);
+    assert_eq!(outside(100), 4, "the old rule");
+    assert_eq!(outside(BAND_FACTOR), 0, "the rule, factor {BAND_FACTOR}");
+}
+
+/// A lane `test` for `reband`: `s.a` the step's committed seed at the band of 18336e24e, `s.b` a
+/// spread whose rule gives a narrower band than its catalogue's, `s.c` no spread, `s.d` 19 runs,
+/// `t.a` exact.
+fn reband_tree(name: &str) -> Tree {
+    let spread = |runs: i64, median: i64, min: i64, max: i64| json!({ "runs": runs, "median": median, "min": min, "max": max, "first_run": "a", "last_run": "b" });
+    let tree = Tree::new(name);
+    tree.lane("test", &["t.a", "s.a", "s.b", "s.c", "s.d"]);
+    tree.catalogue(
+        "test",
+        vec![
+            figure("t.a", "test", "lower", "exact", json!({ "absolute": 0 })),
+            figure("s.a", "test", "lower", "sampled", json!({ "percent": 27 })),
+            figure(
+                "s.b",
+                "test",
+                "lower",
+                "sampled",
+                json!({ "percent": 50, "absolute": 3 }),
+            ),
+            figure("s.c", "test", "lower", "sampled", json!({ "percent": 10 })),
+            figure("s.d", "test", "lower", "sampled", json!({ "percent": 10 })),
+        ],
+    );
+    tree.baseline(
+        "test",
+        vec![
+            entry("t.a", 5),
+            json!({ "id": "s.a", "value": 76299, "spread": spread(20, 76299, 67520, 96458) }),
+            json!({ "id": "s.b", "value": 100, "authorized_by": "D-1", "spread": spread(20, 100, 90, 120) }),
+            entry("s.c", 100),
+            json!({ "id": "s.d", "value": 100, "spread": spread(19, 100, 99, 101) }),
+        ],
+    );
+    tree.commit("lane");
+    tree
+}
+
+/// story:kpi-sampled-band-holds-runner-spread D4: `reband` applies the rule to the committed
+/// spread; a wider band only with a decision, which it writes into the baseline entry.
+#[test]
+fn reband_widens_the_step_to_the_rule_under_a_decision_it_writes() {
+    let tree = reband_tree("reband-wider");
+    let baseline_before = tree.read("kpi/baseline/test.json");
+    let catalogue_before = tree.read("ess/kpi/test.json");
+    let entry_before = baseline_entry(&tree, "test", "s.a");
+
+    tree.kpi(&["reband", "--figure", "s.a"], &[])
+        .refused()
+        .says("AUTHORIZED_BY")
+        .says("40 %");
+    assert_eq!(tree.read("kpi/baseline/test.json"), baseline_before);
+    assert_eq!(tree.read("ess/kpi/test.json"), catalogue_before);
+
+    tree.kpi(
+        &["reband", "--figure", "s.a", "--authorized-by", "D-9"],
+        &[],
+    )
+    .ok()
+    .says("27 % to 40 %");
+    // ceil(150 * max(96458 - 76299, 76299 - 67520) / 76299) = ceil(39.63) = 40.
+    let after = baseline_entry(&tree, "test", "s.a");
+    assert_eq!(after["authorized_by"], json!("D-9"));
+    assert_eq!(after["value"], entry_before["value"]);
+    assert_eq!(after["spread"], entry_before["spread"]);
+    // In the catalogue only that entry's tolerance changed, byte for byte.
+    assert_eq!(
+        tree.read("ess/kpi/test.json"),
+        catalogue_before.replacen(
+            "\"tolerance\": {\n        \"percent\": 27\n      }",
+            "\"tolerance\": { \"percent\": 40 }",
+            1
+        )
+    );
+    // Every other baseline entry is as it was.
+    let others = |text: &str| {
+        let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
+        v["figures"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|e| e["id"] != "s.a");
+        v
+    };
+    assert_eq!(
+        others(&tree.read("kpi/baseline/test.json")),
+        others(&baseline_before)
+    );
+
+    // Run again, it is at the rule: nothing changes.
+    let baseline_now = tree.read("kpi/baseline/test.json");
+    let catalogue_now = tree.read("ess/kpi/test.json");
+    tree.kpi(&["reband", "--figure", "s.a"], &[]).ok();
+    assert_eq!(tree.read("kpi/baseline/test.json"), baseline_now);
+    assert_eq!(tree.read("ess/kpi/test.json"), catalogue_now);
+}
+
+#[test]
+fn reband_narrows_without_a_decision_and_refuses_what_has_no_spread_of_twenty() {
+    let tree = reband_tree("reband-narrower");
+    let baseline_before = tree.read("kpi/baseline/test.json");
+    // s.b: ceil(150 * 20 / 100) = 30 %, narrower than 50 %: no decision needed, the absolute kept,
+    // and the entry's own authorized_by stays.
+    tree.kpi(&["reband", "--figure", "s.b"], &[])
+        .ok()
+        .says("50 % to 30 %");
+    assert_eq!(
+        tolerance(&tree, "test", "s.b"),
+        json!({ "percent": 30, "absolute": 3 })
+    );
+    assert_eq!(tree.read("kpi/baseline/test.json"), baseline_before);
+    assert_eq!(
+        baseline_entry(&tree, "test", "s.b")["authorized_by"],
+        json!("D-1")
+    );
+
+    let catalogue_before = tree.read("ess/kpi/test.json");
+    for (figure, says) in [
+        ("t.a", "exact"),
+        ("s.c", "no spread"),
+        ("s.d", "20 runs"),
+        ("s.x", "no lane"),
+    ] {
+        tree.kpi(
+            &["reband", "--figure", figure, "--authorized-by", "D-9"],
+            &[],
+        )
+        .refused()
+        .says(says);
+        assert_eq!(
+            tree.read("kpi/baseline/test.json"),
+            baseline_before,
+            "{figure}"
+        );
+        assert_eq!(tree.read("ess/kpi/test.json"), catalogue_before, "{figure}");
+    }
 }
 
 #[test]

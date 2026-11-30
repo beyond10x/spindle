@@ -53,14 +53,14 @@ runtime runtime.notes.store_calls gate count lower exact 0
 runtime runtime.bulk_write.log_calls gate count lower exact 0
 test test.workspace.tests gate count higher exact 0
 test test.workspace.skipped gate count lower exact 0
-test test.workspace.step_ms gate ms lower sampled p27
-test test.workspace.slowest_ms gate ms lower sampled p74
-test test.postgres.run_ms postgres ms lower sampled p23
-build build.gate.test_build_ms gate ms lower sampled p39
+test test.workspace.step_ms gate ms lower sampled p40
+test test.workspace.slowest_ms gate ms lower sampled p111
+test test.postgres.run_ms postgres ms lower sampled p35
+build build.gate.test_build_ms gate ms lower sampled p59
 build build.lock.packages gate count lower exact 0
 build build.lock.duplicates gate count lower exact 0
-ci ci.gate.wall_ms gate ms lower sampled p15
-ci ci.macos.wall_ms macos ms lower sampled p40
+ci ci.gate.wall_ms gate ms lower sampled p22
+ci ci.macos.wall_ms macos ms lower sampled p59
 ci ci.docs.wall_ms docs ms lower sampled p18
 artefact artefact.release.x86_64-unknown-linux-gnu.published_binary_bytes release bytes lower exact p1
 artefact artefact.release.aarch64-unknown-linux-gnu.published_binary_bytes release bytes lower exact p1
@@ -72,7 +72,7 @@ artefact artefact.release.ui.panel_bytes release bytes lower exact p1
 artefact artefact.release.image.linux-amd64.bytes release-image bytes lower exact p1
 artefact artefact.release.image.linux-arm64.bytes release-image bytes lower exact p1
 docs docs.page_check_ms docs ms lower sampled p1669
-docs docs.build_ms docs ms lower sampled p175
+docs docs.build_ms docs ms lower sampled p258
 EOF
 
 # The catalogue of a lane as table lines, the tolerance normalised as in the table.

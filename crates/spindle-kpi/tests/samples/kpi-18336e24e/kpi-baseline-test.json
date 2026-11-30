@@ -1,0 +1,51 @@
+{
+  "figures": [
+    {
+      "id": "test.workspace.tests",
+      "value": 2756
+    },
+    {
+      "authorized_by": "approval-record:wave51-approval",
+      "id": "test.workspace.skipped",
+      "value": 260
+    },
+    {
+      "authorized_by": "approval-record:wave51-approval",
+      "id": "test.workspace.step_ms",
+      "spread": {
+        "first_run": "46225534845",
+        "last_run": "46351738469",
+        "max": 96458,
+        "median": 76299,
+        "min": 67520,
+        "runs": 20
+      },
+      "value": 76299
+    },
+    {
+      "id": "test.workspace.slowest_ms",
+      "spread": {
+        "first_run": "46225534845",
+        "last_run": "46351738469",
+        "max": 22751,
+        "median": 13094,
+        "min": 11498,
+        "runs": 20
+      },
+      "value": 13094
+    },
+    {
+      "id": "test.postgres.run_ms",
+      "spread": {
+        "first_run": "46238191705",
+        "last_run": "46351738469",
+        "max": 79533,
+        "median": 69853,
+        "min": 53989,
+        "runs": 20
+      },
+      "value": 69853
+    }
+  ],
+  "lane": "test"
+}

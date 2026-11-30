@@ -2,7 +2,7 @@
   "figures": [
     {
       "id": "test.workspace.tests",
-      "value": 2756
+      "value": 2760
     },
     {
       "authorized_by": "approval-record:wave51-approval",
@@ -10,7 +10,7 @@
       "value": 260
     },
     {
-      "authorized_by": "approval-record:wave51-approval",
+      "authorized_by": "approval-record:wave53-approval",
       "id": "test.workspace.step_ms",
       "spread": {
         "first_run": "46225534845",
@@ -23,6 +23,7 @@
       "value": 76299
     },
     {
+      "authorized_by": "approval-record:wave53-approval",
       "id": "test.workspace.slowest_ms",
       "spread": {
         "first_run": "46225534845",
@@ -35,6 +36,7 @@
       "value": 13094
     },
     {
+      "authorized_by": "approval-record:wave53-approval",
       "id": "test.postgres.run_ms",
       "spread": {
         "first_run": "46238191705",

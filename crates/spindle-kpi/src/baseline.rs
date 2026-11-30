@@ -1,14 +1,15 @@
-//! `take` and `seed`: the two writers of `kpi/baseline/<lane>.json`. `take` writes measured exact
-//! values (`website/ux/core/ratchet.ts:72-105`); `seed` sets a sampled figure from a file of runs:
-//! the median as its value, the spread beside it, and the band as its `percent` in
-//! `ess/kpi/<lane>.json` (`story:kpi-catalogue-specified` D5).
+//! `take`, `seed` and `reband`: the writers of `kpi/baseline/<lane>.json`. `take` writes measured
+//! exact values (`website/ux/core/ratchet.ts:72-105`); `seed` sets a sampled figure from a file of
+//! runs: the median as its value, the spread beside it, and the band as its `percent` in
+//! `ess/kpi/<lane>.json` (`story:kpi-catalogue-specified` D5); `reband` sets that band again from
+//! the committed spread (`story:kpi-sampled-band-holds-runner-spread` D4).
 
 use std::fs;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail};
 use spindle_kpi_api::{
-    BaselineEntry, EssPresence, Job, KpiBaseline, KpiId, MeasurementKind, Spread,
+    BaselineEntry, EssPresence, Job, KpiBaseline, KpiCatalogue, KpiId, MeasurementKind, Spread,
 };
 
 use crate::rules::{Rule, Violation, stale as stale_of};
@@ -173,6 +174,46 @@ pub struct Seed {
     pub authorized_by: Option<String>,
 }
 
+/// The factor of the band rule, in percent of the seed's largest deviation from its median: the
+/// band is one and a half times it, so the next run of the same runners lies inside it
+/// (story:kpi-sampled-band-holds-runner-spread D3: with factor 100 the next of 20 runs lies outside
+/// with a chance of 1/21 to 2/21; in the Gate's step history 4 of 79 did, and 0 of 79 with 150).
+pub const BAND_FACTOR: i64 = 150;
+/// The fewest runs a band is set from (the same story, Why § 3: with 10 runs, 3.4 % of the
+/// history's next runs lie outside the band even with factor 150).
+pub const MIN_RUNS: usize = 20;
+
+/// The median, the lowest and the highest of `values`; an even count's median is the mean of the
+/// two middle values, rounded half up.
+pub fn spread_of(values: &[i64]) -> Result<(i64, i64, i64)> {
+    let mut values = values.to_vec();
+    values.sort_unstable();
+    let n = values.len();
+    if n == 0 {
+        bail!("no value gives no spread");
+    }
+    let median = if n % 2 == 1 {
+        values[n / 2]
+    } else {
+        // In i128, then back in i64's range.
+        let mean = (i128::from(values[n / 2 - 1]) + i128::from(values[n / 2]) + 1).div_euclid(2);
+        i64::try_from(mean).context("the median is over i64")?
+    };
+    Ok((median, values[0], values[n - 1]))
+}
+
+/// The band rule: `ceil(factor * max(max - median, median - min) / median)` in whole percent, in
+/// i128. `seed` and `reband` call it with [`BAND_FACTOR`].
+pub fn band_percent(median: i64, min: i64, max: i64, factor: i64) -> Result<i64> {
+    if median <= 0 {
+        bail!("a median of {median} gives no band in percent");
+    }
+    let wide = |a: i64, b: i64| i128::from(a) - i128::from(b);
+    let reach = wide(max, median).max(wide(median, min));
+    i64::try_from((i128::from(factor) * reach + i128::from(median) - 1) / i128::from(median))
+        .context("the band is over i64")
+}
+
 /// The runs of a seed file, in file order.
 fn runs(seed: &Seed) -> Result<Vec<(String, i64)>> {
     let text = fs::read_to_string(&seed.runs)
@@ -195,16 +236,21 @@ fn runs(seed: &Seed) -> Result<Vec<(String, i64)>> {
             ),
         }
     }
-    if runs.is_empty() {
-        bail!("{} holds no run", seed.runs.display());
+    if runs.len() < MIN_RUNS {
+        bail!(
+            "{} holds {} runs; a band is set from at least {MIN_RUNS} runs, nothing written",
+            seed.runs.display(),
+            runs.len()
+        );
     }
     Ok(runs)
 }
 
-/// Sets a sampled figure from its runs: the median as its value and the spread in
-/// `kpi/baseline/<lane>.json`, the band `ceil(100 * max(max - median, median - min) / median)` as
-/// its `percent` in `ess/kpi/<lane>.json`. A worse median than the baseline's, or a wider band
-/// than the catalogue's, only with `authorized_by`. Answers the lines it prints.
+/// Sets a sampled figure from at least [`MIN_RUNS`] runs: the median as its value and the spread
+/// in `kpi/baseline/<lane>.json`, the band `ceil(150 * max(max - median, median - min) / median)`
+/// ([`band_percent`] with [`BAND_FACTOR`]) as its `percent` in `ess/kpi/<lane>.json`. A worse
+/// median than the baseline's, or a wider band than the catalogue's, only with `authorized_by`.
+/// Answers the lines it prints.
 pub fn seed(paths: &Paths, seed: &Seed) -> Result<Vec<String>> {
     let id = seed.figure.as_str();
     let lane = lane_of(paths, id)?
@@ -221,28 +267,14 @@ pub fn seed(paths: &Paths, seed: &Seed) -> Result<Vec<String>> {
     if matches!(*kpi.kind, MeasurementKind::Exact) {
         bail!("{id} is an exact figure; task kpi:take writes it");
     }
-    let (old_percent, absolute) = tolerance(&kpi.tolerance, id)?;
+    let (old_percent, _) = tolerance(&kpi.tolerance, id)?;
     let had_percent = !kpi.tolerance.percent.is_absent();
 
     let runs = runs(seed)?;
-    let mut values: Vec<i64> = runs.iter().map(|(_, v)| *v).collect();
-    values.sort_unstable();
+    let values: Vec<i64> = runs.iter().map(|(_, v)| *v).collect();
     let n = values.len();
-    let median = if n % 2 == 1 {
-        values[n / 2]
-    } else {
-        // The mean of the two middle values, rounded half up; in i128, then back in i64's range.
-        let mean = (i128::from(values[n / 2 - 1]) + i128::from(values[n / 2]) + 1).div_euclid(2);
-        i64::try_from(mean).context("the median is over i64")?
-    };
-    let (min, max) = (values[0], values[n - 1]);
-    if median <= 0 {
-        bail!("{id}: a median of {median} gives no band in percent");
-    }
-    let wide = |a: i64, b: i64| i128::from(a) - i128::from(b);
-    let reach = wide(max, median).max(wide(median, min));
-    let percent = i64::try_from((100 * reach + i128::from(median) - 1) / i128::from(median))
-        .context("the band is over i64")?;
+    let (median, min, max) = spread_of(&values)?;
+    let percent = band_percent(median, min, max, BAND_FACTOR).with_context(|| id.to_owned())?;
 
     let existing = read_baseline(paths, &lane)?;
     let old = existing.as_ref().and_then(|b| entry(b, id));
@@ -299,25 +331,7 @@ pub fn seed(paths: &Paths, seed: &Seed) -> Result<Vec<String>> {
     }
     order(&mut baseline, &variants(paths, &lane)?);
 
-    let band = if kpi.tolerance.absolute.is_absent() {
-        format!("{{ \"percent\": {percent} }}")
-    } else {
-        format!("{{ \"percent\": {percent}, \"absolute\": {absolute} }}")
-    };
-    let catalogue_next = set_tolerance(&catalogue_text, id, &band)?;
-    let parsed = parse_catalogue(&catalogue_next, &catalogue_path(&lane))?;
-    let written = parsed
-        .figures
-        .iter()
-        .find(|k| k.id.0 == id)
-        .map(|k| tolerance(&k.tolerance, id))
-        .transpose()?;
-    if written != Some((percent, absolute)) || parsed.figures.len() != catalogue.figures.len() {
-        bail!(
-            "{}: the tolerance of {id} could not be set in place",
-            catalogue_path(&lane)
-        );
-    }
+    let catalogue_next = with_percent(&catalogue_text, &catalogue, &lane, id, percent)?;
     write_baseline(paths, &lane, &baseline)?;
     write_atomically(&catalogue_file, &catalogue_next)?;
     Ok(vec![format!(
@@ -327,6 +341,132 @@ pub fn seed(paths: &Paths, seed: &Seed) -> Result<Vec<String>> {
         baseline_path(&lane),
         catalogue_path(&lane)
     )])
+}
+
+/// What `reband` sets.
+#[derive(Debug, Clone)]
+pub struct Reband {
+    pub figure: String,
+    /// The decision a wider band is set under.
+    pub authorized_by: Option<String>,
+}
+
+/// Sets a sampled figure's band to the rule of `seed` from its committed spread, without new runs
+/// (story:kpi-sampled-band-holds-runner-spread D4): the `percent` in `ess/kpi/<lane>.json`, every
+/// other byte kept. A wider band than the catalogue's only with `authorized_by`, which it writes
+/// into the baseline entry's `authorized_by`, the entry's value and spread kept; a narrower one
+/// needs none and leaves the baseline as it is. Refuses, writing nothing, an exact figure, an
+/// entry without a spread and a spread of fewer than [`MIN_RUNS`] runs. Answers the lines it
+/// prints.
+pub fn reband(paths: &Paths, reband: &Reband) -> Result<Vec<String>> {
+    let id = reband.figure.as_str();
+    let lane = lane_of(paths, id)?
+        .ok_or_else(|| anyhow!("{id} is a variant of no lane enum spindle.kpi_<lane>.Figure"))?;
+    let catalogue_file = paths.catalogue(&lane);
+    let catalogue_text = fs::read_to_string(&catalogue_file)
+        .with_context(|| format!("reading {}", catalogue_file.display()))?;
+    let catalogue = parse_catalogue(&catalogue_text, &catalogue_path(&lane))?;
+    let kpi = catalogue
+        .figures
+        .iter()
+        .find(|k| k.id.0 == id)
+        .ok_or_else(|| anyhow!("{id} has no entry in {}", catalogue_path(&lane)))?;
+    if matches!(*kpi.kind, MeasurementKind::Exact) {
+        bail!("{id} is an exact figure; it has no band to set from a spread");
+    }
+    let (old_percent, _) = tolerance(&kpi.tolerance, id)?;
+    let mut baseline = read_baseline(paths, &lane)?
+        .ok_or_else(|| anyhow!("{id}: {} does not exist", baseline_path(&lane)))?;
+    let at = baseline
+        .figures
+        .iter()
+        .position(|e| e.id.0 == id)
+        .ok_or_else(|| anyhow!("{id} has no entry in {}", baseline_path(&lane)))?;
+    let EssPresence::Present(spread) = &baseline.figures[at].spread else {
+        bail!(
+            "{id} has no spread in {}; task kpi:seed sets it from at least {MIN_RUNS} runs",
+            baseline_path(&lane)
+        );
+    };
+    let runs = integer(&spread.runs, id)?;
+    if runs < i64::try_from(MIN_RUNS).context("MIN_RUNS")? {
+        bail!(
+            "{id}: its spread holds {runs} runs; a band is set from at least {MIN_RUNS} runs, task kpi:seed sets it"
+        );
+    }
+    let (median, min, max) = (
+        integer(&spread.median, id)?,
+        integer(&spread.min, id)?,
+        integer(&spread.max, id)?,
+    );
+    let percent = band_percent(median, min, max, BAND_FACTOR).with_context(|| id.to_owned())?;
+    if percent == old_percent {
+        return Ok(vec![format!(
+            "kpi: reband: {id} band {percent} % from its spread of {runs} runs is the catalogue's; nothing written"
+        )]);
+    }
+    let widened = percent > old_percent;
+    if widened {
+        let Some(decision) = &reband.authorized_by else {
+            bail!(
+                "{id}: the band {percent} % is wider than the catalogue's {old_percent} %; AUTHORIZED_BY=<decision id> sets it, nothing written"
+            );
+        };
+        baseline.figures[at].authorized_by = EssPresence::Present(decision.clone());
+    }
+
+    let catalogue_next = with_percent(&catalogue_text, &catalogue, &lane, id, percent)?;
+    let mut wrote = vec![catalogue_path(&lane)];
+    let decided = match (&reband.authorized_by, widened) {
+        (Some(decision), true) => {
+            write_baseline(paths, &lane, &baseline)?;
+            wrote.insert(0, baseline_path(&lane));
+            format!(", authorized by {decision}")
+        }
+        _ => String::new(),
+    };
+    write_atomically(&catalogue_file, &catalogue_next)?;
+    Ok(vec![format!(
+        "kpi: reband: {id} band {old_percent} % to {percent} % from its spread of {runs} runs (median {median}, min {min}, max {max}){decided}; wrote {}",
+        wrote.join(" and ")
+    )])
+}
+
+/// The catalogue text with the tolerance of the entry `id` set to `percent`, its `absolute` kept
+/// and every other byte kept; refused when the text does not parse back to exactly that.
+fn with_percent(
+    text: &str,
+    catalogue: &KpiCatalogue,
+    lane: &str,
+    id: &str,
+    percent: i64,
+) -> Result<String> {
+    let kpi = catalogue
+        .figures
+        .iter()
+        .find(|k| k.id.0 == id)
+        .ok_or_else(|| anyhow!("{id} has no entry in {}", catalogue_path(lane)))?;
+    let (_, absolute) = tolerance(&kpi.tolerance, id)?;
+    let band = if kpi.tolerance.absolute.is_absent() {
+        format!("{{ \"percent\": {percent} }}")
+    } else {
+        format!("{{ \"percent\": {percent}, \"absolute\": {absolute} }}")
+    };
+    let next = set_tolerance(text, id, &band)?;
+    let parsed = parse_catalogue(&next, &catalogue_path(lane))?;
+    let written = parsed
+        .figures
+        .iter()
+        .find(|k| k.id.0 == id)
+        .map(|k| tolerance(&k.tolerance, id))
+        .transpose()?;
+    if written != Some((percent, absolute)) || parsed.figures.len() != catalogue.figures.len() {
+        bail!(
+            "{}: the tolerance of {id} could not be set in place",
+            catalogue_path(lane)
+        );
+    }
+    Ok(next)
 }
 
 /// The catalogue text with the tolerance object of the entry `id` replaced by `band`, every other

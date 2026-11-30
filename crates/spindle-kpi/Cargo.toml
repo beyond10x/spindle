@@ -1,6 +1,6 @@
 [package]
 name = "spindle-kpi"
-description = "Records Spindle's key figures and holds them against the committed baseline: record, check, take and seed."
+description = "Records Spindle's key figures and holds them against the committed baseline: record, check, take, seed and reband."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

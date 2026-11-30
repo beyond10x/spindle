@@ -1,22 +1,23 @@
 //! `spindle-kpi`: record a measurement, measure a test run's report, check the measurements of a
-//! job against the baseline, take measured values into the baseline, seed a sampled figure. Run
-//! from the workspace root. Exit 0 passes, 1 is a violation, 2 a refusal (a document that does not
-//! parse, an unknown id, a stale measurement to take, a worse value without a decision, a report
-//! that names no test).
+//! job against the baseline, take measured values into the baseline, seed a sampled figure, set its
+//! band again from its spread. Run from the workspace root. Exit 0 passes, 1 is a violation, 2 a
+//! refusal (a document that does not parse, an unknown id, a stale measurement to take, a worse
+//! value or a wider band without a decision, a seed of fewer than 20 runs, a report that names no
+//! test).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
-use spindle_kpi::baseline::{Seed, Take};
+use spindle_kpi::baseline::{Reband, Seed, Take};
 use spindle_kpi::rules::Check;
 use spindle_kpi::{Paths, ci_run, parse_job, record};
 
 #[derive(Parser)]
 #[command(
     name = "spindle-kpi",
-    about = "Spindle's key figures: record, check, take and seed"
+    about = "Spindle's key figures: record, check, take, seed and reband"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -86,6 +87,15 @@ enum Command {
         #[arg(long)]
         runs: PathBuf,
         /// The decision a worse median or a wider band is set under
+        #[arg(long)]
+        authorized_by: Option<String>,
+    },
+    /// Set a sampled figure's band from its committed spread by the rule of seed; a wider band
+    /// only with --authorized-by, written into the baseline entry
+    Reband {
+        #[arg(long)]
+        figure: String,
+        /// The decision a wider band is set under
         #[arg(long)]
         authorized_by: Option<String>,
     },
@@ -265,6 +275,21 @@ fn run(cli: Cli) -> Result<bool> {
                 &Seed {
                     figure,
                     runs,
+                    authorized_by,
+                },
+            )? {
+                println!("{line}");
+            }
+            Ok(false)
+        }
+        Command::Reband {
+            figure,
+            authorized_by,
+        } => {
+            for line in spindle_kpi::baseline::reband(
+                &paths,
+                &Reband {
+                    figure,
                     authorized_by,
                 },
             )? {

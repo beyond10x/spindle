@@ -29,7 +29,7 @@
       "better": "lower",
       "kind": "sampled",
       "measured_by": "spindle-kpi record --from-file of scripts/within.sh 120 around the Gate test step (story:kpi-test-figures)",
-      "tolerance": { "percent": 27 }
+      "tolerance": { "percent": 40 }
     },
     {
       "id": "test.workspace.slowest_ms",
@@ -39,7 +39,7 @@
       "better": "lower",
       "kind": "sampled",
       "measured_by": "spindle-kpi from the JUnit report of the Gate test step (story:kpi-test-figures)",
-      "tolerance": { "percent": 74 }
+      "tolerance": { "percent": 111 }
     },
     {
       "id": "test.postgres.run_ms",
@@ -49,7 +49,7 @@
       "better": "lower",
       "kind": "sampled",
       "measured_by": "spindle-kpi record --from-file of scripts/within.sh around check:postgres:run (story:kpi-test-figures)",
-      "tolerance": { "percent": 23 }
+      "tolerance": { "percent": 35 }
     }
   ]
 }
