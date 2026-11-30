@@ -288,6 +288,9 @@ pub(crate) struct Leases {
     /// records under, before emptying anything ([`Leases::claim`]), with their tokens: renewed with
     /// the run's own until the reset has answered.
     claimed: Vec<Claimed>,
+    /// When the take that left every lease held began ([`Leases::take`]): each lease was taken or
+    /// renewed after it, so the renewals are counted from it ([`Leases::keep`]).
+    since: Option<Instant>,
 }
 
 impl Leases {
@@ -316,6 +319,7 @@ impl Leases {
             elsewhere: Vec::new(),
             orphans: Vec::new(),
             claimed: Vec::new(),
+            since: None,
         }))
     }
 
@@ -337,7 +341,11 @@ impl Leases {
     /// # Errors
     /// A lease that cannot be read or written, or one held that another process took.
     pub(crate) fn take(&mut self) -> Result<Option<String>> {
+        let began = Instant::now();
         let taken = self.asked();
+        if matches!(taken, Ok(None)) {
+            self.since = Some(began);
+        }
         self.told();
         taken
     }
@@ -400,9 +408,11 @@ impl Leases {
         &self.components
     }
 
-    /// Keeps every lease held on a thread of its own, renewing each every [`Leases::renewal`], until
-    /// the [`Kept`] is dropped, which releases them. The same thread reads and writes the seed's
-    /// record on the lease connection when asked ([`SeedRow`]).
+    /// Keeps every lease held on a thread of its own, renewing each every [`Leases::renewal`]
+    /// counted from the start of the take that left them all held, so a take slower than a fifth
+    /// of the lease is renewed at once, until the [`Kept`] is dropped, which releases them. The
+    /// same thread reads and writes the seed's record on the lease connection when asked
+    /// ([`SeedRow`]).
     ///
     /// # Errors
     /// The thread cannot start.
@@ -410,7 +420,7 @@ impl Leases {
         let term = self.lease.term();
         let shared = Arc::new(Mutex::new(Renewal {
             lost: None,
-            renewed: Instant::now(),
+            renewed: self.since.unwrap_or_else(Instant::now),
         }));
         let (asks, asked) = mpsc::channel::<Ask>();
         let first = self.components.first().cloned().unwrap_or_default();
@@ -788,7 +798,10 @@ impl Leases {
     /// about the seed's record.
     fn renewing(mut self, asked: &mpsc::Receiver<Ask>, shared: &Mutex<Renewal>) {
         let term = self.lease.term();
-        let mut renewed = Instant::now();
+        // The take that left every lease held is the first renewal that landed: each lease is
+        // known held from when it began, so the first renewal is due a fifth of the lease after
+        // it, at once where the take took longer.
+        let mut renewed = self.since.unwrap_or_else(Instant::now);
         let lose = |why: String| {
             shared.lock().unwrap_or_else(PoisonError::into_inner).lost = Some(why);
         };
@@ -796,7 +809,7 @@ impl Leases {
         // did not land, as one that waited out a lock on the row, is tried again after a pause
         // from [`RETRY`] doubling up to a fifth of the lease, so a renewal queued behind a write
         // holding the row lands as the write ends.
-        let mut next = Instant::now() + self.renewal();
+        let mut next = renewed + self.renewal();
         let mut retry = RETRY;
         // A stop or a dropped sender stops the renewals; an ask about the seed's record is
         // answered at once.
