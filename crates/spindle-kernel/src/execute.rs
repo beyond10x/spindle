@@ -21,7 +21,7 @@ use spindle_capability::mint::Unsourced;
 use crate::decider::{Decider, External};
 use crate::facts::{Facts, Selector, Walked};
 use crate::mint::{Generator, IDENTITY_MINT, Identity, Mint, UuidV4};
-use crate::store::{Change, Row, Scan, Scanned, Store, Stored, Write};
+use crate::store::{Change, Removal, Row, Scan, Scanned, Store, Stored, Write};
 use crate::values::Sources;
 use crate::{DeclaredError, Event, ExecuteError, Executed};
 
@@ -1940,6 +1940,8 @@ impl<'a, 'ir> Run<'a, 'ir> {
             self.acts(outcome)?;
             return self.delete(outcome, entity);
         }
+        // The removal of the row under the identity it held, where the outcome re-keys it.
+        let mut rekeyed: Option<Removal> = None;
         let (change, affected, events) = match (&subject.effect, &subject.instance) {
             (ResolvedEffect::Creates, ResolvedInstance::Observed { event, field }) => {
                 self.acts(outcome)?;
@@ -1997,16 +1999,66 @@ impl<'a, 'ir> Run<'a, 'ir> {
                 self.publish_reads(outcome, Some(&stored.row))?;
                 let sources = self.sources(outcome, &entity.name, None, Some(&stored.row));
                 write(&sources, &outcome.sets, &mut after.fields)?;
-                let affected = self.affect(outcome, entity, &identity, &stored.row)?;
+                // A re-key (ess/23): the row comes to rest under the identity `sets:` wrote, taken
+                // out of its fields as a created row holds it, and the old identity is removed
+                // in the same write group. With no value written, the row stays where it is.
+                let moved = outcome
+                    .identity_write(self.ir)
+                    .and_then(|set| after.fields.remove_entry(&set.target))
+                    .and_then(|(target, written)| {
+                        if written.is_null() {
+                            after.fields.insert(target, written);
+                            None
+                        } else {
+                            Some(written)
+                        }
+                    });
+                let (identity, expected) = match moved {
+                    Some(written) => {
+                        rekeyed = Some(Removal {
+                            entity: entity.name.to_string(),
+                            identity,
+                            expected: stored.version,
+                            events: Vec::new(),
+                            scanned: Vec::new(),
+                        });
+                        (written, None)
+                    }
+                    None => (identity, Some(stored.version)),
+                };
+                // The secondary effects read the state after the re-key, as ESS's interpreter
+                // applies them (`set_effects::apply` after the row rests under its new identity):
+                // the old identity names nothing and the new one holds the moved row, which they
+                // then write as one of their own rows: an `each:` element naming it updates it,
+                // or removes it, in place of the subject's own write.
+                let moving = rekeyed.is_some() && !outcome.affects.is_empty();
+                let key = crate::typed::spelled(&identity).into_owned();
+                let affected = self.affect(
+                    outcome,
+                    entity,
+                    rekeyed
+                        .as_ref()
+                        .map_or(&identity, |removal| &removal.identity),
+                    &stored.row,
+                    moving.then_some((&key, &after)),
+                )?;
                 self.prepare(outcome)?;
                 let events = self.emit(outcome, Some(&stored.row))?;
-                let change = (!matches!(effect, ResolvedEffect::Preserves)).then(|| Change {
+                // Where the secondary effects took the moved row, it is among `affected`, as
+                // they left it, and checked at rest there.
+                let writes = !moving && !matches!(effect, ResolvedEffect::Preserves);
+                let change = writes.then(|| Change {
                     entity: entity.name.to_string(),
                     identity,
-                    expected: Some(stored.version),
+                    expected,
                     row: after,
                     events: events.clone(),
-                    scanned: self.scanned.clone(),
+                    // A re-key's group carries the run's scans on its removal.
+                    scanned: if rekeyed.is_some() {
+                        Vec::new()
+                    } else {
+                        self.scanned.clone()
+                    },
                 });
                 (change, affected, events)
             }
@@ -2026,7 +2078,21 @@ impl<'a, 'ir> Run<'a, 'ir> {
         if let Some(change) = &change {
             self.at_rest(entity, change)?;
         }
-        if affected.is_empty() {
+        if let Some(removal) = rekeyed {
+            // The removal under the old identity first, carrying the run's scans, then the row
+            // under the new one and the secondary effects, the events on the last: a row created
+            // under the new identity in between refuses the whole group.
+            let writes = self.grouped(
+                Some(Write::Remove(removal)),
+                change
+                    .map(Write::Commit)
+                    .into_iter()
+                    .chain(affected)
+                    .collect(),
+                &events,
+            );
+            self.store.commit_all(&writes)?;
+        } else if affected.is_empty() {
             match &change {
                 Some(change) => self.store.commit(change)?,
                 // An outcome that preserves its subject writes no row: its events are a write of

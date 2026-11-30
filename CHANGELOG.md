@@ -20,6 +20,16 @@ are Spindle's releases.
   variable with `--stdin`, `--scenario` or `--component`, and a document call of a consumer's name
   exit 2; a URL off loopback over `http://` exits 1; an event no component publishes, or one kept
   in `memory`, exits 3. Before, each of these variables was named on stderr and ignored.
+### Fixed
+
+- An `updates:` outcome whose `sets:` writes the subject's identity (ess/23) re-keys the row in
+  `run`, `play`, `deploy` and `conform`, as ESS's interpreter does: the row comes to rest under the
+  identity written with every other field, and the old identity names nothing. Before, the command
+  was taken but the row stayed under the old identity holding a field named like its identity. Its
+  `affects:` entries apply to the state after the re-key, so an `each:` element naming the new
+  identity updates or removes the moved row. The removal and the creation commit in one write
+  group, so a row created under the new identity in between refuses the command with the store's
+  conflict and writes nothing (`story:an-update-that-writes-the-identity-moves-the-row`).
 
 ## [0.43.0] - 2026-11-30
 

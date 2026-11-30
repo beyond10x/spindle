@@ -263,6 +263,13 @@ pub const CAPABILITIES: &[Capability] = &[
     ),
     shipped(
         "Execution",
+        "Updates that write the identity",
+        "An updates: outcome whose sets: writes the subject's identity re-keys the row as ESS's interpreter does: it comes to rest under the identity written with its other fields, the old identity names nothing, and a later command or view finds it under the new one; the removal and the creation land in one write, on the memory, SQLite and PostgreSQL stores.",
+        "/docs/concepts/specification",
+        "crates/spindle-kernel/tests/spindle-kernel/adversary_re_key.rs::a_re_keying_update_rests_under_the_new_identity",
+    ),
+    shipped(
+        "Execution",
         "External refusals before the row",
         "An external: refusal declared before_row: true is asked among the input-guarded refusals, in declaration order, before the addressed row is read: a cause that holds answers the refusal for a row that exists or not, reading no row, and one that does not lets the command go on, as ESS's interpreter answers.",
         "/docs/concepts/specification",

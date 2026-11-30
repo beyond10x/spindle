@@ -940,6 +940,20 @@ fn a_dead_letter_survives_on_postgres() {
     );
 }
 
+/// An update writing its subject's identity re-keys the row on PostgreSQL as on the memory and
+/// SQLite stores: `adversary_re_key`'s steps, compared with ESS's interpreter
+/// (story:an-update-that-writes-the-identity-moves-the-row).
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn a_re_key_rests_under_the_new_identity_on_postgres() {
+    let mut store = open(&database(), &fresh("rekey"));
+    assert_eq!(
+        super::adversary_re_key::kernel_on(&mut store),
+        super::adversary_re_key::interpreted(),
+        "on PostgreSQL the renamed tag rests under t2 and t1 names nothing, as ESS's interpreter answers"
+    );
+}
+
 /// `story:several-writers-one-postgres`: handle A writes under the lease of its component's
 /// tables; once that lease ran out and handle B took it, A's commit is refused by name, inside
 /// the append's own transaction, and the rows stay as they were.

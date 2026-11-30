@@ -99,12 +99,19 @@ impl<'ir> Run<'_, 'ir> {
     /// Each entity scanned is added to the run's [`Scanned`] entities, which the outcome's write
     /// group is conditioned on ([`Run::grouped`]): a row an `each:` entry creates, or one another
     /// writer added after the scan, refuses the whole group. The writes carry no events.
+    ///
+    /// Where the outcome re-keys its subject (ess/23), `moved` is the identity it comes to rest
+    /// under, spelled, and the row it rests as: the entries apply to the state after the re-key,
+    /// as ESS's interpreter applies them, so `identity`, the old one, is still excepted, and the
+    /// new one holds the moved row. Its creation is then the first write returned, as the entries
+    /// left it, or none where an entry removed it.
     pub(super) fn affect(
         &mut self,
         outcome: &'ir ResolvedOutcome,
         subject: &'ir ResolvedEntity,
         identity: &Value,
         before: &Row,
+        moved: Option<(&Value, &Row)>,
     ) -> Result<Vec<Write>, ExecuteError> {
         if outcome.affects.is_empty() {
             return Ok(Vec::new());
@@ -151,6 +158,9 @@ impl<'ir> Run<'_, 'ir> {
         }
         let base = self.generator.mark();
         let mut written = Rows::default();
+        if let Some((key, row)) = moved {
+            written.at(subject, key, || (None, Some(row.clone())));
+        }
         for (affect, entity, plan, excepted) in plans {
             let selected = match plan {
                 Plan::Selected(selected) => selected,
@@ -222,7 +232,8 @@ impl<'ir> Run<'_, 'ir> {
                     events: Vec::new(),
                     scanned: Vec::new(),
                 })),
-                // Named by an element, never held and never created: nothing to write.
+                // Named by an element, never held and never created, or a re-keyed row an entry
+                // removed before it was created: nothing to write.
                 (None, None) => {}
             }
         }

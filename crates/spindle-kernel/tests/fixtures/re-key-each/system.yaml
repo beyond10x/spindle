@@ -1,0 +1,22 @@
+format: ess/34
+system: rekeyeach
+version: v1
+summary: Tags renamed by an update that writes their identity, beside an each-entry over tags that notes or removes each one listed.
+domains:
+  - rekeyeach.tags
+components:
+  - component: tags
+    summary: Creates and renames tags.
+    owns:
+      domains:
+        - rekeyeach.tags
+    accepts:
+      commands:
+        - rekeyeach.tags.CreateTag
+        - rekeyeach.tags.RenameNoting
+        - rekeyeach.tags.RenamePurging
+    publishes:
+      events:
+        - rekeyeach.tags.TagCreated
+        - rekeyeach.tags.TagRenamed
+    reached_by: in_process

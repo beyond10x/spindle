@@ -1,0 +1,142 @@
+domain: rekeyeach.tags
+summary: Tags renamed by an update that writes their identity (ess/23), beside an each-entry over tags that sets a note on each one listed or removes it.
+types:
+  - name: rekeyeach.tags.TagRef
+    kind: struct
+    fields:
+      - name: tag_id
+        type: String
+entities:
+  - name: rekeyeach.tags.Tag
+    identity:
+      name: tag_id
+      type: String
+    fields:
+      - name: label
+        type: String
+      - name: note
+        type: Optional<String>
+    lifecycle:
+      initial: Kept
+      states: [Kept]
+      terminal: [Kept]
+errors:
+  - name: rekeyeach.tags.NoSuchTag
+    summary: No tag carries the id.
+    fields: []
+  - name: rekeyeach.tags.TagTaken
+    summary: Another tag carries the new id.
+    fields: []
+  - name: rekeyeach.tags.Duplicate
+    summary: The list names one tag twice.
+    fields: []
+commands:
+  - name: rekeyeach.tags.CreateTag
+    input:
+      - name: tag_id
+        type: String
+      - name: label
+        type: String
+    outcomes:
+      - name: created
+        creates: rekeyeach.tags.Tag
+        instance: tag_id
+        sets:
+          label: input.label
+        emits: [rekeyeach.tags.TagCreated]
+        payload:
+          rekeyeach.tags.TagCreated: {tag_id: input.tag_id}
+        summary: The tag is created.
+  - name: rekeyeach.tags.RenameNoting
+    input:
+      - name: tag_id
+        type: String
+      - name: to
+        type: String
+      - name: note
+        type: String
+      - name: tags
+        type: List<rekeyeach.tags.TagRef>
+    outcomes:
+      - name: duplicated
+        when: {not: {distinct: {in: tags, as: d, by: d.tag_id}}}
+        error: rekeyeach.tags.Duplicate
+        summary: The list names one tag twice.
+      - name: no-such-tag
+        unknown_instance: true
+        error: rekeyeach.tags.NoSuchTag
+        summary: No tag carries the id.
+      - name: taken
+        when_related: {entity: rekeyeach.tags.Tag, where: tag_id == input.to, exists: true}
+        error: rekeyeach.tags.TagTaken
+        summary: Another tag carries the new id.
+      - name: renamed
+        updates: rekeyeach.tags.Tag
+        instance: tag_id
+        sets:
+          tag_id: input.to
+        affects:
+          - entity: rekeyeach.tags.Tag
+            each: {in: input.tags, as: r}
+            instance: r.tag_id
+            sets:
+              note: input.note
+        emits: [rekeyeach.tags.TagRenamed]
+        payload:
+          rekeyeach.tags.TagRenamed: {tag_id: input.to}
+        summary: The tag comes to rest under the new id, and every tag listed takes the note.
+  - name: rekeyeach.tags.RenamePurging
+    input:
+      - name: tag_id
+        type: String
+      - name: to
+        type: String
+      - name: tags
+        type: List<rekeyeach.tags.TagRef>
+    outcomes:
+      - name: duplicated
+        when: {not: {distinct: {in: tags, as: d, by: d.tag_id}}}
+        error: rekeyeach.tags.Duplicate
+        summary: The list names one tag twice.
+      - name: no-such-tag
+        unknown_instance: true
+        error: rekeyeach.tags.NoSuchTag
+        summary: No tag carries the id.
+      - name: taken
+        when_related: {entity: rekeyeach.tags.Tag, where: tag_id == input.to, exists: true}
+        error: rekeyeach.tags.TagTaken
+        summary: Another tag carries the new id.
+      - name: renamed
+        updates: rekeyeach.tags.Tag
+        instance: tag_id
+        sets:
+          tag_id: input.to
+        affects:
+          - entity: rekeyeach.tags.Tag
+            each: {in: input.tags, as: r}
+            instance: r.tag_id
+            deletes: rekeyeach.tags.Tag
+        emits: [rekeyeach.tags.TagRenamed]
+        payload:
+          rekeyeach.tags.TagRenamed: {tag_id: input.to}
+        summary: The tag comes to rest under the new id, and every held tag listed is removed.
+events:
+  - name: rekeyeach.tags.TagCreated
+    fields:
+      - name: tag_id
+        type: String
+  - name: rekeyeach.tags.TagRenamed
+    fields:
+      - name: tag_id
+        type: String
+views:
+  - name: rekeyeach.tags.Tags
+    source: rekeyeach.tags.Tag
+    consistency: read_your_writes
+    fields:
+      - name: tag_id
+        type: String
+      - name: label
+        type: String
+      - name: note
+        type: Optional<String>

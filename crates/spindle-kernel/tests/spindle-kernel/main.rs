@@ -37,6 +37,7 @@ mod adversary_postgres_named;
 #[cfg(feature = "postgres")]
 mod adversary_postgres_scan;
 mod adversary_rally;
+mod adversary_re_key;
 mod adversary_related_guards;
 mod adversary_related_subject;
 mod adversary_related_values;
@@ -122,6 +123,8 @@ mod postgres_reads;
 mod private_state;
 mod provides;
 mod rally;
+#[cfg(feature = "sqlite")]
+mod re_key;
 mod reference_list;
 mod related_chain_values;
 mod related_guards;

@@ -1,0 +1,28 @@
+format: ess/34
+system: shelf
+version: v1
+summary: Tags and bins renamed by updates that write their identity, probed beside each-entries and a decimal identity.
+domains:
+  - shelf.tags
+components:
+  - component: tags
+    summary: Creates and renames tags and bins.
+    owns:
+      domains:
+        - shelf.tags
+    accepts:
+      commands:
+        - shelf.tags.CreateTag
+        - shelf.tags.RenameNoting
+        - shelf.tags.RenamePurging
+        - shelf.tags.AddBin
+        - shelf.tags.MoveBin
+        - shelf.tags.RelabelBin
+    publishes:
+      events:
+        - shelf.tags.TagCreated
+        - shelf.tags.TagRenamed
+        - shelf.tags.BinAdded
+        - shelf.tags.BinMoved
+        - shelf.tags.BinRelabelled
+    reached_by: in_process
