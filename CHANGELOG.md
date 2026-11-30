@@ -15,6 +15,15 @@ are Spindle's releases.
   measurement, a baseline worse than on the compared revision without `authorized_by`, and a lane
   whose enum, catalogue and baseline disagree; `task kpi:take` and `task kpi:seed` write the
   baseline. No lane has a baseline yet, so the check holds nothing today.
+- A value source that reads a field or the state of a row through a reference stored on the
+  subject (`{related: {via: <field>, field: …}}`, such as the caller of the campaign an item's
+  `campaign_id` names) runs in `run` and `conform` in `sets:` and event payloads, as ESS's
+  interpreter reads it: one hop, the reference as the subject row held it before the outcome, and
+  on a `creates:` branch the input the branch fills the field from, the named row as the store held
+  it then. An absent `Optional` reference leaves the value absent; a reference that names no row
+  gives `no_value` and nothing is written. Before, it was refused `unsupported: the value source …
+  of the row subject.<field> names`; a chain that starts at the subject, and the read in an error's
+  fields, stay refused (`story:value-source-through-a-stored-reference`).
 
 ### Changed
 
@@ -40,42 +49,6 @@ are Spindle's releases.
   `host_context_match_id = "rally"`, and its tick, once a second, is refused `no-such-match` until
   a `rally.table.OpenMatch` reaches the table's ingress, so the observe page's board stays empty
   (`story:deploy-launches-any-model`).
-
-### Fixed
-
-- A leader on PostgreSQL with `database_lease` renews its leases a fifth of the lease after the
-  take that won them began, at once where the take took longer, as on a busy server or behind a
-  row lock. Before, the first renewal came a fifth of the lease after the takes ended, so a run
-  whose takes and store opening took two thirds of the lease began serving with its first
-  component's lease not known still held: its egress printed "cannot read the store" and posted
-  nothing until that renewal landed, and a request waited for it.
-
-## [0.41.0] - 2026-11-29
-
-### Added
-
-- Spindle's specification declares its own key figures: the types-only domain `spindle.kpi`
-  (`ess/domains/kpi.yaml`: lane, job, direction, kind, unit, tolerance, spread, and the catalogue,
-  baseline and measurement documents) and one enum `spindle.kpi_<lane>.Figure` per lane
-  (`runtime`, `test`, `build`, `ci`, `artefact`, `docs`), 35 figures in all, each with its entry in
-  the lane's catalogue `ess/kpi/<lane>.json`. `task generate:observe` also writes the Rust types of
-  the documents into `crates/spindle-kpi-api`, held by the drift check;
-  `check:every_fixture_answer_validates_against_its_schema` validates every catalogue and every
-  `kpi/baseline/*.json` that exists, and `check:the_kpi_fixtures_refuse_what_they_must` holds that
-  the schema refuses a negative tolerance, an unknown lane, job or direction, and a value that is
-  not an integer.
-- A value source that reads a field or the state of a row through a reference stored on the
-  subject (`{related: {via: <field>, field: …}}`, such as the caller of the campaign an item's
-  `campaign_id` names) runs in `run` and `conform` in `sets:` and event payloads, as ESS's
-  interpreter reads it: one hop, the reference as the subject row held it before the outcome, and
-  on a `creates:` branch the input the branch fills the field from, the named row as the store held
-  it then. An absent `Optional` reference leaves the value absent; a reference that names no row
-  gives `no_value` and nothing is written. Before, it was refused `unsupported: the value source …
-  of the row subject.<field> names`; a chain that starts at the subject, and the read in an error's
-  fields, stay refused (`story:value-source-through-a-stored-reference`).
-
-### Changed
-
 - **Breaking:** a served `run` answers `GET /__spindle/live` and `GET /__spindle/ready` without a
   caller in every caller mode, `--trusted-caller-header` included: without the proxy's secret,
   off loopback too, so a Kubernetes `httpGet` probe works behind the trusted proxy instead of
@@ -115,6 +88,69 @@ are Spindle's releases.
   client that read a `Decimal` from an answer as a JSON number, and every receiver of the egress
   webhook: the body's format is now `spindle-egress/2`, its shape otherwise unchanged
   (`story:command-input-decimal-text`).
+- `run` reads the `CLOUDSPEC_ESS_*` variables a cloudspec-generated Kubernetes deployment sets:
+  `CLOUDSPEC_ESS_SYSTEM_DIR` as `<SPEC>`, `CLOUDSPEC_ESS_PORT` as `--port`,
+  `CLOUDSPEC_ESS_CALLER_HEADER` as `--trusted-caller-header` and `CLOUDSPEC_ESS_SECRET_HEADER` as
+  the new `--trusted-caller-secret-header` (the header the proxy's secret arrives in,
+  `Spindle-Proxy-Secret` by default; `Surface::secret_header` in `spindle-ingress`), each a flag's
+  default that the flag given wins over. A set variable counts as its flag, conflicts included:
+  with `CLOUDSPEC_ESS_PORT` set, `run --stdin`, `--scenario` and `--component` exit 2 naming
+  `--port`. `CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN` is the proxy's secret in place of
+  `--trusted-caller-secret <FILE>`, checked as the file is; `CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER`
+  is not read and, set without a caller header, exits 1; every other `CLOUDSPEC_ESS_*` variable
+  is named in one stderr line and ignored. With `--stdin`, `--scenario` or `--component` the token
+  exits 2, as the secret file does. Neither header may be one no proxy forwards as it came or the
+  listener reads itself (`Connection`, `Transfer-Encoding`, `Content-Length`, `Host` and the
+  like): `Surface::proving_callers` and `Surface::secret_header` refuse it, and `run` exits 1.
+  `deploy`'s process launcher hands its instances no `CLOUDSPEC_ESS_*` variable of its own.
+  `run --help` lists the variables; the gate's, the PostgreSQL lane's and the macOS lane's test
+  commands unset them (`story:run-reads-cloudspec-environment`).
+
+### Fixed
+
+- A leader on PostgreSQL with `database_lease` renews its leases a fifth of the lease after the
+  take that won them began, at once where the take took longer, as on a busy server or behind a
+  row lock. Before, the first renewal came a fifth of the lease after the takes ended, so a run
+  whose takes and store opening took two thirds of the lease began serving with its first
+  component's lease not known still held: its egress printed "cannot read the store" and posted
+  nothing until that renewal landed, and a request waited for it.
+- The test step of `task check` (`check:the_tests_pass_within_the_budget`) runs the default
+  profile's 8 test threads wherever it runs, and so ends within its 120 s on a busy build node.
+  slot gives a job on a build node `NEXTEST_TEST_THREADS` equal to the node's free cores when the
+  job starts, which beats the profile's `test-threads`; on a busy node that was 1 or 2, and the
+  step's 2640 tests, about 700 s of test time of which under 300 s is CPU, ran 156 to 347 s. The
+  step, `check:macos` and `check:vm` now drop that variable, as `check:postgres` already did,
+  and `scripts/gate-scripts.adversary-test.sh` refuses a nextest run of the Taskfile that keeps it.
+  On the build node at load 43 to 54 of 32 CPUs, the step took 347 s before and 94 s after.
+  The two seeded walks of `explore::` compile `ess/` once per test instead of once per target
+  they open (two or three per seed): 14.3 s and 12.8 s before, 6.3 s and 4.7 s after.
+- `BrowserStore` no longer loses the writes of a handle opened while a dropped handle's writes
+  on the same database were still queued. In Firefox the new connection could be handed a stale
+  key generator for the `events` object store; an event it then recorded took a key an event of
+  the dropped handle already held, and that write, and every write after it on the handle,
+  aborted with a `ConstraintError` nobody read once the handle was dropped too, so the next
+  reopen read the database without them. `BrowserStore::open` (and `open_apart`) now waits until
+  the last write of every handle of its global scope dropped on that database has settled before
+  it opens a connection. The seeded adversary case failed this way now and then on a loaded
+  machine; `adversary::a_chain_of_reopens_each_after_an_unflushed_write_keeps_every_write` reopens
+  after each of 100 unflushed writes.
+
+## [0.41.0] - 2026-11-29
+
+### Added
+
+- Spindle's specification declares its own key figures: the types-only domain `spindle.kpi`
+  (`ess/domains/kpi.yaml`: lane, job, direction, kind, unit, tolerance, spread, and the catalogue,
+  baseline and measurement documents) and one enum `spindle.kpi_<lane>.Figure` per lane
+  (`runtime`, `test`, `build`, `ci`, `artefact`, `docs`), 35 figures in all, each with its entry in
+  the lane's catalogue `ess/kpi/<lane>.json`. `task generate:observe` also writes the Rust types of
+  the documents into `crates/spindle-kpi-api`, held by the drift check;
+  `check:every_fixture_answer_validates_against_its_schema` validates every catalogue and every
+  `kpi/baseline/*.json` that exists, and `check:the_kpi_fixtures_refuse_what_they_must` holds that
+  the schema refuses a negative tolerance, an unknown lane, job or direction, and a value that is
+  not an integer.
+
+### Changed
 
 - CI's `macOS` job runs its test lanes with `task check:macos` under cargo-nextest instead of four
   `cargo test` lines, which killed no test and bounded no step: the tests `.config/nextest.toml`'s
@@ -139,47 +175,6 @@ are Spindle's releases.
   cache, puts the cache before the toolchain, pins it elsewhere, gives it inputs, sets
   `continue-on-error`, or runs the check outside `within.sh` or without that step timeout
   (`story:docs-page-check-cached`).
-
-- `run` reads the `CLOUDSPEC_ESS_*` variables a cloudspec-generated Kubernetes deployment sets:
-  `CLOUDSPEC_ESS_SYSTEM_DIR` as `<SPEC>`, `CLOUDSPEC_ESS_PORT` as `--port`,
-  `CLOUDSPEC_ESS_CALLER_HEADER` as `--trusted-caller-header` and `CLOUDSPEC_ESS_SECRET_HEADER` as
-  the new `--trusted-caller-secret-header` (the header the proxy's secret arrives in,
-  `Spindle-Proxy-Secret` by default; `Surface::secret_header` in `spindle-ingress`), each a flag's
-  default that the flag given wins over. A set variable counts as its flag, conflicts included:
-  with `CLOUDSPEC_ESS_PORT` set, `run --stdin`, `--scenario` and `--component` exit 2 naming
-  `--port`. `CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN` is the proxy's secret in place of
-  `--trusted-caller-secret <FILE>`, checked as the file is; `CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER`
-  is not read and, set without a caller header, exits 1; every other `CLOUDSPEC_ESS_*` variable
-  is named in one stderr line and ignored. With `--stdin`, `--scenario` or `--component` the token
-  exits 2, as the secret file does. Neither header may be one no proxy forwards as it came or the
-  listener reads itself (`Connection`, `Transfer-Encoding`, `Content-Length`, `Host` and the
-  like): `Surface::proving_callers` and `Surface::secret_header` refuse it, and `run` exits 1.
-  `deploy`'s process launcher hands its instances no `CLOUDSPEC_ESS_*` variable of its own.
-  `run --help` lists the variables; the gate's, the PostgreSQL lane's and the macOS lane's test
-  commands unset them (`story:run-reads-cloudspec-environment`).
-
-### Fixed
-
-- The test step of `task check` (`check:the_tests_pass_within_the_budget`) runs the default
-  profile's 8 test threads wherever it runs, and so ends within its 120 s on a busy build node.
-  slot gives a job on a build node `NEXTEST_TEST_THREADS` equal to the node's free cores when the
-  job starts, which beats the profile's `test-threads`; on a busy node that was 1 or 2, and the
-  step's 2640 tests, about 700 s of test time of which under 300 s is CPU, ran 156 to 347 s. The
-  step, `check:macos` and `check:vm` now drop that variable, as `check:postgres` already did,
-  and `scripts/gate-scripts.adversary-test.sh` refuses a nextest run of the Taskfile that keeps it.
-  On the build node at load 43 to 54 of 32 CPUs, the step took 347 s before and 94 s after.
-  The two seeded walks of `explore::` compile `ess/` once per test instead of once per target
-  they open (two or three per seed): 14.3 s and 12.8 s before, 6.3 s and 4.7 s after.
-- `BrowserStore` no longer loses the writes of a handle opened while a dropped handle's writes
-  on the same database were still queued. In Firefox the new connection could be handed a stale
-  key generator for the `events` object store; an event it then recorded took a key an event of
-  the dropped handle already held, and that write, and every write after it on the handle,
-  aborted with a `ConstraintError` nobody read once the handle was dropped too, so the next
-  reopen read the database without them. `BrowserStore::open` (and `open_apart`) now waits until
-  the last write of every handle of its global scope dropped on that database has settled before
-  it opens a connection. The seeded adversary case failed this way now and then on a loaded
-  machine; `adversary::a_chain_of_reopens_each_after_an_unflushed_write_keeps_every_write` reopens
-  after each of 100 unflushed writes.
 
 ## [0.40.0] - 2026-11-29
 
