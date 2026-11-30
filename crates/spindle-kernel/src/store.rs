@@ -576,6 +576,29 @@ pub trait Store {
         Err(no_cursor())
     }
 
+    /// The delivery cursor of the component this store holds: the position
+    /// ([`Committed::position`]) up to which every `at_least_once` envelope the component sent was
+    /// acknowledged, as [`Store::delivered`] last saved it; `None` where none was ever saved. Read
+    /// back after a restart (`story:committed-events-survive-restart`), and by a served run, which
+    /// keeps a cursor it finds. This default, a store that keeps none, holds none.
+    ///
+    /// # Errors
+    /// [`StoreError::Backend`] when the store cannot be read.
+    fn delivery_position(&mut self) -> Result<Option<u64>, StoreError> {
+        Ok(None)
+    }
+
+    /// Saves `position` as the delivery cursor ([`Store::delivery_position`]); a later save wins.
+    /// The cursor is kept in the store's own log, and is no event [`Store::events_after`] reads.
+    ///
+    /// # Errors
+    /// [`StoreError::Backend`] when the store cannot be written, or, this default, keeps no
+    /// cursor.
+    fn delivered(&mut self, position: u64) -> Result<(), StoreError> {
+        let _ = position;
+        Err(no_delivery_cursor())
+    }
+
     /// Keeps `letter` as a dead letter, after a restart too where the store keeps its state, and
     /// answers its id: never `0`, and greater than every id this store answered before, a dead
     /// letter's it forgot included. A dead letter is no event ([`Store::events_after`] never
@@ -642,6 +665,13 @@ pub trait Store {
 fn no_cursor() -> StoreError {
     StoreError::Backend(
         "this store keeps no egress cursor; an egress needs sqlite or postgres".to_owned(),
+    )
+}
+
+/// What a store that keeps no delivery cursor answers to a save ([`Store::delivered`]).
+fn no_delivery_cursor() -> StoreError {
+    StoreError::Backend(
+        "this store keeps no delivery cursor; one needs memory, sqlite or postgres".to_owned(),
     )
 }
 
@@ -1034,6 +1064,14 @@ impl Store for Spelled<'_> {
     fn egress_posted(&mut self, call: &str, position: u64) -> Result<(), StoreError> {
         self.0.egress_posted(call, position)
     }
+
+    fn delivery_position(&mut self) -> Result<Option<u64>, StoreError> {
+        self.0.delivery_position()
+    }
+
+    fn delivered(&mut self, position: u64) -> Result<(), StoreError> {
+        self.0.delivered(position)
+    }
 }
 
 /// Instances held only while the process runs: `store.ephemeral`, or `store.durable` bound to
@@ -1066,6 +1104,8 @@ struct Held {
     letters: BTreeMap<u64, DeadLetter>,
     /// The id of the last dead letter it kept, `0` before the first.
     lettered: u64,
+    /// Its delivery cursor ([`Store::delivery_position`]), `None` before the first save.
+    delivery: Option<u64>,
 }
 
 /// The id of a [`MemoryStore`]'s log of events: random, never `0`, drawn when the store is made.
@@ -1511,6 +1551,23 @@ impl Store for MemoryStore {
     fn continue_dead_letter_ids(&mut self, after: u64) -> Result<(), StoreError> {
         let mut held = self.held.write().unwrap_or_else(PoisonError::into_inner);
         held.lettered = held.lettered.max(after);
+        Ok(())
+    }
+
+    /// Kept in memory, lost with the store.
+    fn delivery_position(&mut self) -> Result<Option<u64>, StoreError> {
+        Ok(self
+            .held
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .delivery)
+    }
+
+    fn delivered(&mut self, position: u64) -> Result<(), StoreError> {
+        self.held
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .delivery = Some(position);
         Ok(())
     }
 

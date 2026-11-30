@@ -136,6 +136,13 @@
       "status": "shipped"
     },
     {
+      "area": "Bindings",
+      "detail": "run --component keeps its state with --state on sqlite, or in its PostgreSQL tables, and after a crash and restart stages each event its store committed whose at_least_once envelopes were not acknowledged again, before its ingress reads ready. Its store keeps the delivery cursor in its own log; a store without one replays nothing. An at_most_once event not sent before the crash is lost, and periodic bindings start anew.",
+      "href": "/docs/concepts/components-and-bindings",
+      "label": "Unacknowledged events delivered after a restart",
+      "status": "shipped"
+    },
+    {
       "area": "Rally",
       "detail": "b10x-spindle play runs the three rally components in one process with in-process channels until a side wins.",
       "href": "/docs/examples/rally",

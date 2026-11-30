@@ -370,9 +370,24 @@ pub enum Command {
     /// "outcome"}`. Each periodic binding the component hosts starts once every link is up, its
     /// host context read from the settings `host_context_<field>` as a served run reads them
     /// (above), and fires on the wall clock: a tick that ran is printed as such a line with
-    /// `"cause": "tick"`, and one refused on stderr as every refusal is. Its state is kept in a
-    /// temporary directory removed when it ends, and an environment document with a `[seed]`
-    /// table exits 1.
+    /// `"cause": "tick"`, and one refused on stderr as every refusal is. A restart starts each
+    /// periodic binding anew and keeps no pending tick: ESS's periodic profile declares
+    /// `lifetime: host_instance`, a new host instance being a new activation. Without `--state`,
+    /// its state bound to `sqlite` is kept in a temporary directory removed when it ends. With
+    /// `--state`, the component keeps its state in `<dir>/<component>.sqlite` across runs, the
+    /// directory locked as a served run locks its own, a second run on it exiting 1 naming it;
+    /// `--state` where `store.durable` is not bound to `sqlite` exits 1 before anything listens,
+    /// naming `--state` and the binding. A component whose `store.durable` is bound to `postgres`
+    /// keeps its state in its own tables, opened from the `database_*` settings as a served run
+    /// opens them (`database_lease` exits 1 before anything listens). A component that keeps its
+    /// state replays each event its store committed whose `at_least_once` envelopes were not
+    /// acknowledged before the last run ended: once every link is up, and before its ingress
+    /// reads ready or a tick starts, it sends them again for its `at_least_once` bindings only and
+    /// waits until they settle. Its store keeps the position up to which every such envelope was
+    /// acknowledged, saved once a call settled with nothing left unacknowledged; a store without
+    /// one, as a served run wrote it, replays nothing. A bound command can run twice where a crash
+    /// falls between its acknowledgement and that save, and an `at_most_once` event committed and
+    /// not yet sent before a crash is lost. An environment document with a `[seed]` table exits 1.
     /// A link that closes, or a peer that breaks the link protocol, exits 1 naming the peer;
     /// SIGINT or SIGTERM exits 130 or 143, a call under way given up at once, its command failing
     /// as undecided as on a failed call. However it ends, a request still waiting, before or
@@ -401,7 +416,9 @@ pub enum Command {
         #[arg(long)]
         environment: PathBuf,
         /// The state file where `store.durable` is bound to `sqlite`, refused otherwise; where
-        /// `run` serves HTTP, the directory of one state file per component. Without it, state
+        /// `run` serves HTTP, the directory of one state file per component; with `--component`,
+        /// the directory of that component's file, its unacknowledged `at_least_once` events
+        /// replayed on start (above). Without it, state
         /// bound to `sqlite` is kept in a temporary directory, printed on stderr and removed when
         /// the run ends. A served run keeping state in `sqlite` reads the directory from
         /// `CLOUDSPEC_ESS_STATE_DIR` where not given; elsewhere that variable is named on stderr and
@@ -1291,14 +1308,14 @@ fn json_object(text: &str) -> Result<Map<String, Value>, String> {
 #[derive(Debug, clap::Args)]
 pub struct RunComponent {
     /// Run only this component, its event bindings carried over TCP (see above). Given with
-    /// `--state`, `--scenario`, `--stdin`, `--drop-retries`, `--clock`, `--mint-seed` or a flag
-    /// only a served run reads but `--console`, exits 2 before anything is loaded; `--decisions`
-    /// and `--answer-default` answer its external causes as they answer a served run's.
+    /// `--scenario`, `--stdin`, `--drop-retries`, `--clock`, `--mint-seed` or a flag only a
+    /// served run reads but `--console`, exits 2 before anything is loaded; `--decisions` and
+    /// `--answer-default` answer its external causes as they answer a served run's, and `--state`
+    /// keeps its state across runs.
     #[arg(
         long,
         env = "SPINDLE_COMPONENT",
         conflicts_with_all = [
-            "state",
             "scenario",
             "stdin",
             "drop_retries",
