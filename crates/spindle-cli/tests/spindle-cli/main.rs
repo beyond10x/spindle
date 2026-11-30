@@ -69,6 +69,7 @@ mod adversary_w48_u2;
 mod adversary_w49_u1;
 mod adversary_w49_u2;
 mod adversary_w49_u4;
+mod adversary_w50_u1;
 mod adversary_world;
 mod adversary_world_spec;
 mod binding_shapes;
