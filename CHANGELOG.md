@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-11-30
+
 ### Added
 
 - `task check:kpi` holds the test figures against `kpi/baseline/test.json`: the Gate's tests run

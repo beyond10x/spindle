@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:view-filter-on-an-omitted-parameter
 kind: story
-status: active
+status: implemented
 title: A view filter on an omitted optional parameter answers or names its reason
 relations:
 - serves: vision:spindle
@@ -40,10 +40,11 @@ scope:
   path: website/data/status.json
 - confidence: cited
   path: website/docs/status.md
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T06:24:09Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":12}}}
 - {from: "proposed", to: "active", at: "2026-11-30T06:24:09Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":12}}}
+- {from: "active", to: "implemented", at: "2026-11-30T10:09:25Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"test_result":2,"review_outcome":13}}}
 ---
 # A view filter on an omitted optional parameter answers or names its reason
 

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:kpi-test-figures
 kind: story
-status: active
+status: implemented
 title: No test is lost and the test steps keep their time, held by the baseline
 relations:
 - decomposes: epic:kpi-ratchet
@@ -35,10 +35,11 @@ scope:
   path: scripts/kpi-catalogue.adversary-test.sh
 - confidence: cited
   path: scripts/within.sh
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T06:24:09Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":17}}}
 - {from: "proposed", to: "active", at: "2026-11-30T06:24:10Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":17}}}
+- {from: "active", to: "implemented", at: "2026-11-30T10:09:25Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":2,"review_outcome":18}}}
 ---
 # No test is lost and the test steps keep their time, held by the baseline
 

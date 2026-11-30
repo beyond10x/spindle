@@ -1,6 +1,6 @@
 # Wave 51
 
-**In progress.** Planned by the coordinator on 2026-11-30. U1 removes a `501` that ESS's
+**Delivered.** Planned by the coordinator on 2026-11-30. U1 removes a `501` that ESS's
 interpreter 0.99.22 refuses as unsupported: a view filter comparing with an `Optional` parameter
 the read leaves out. U2 is the next lane story of `epic:kpi-ratchet`: the test count, the skipped
 count and the test steps' times held by `kpi/baseline/test.json`. Both are checked against the code
