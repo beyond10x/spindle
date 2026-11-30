@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:deploy-launches-any-model
 kind: story
-status: active
+status: implemented
 title: deploy launches every instance of any specification with run --component
 relations:
 - serves: vision:spindle
@@ -29,10 +29,11 @@ scope:
   path: examples/placements/rally-processes.toml
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T19:52:03Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-29T19:52:04Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":8}}}
+- {from: "active", to: "implemented", at: "2026-11-30T01:33:22Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":2,"review_outcome":9}}}
 ---
 # deploy launches every instance of any specification with run --component
 
