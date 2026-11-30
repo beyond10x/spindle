@@ -1230,6 +1230,11 @@ wall_departures() {
                 if (line[w, i] == "run: |" && !at_run) at_run = i
             }
             # D14: the end time is read first, so nothing the step runs (a compile) is timed.
+            # bash reads a single quote inside "${name:?word}" as an opening quote, so the step
+            # ends in a syntax error once it reaches that line (PR 149, run 46411284374).
+            for (i = at_run + 1; at_run && i <= lines[w]; i++)
+                if (line[w, i] ~ /\$\{[^}]*'"'"'/)
+                    print "wall-quote: the wall step'"'"'s run has a single quote inside ${...}: [" line[w, i] "]"
             if (!at_run || line[w, at_run + 1] != "ended=$(date +%s)")
                 print "wall-end: the first line of the wall step'"'"'s run is [" line[w, at_run + 1] "], want ended=$(date +%s)"
             if (recs != 1)
@@ -1324,11 +1329,16 @@ for w in "$pages_ci|Gate|gate|$wall_code|" "$pages_ci|macOS|macos|$wall_code|" "
         job && /^      - name: Hold the job.s wall time$/ { on = 1 }
         on && /^          cargo run -q --locked -p spindle-kpi -- check / { print "      - name: After the wall step"; print "        run: sleep 30"; on = 0 }' >"$work/wall.stub.yml"
     expect_wall wall-last "$w_job with a step after the wall step" "$work/wall.stub.yml" "$w_job" "$w_fig" "$w_if" "$w_after"
+    wall_edit "$w_file" "$w_job" '
+        job && /^          : "\$\{KPI_JOB_STARTED:\?/ { print "          : \"${KPI_JOB_STARTED:?the job'"'"'s start step set no KPI_JOB_STARTED}\""; next }
+        { print }' >"$work/wall.stub.yml"
+    expect_wall wall-quote "$w_job's wall step with a single quote inside \${...}" "$work/wall.stub.yml" "$w_job" "$w_fig" "$w_if" "$w_after"
 done
 
 # The cold run: each wall step's run text with KPI_CACHE_HIT=false and a cargo that fails when
 # called prints not held: cache miss, exits 0 and calls nothing; with KPI_CACHE_HIT=true it records
-# the figure and then checks lane ci.
+# the figure and then checks lane ci. Each runs under bash -e, the shell GitHub runs `run:` with
+# on Linux and macOS, and bash -n reads the whole text first, whichever branch a run takes.
 wall_bin=$work/wall-bin
 mkdir -p "$wall_bin"
 cat >"$wall_bin/cargo" <<'EOF'
@@ -1355,10 +1365,13 @@ wall_cold() {
         fail "$2 has no wall step run text"
         return
     fi
+    cases=$((cases + 1))
+    bash -n "$work/wall.$3.sh" >"$work/wall.syntax.out" 2>&1 ||
+        fail "$2's wall step is no bash script: [$(tr '\n' ';' <"$work/wall.syntax.out")]"
     started=$(($(date +%s) - 100))
     rm -f "$work/wall.calls"
     if (cd "$work" && PATH="$wall_bin:$PATH" WALL_CALLS="$work/wall.calls" WALL_CARGO_FAILS=1 \
-        KPI_CACHE_HIT=false KPI_JOB_STARTED=$started sh -e "$work/wall.$3.sh") >"$work/wall.cold.out" 2>&1; then
+        KPI_CACHE_HIT=false KPI_JOB_STARTED=$started bash -e "$work/wall.$3.sh") >"$work/wall.cold.out" 2>&1; then
         grep -q 'not held: cache miss' "$work/wall.cold.out" ||
             fail "$2's wall step on a cache miss does not print not held: cache miss: [$(tr '\n' ';' <"$work/wall.cold.out")]"
         [ ! -s "$work/wall.calls" ] ||
@@ -1369,7 +1382,7 @@ wall_cold() {
     cases=$((cases + 1))
     rm -f "$work/wall.calls"
     if (cd "$work" && PATH="$wall_bin:$PATH" WALL_CALLS="$work/wall.calls" \
-        KPI_CACHE_HIT=true KPI_JOB_STARTED=$started sh -e "$work/wall.$3.sh") >"$work/wall.warm.out" 2>&1; then
+        KPI_CACHE_HIT=true KPI_JOB_STARTED=$started bash -e "$work/wall.$3.sh") >"$work/wall.warm.out" 2>&1; then
         w_calls=$(cat "$work/wall.calls" 2>/dev/null || true)
         w_value=$(printf '%s\n' "$w_calls" | sed -n "1s/^run -q --locked -p spindle-kpi -- record ci\.$3\.wall_ms \([0-9]*\)\$/\1/p")
         if [ -z "$w_value" ] || [ "$(printf '%s\n' "$w_calls" | sed -n 2p)" != "run -q --locked -p spindle-kpi -- check --job $3 --lane ci --against HEAD^1" ] ||
