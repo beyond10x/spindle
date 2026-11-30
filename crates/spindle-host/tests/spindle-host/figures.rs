@@ -331,3 +331,5 @@ fn figures_are_the_same_on_two_runs() {
         }
     }
 }
+
+mod adversary_w50_u3;
