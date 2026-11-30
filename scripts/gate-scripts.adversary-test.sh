@@ -647,15 +647,17 @@ printf '%s\n' "$vm" | awk '
 pages_yml=${PAGES_YML:-$root/.github/workflows/pages.yml}
 pages_ci=${CI_YML:-$root/.github/workflows/ci.yml}
 
-# The least bound of "Check generated pages": the cold step time measured on main (499 s, the
-# slowest of the last 20 runs) plus 25 %. A bound set from the warm time fails the required job on
-# every cache miss (a Cargo.lock or toolchain change).
+# The least time a cold compile of spindle-docs is given: the cold step time measured on main (499
+# s, the slowest of the last 20 runs) plus 25 %. A limit set from the warm time fails the required
+# job on every cache miss (a Cargo.lock or toolchain change). Since story:kpi-docs-figures (wave 52
+# round 2) the compile runs in the untimed step "Build the page generator", whose timeout-minutes
+# holds this floor; "Check generated pages" then times generation and a fresh cargo check only.
 pages_bound_floor=624
 
 # Prints one line per way the job named Build documentation in the workflow $1 departs from the
 # story, against the Swatinem/rust-cache pin of the workflow $2; prints nothing when it holds. Each
 # line starts with its tag: job, runs-on, cache, pin, order, toolchain, with, continue-on-error,
-# within, bound, timeout or planning.
+# within, bound, timeout, generator or planning.
 pages_departures() {
     key=$(awk '/^  [a-z_-]+:$/{name=$0; next} /^    name: Build documentation$/{print name}' "$1")
     if [ "$(printf '%s\n' "$key" | grep -c .)" -ne 1 ]; then
@@ -720,13 +722,23 @@ pages_departures() {
             if (job_coe != "")
                 print "continue-on-error: the job sets continue-on-error: " job_coe
             checks = 0
+            gens = 0
             for (s = 1; s <= step; s++) {
                 if (s in coe)
                     print "continue-on-error: step " s " (" name[s] ") sets continue-on-error: " coe[s]
                 if (rust[s] && cond[s] != want_if)
                     print "planning: step " s " (" name[s] ") is a Rust step whose if is [" cond[s] "], want [" want_if "]"
+                if (name[s] == "Build the page generator") {
+                    gens++
+                    gen_step = s
+                    if (run[s] != "cargo build --locked -p spindle-docs")
+                        print "generator: Build the page generator runs [" run[s] "], want cargo build --locked -p spindle-docs"
+                    if (step_timeout[s] * 60 < floor + 0)
+                        print "generator: Build the page generator has timeout-minutes [" step_timeout[s] "], under the cold time plus 25 % (" floor " s)"
+                }
                 if (name[s] != "Check generated pages") continue
                 checks++
+                check_step = s
                 r = run[s]
                 if (r !~ /^sh scripts\/within\.sh [0-9][0-9]* cargo run --locked -p spindle-docs -- generate --check$/) {
                     print "within: Check generated pages runs [" r "], want sh scripts/within.sh <bound> cargo run --locked -p spindle-docs -- generate --check"
@@ -735,8 +747,6 @@ pages_departures() {
                 bound = r
                 sub(/^sh scripts\/within\.sh /, "", bound)
                 sub(/ .*$/, "", bound)
-                if (bound + 0 < floor + 0)
-                    print "bound: " bound " s is under the cold time plus 25 % (" floor " s)"
                 if (timeout == "" || bound + 0 >= timeout * 60)
                     print "bound: " bound " s is not under the job timeout of " timeout " minute(s)"
                 if (step_timeout[s] + 0 != int((bound + 59) / 60))
@@ -744,6 +754,11 @@ pages_departures() {
             }
             if (checks != 1)
                 print "within: " checks " step(s) named Check generated pages, want one"
+            # A bound under the cold time holds only when spindle-docs is compiled before the timed step.
+            if (gens != 1)
+                print "generator: " gens " step(s) named Build the page generator, want one before Check generated pages"
+            else if (checks == 1 && gen_step > check_step)
+                print "generator: Build the page generator is step " gen_step ", after Check generated pages (step " check_step ")"
         }'
 }
 
@@ -789,7 +804,28 @@ expect_pages pin "ci.yml pinning two rust-cache commits" ci awk '
     { print }' "$pages_ci"
 expect_pages within "Check generated pages outside within.sh" pages \
     sed 's/run: sh scripts\/within\.sh [0-9]* cargo run --locked -p spindle-docs -- generate --check$/run: cargo run --locked -p spindle-docs -- generate --check/' "$pages_yml"
-expect_pages bound "a bound of 120 s, the warm time" pages sed 's/within\.sh [0-9]* cargo run/within.sh 120 cargo run/' "$pages_yml"
+# The warm bound of Check generated pages holds only behind the untimed compile (wave 52 round 2).
+expect_pages generator "no Build the page generator step" pages awk '
+    /^      - name: Build the page generator$/ { skip = 1; next }
+    skip && /^      - / { skip = 0 }
+    !skip { print }' "$pages_yml"
+expect_pages generator "Build the page generator after Check generated pages" pages awk '
+    /^      - name: Build the page generator$/ { held = $0; hold = 1; next }
+    hold && /^      - / { hold = 0 }
+    hold { held = held "\n" $0; next }
+    { print }
+    /^        run: sh scripts\/within\.sh [0-9]* cargo run --locked -p spindle-docs -- generate --check$/ { print held }' "$pages_yml"
+expect_pages generator "Build the page generator with a timeout of 8 minutes, under the cold time plus 25 %" pages awk '
+    /^      - / { on = 0 } /^      - name: Build the page generator$/ { on = 1 }
+    on && /^        timeout-minutes:/ { print "        timeout-minutes: 8"; next } { print }' "$pages_yml"
+expect_pages generator "Build the page generator without a timeout" pages awk '
+    /^      - / { on = 0 } /^      - name: Build the page generator$/ { on = 1 }
+    on && /^        timeout-minutes:/ { next } { print }' "$pages_yml"
+expect_pages generator "Build the page generator building another package" pages \
+    sed 's/^        run: cargo build --locked -p spindle-docs$/        run: cargo build --locked -p spindle-kpi/' "$pages_yml"
+expect_pages planning "Build the page generator without the planning condition" pages awk '
+    /^      - name: Build the page generator$/ { g = 1 }
+    g && /^        if: / { print "        if: always()"; g = 0; next } { print }' "$pages_yml"
 expect_pages bound "a bound of 900 s, the job timeout" pages sed 's/within\.sh [0-9]* cargo run/within.sh 900 cargo run/' "$pages_yml"
 expect_pages cache "no rust-cache step" pages awk '
     /^      - uses: Swatinem\/rust-cache@/ { skip = 1; next }
@@ -885,6 +921,242 @@ expect_pages_refused "rust-cache with cache-targets: false" awk '
     { print }
     /^      - uses: Swatinem\/rust-cache@/ { c = 1; next }
     c && /^        if: / { print "        with:"; print "          cache-targets: false"; c = 0 }' "$pages_yml"
+
+# --- pages.yml: the docs figures (story:kpi-docs-figures) ----------------------------------------
+
+pages_kpi_catalogue=${KPI_DOCS_CATALOGUE:-$root/ess/kpi/docs.json}
+
+# Prints one line per way the job Build documentation in the workflow $1 departs from
+# story:kpi-docs-figures for the figures of the catalogue $2; prints nothing when it holds. Each
+# figure's step is the one its measured_by names ("around the step <name> of
+# .github/workflows/pages.yml"), so a docs figure added to the catalogue is held here too. Tags:
+# kpi-within (the step is not timed by within.sh with WITHIN_RECORD), kpi-temp (the record file is
+# not ${{ runner.temp }}/kpi/<id>), kpi-timeout, kpi-record, kpi-check and kpi-fetch.
+pages_kpi_departures() {
+    key=$(awk '/^  [a-z_-]+:$/{name=$0; next} /^    name: Build documentation$/{print name}' "$1")
+    if [ "$(printf '%s\n' "$key" | grep -c .)" -ne 1 ]; then
+        echo "kpi-check: $(printf '%s\n' "$key" | grep -c .) job(s) named Build documentation, want one"
+        return
+    fi
+    jq -r '.figures[] | [.id, ((.measured_by | capture("around the step (?<s>.*) of \\.github/workflows/pages\\.yml") | .s) // "")] | join("\t")' \
+        "$2" >"$work/pages.kpi.figures"
+    awk -v key="$key" '$0 == key {on=1; next} on && /^  [^ #]/{on=0} on' "$1" |
+        awk -v figures="$work/pages.kpi.figures" \
+            -v want_if="steps.paths.outputs.class != 'planning'" \
+            -v want_check="cargo run -q --locked -p spindle-kpi -- check --job docs --lane docs --against HEAD^1" \
+            -v want_build="sh scripts/within.sh 180 sh -c 'npm --prefix website ci && npm --prefix website run build'" '
+        function value(line) { sub(/^ *(- )?[A-Za-z_-]+: */, "", line); return line }
+        BEGIN {
+            FS = "\n"
+            while ((getline line < figures) > 0) {
+                nf++
+                fid[nf] = line; sub(/\t.*$/, "", fid[nf])
+                fstep[nf] = line; sub(/^[^\t]*\t?/, "", fstep[nf])
+            }
+        }
+        /^    timeout-minutes:/ { job_timeout = value($0); next }
+        /^          fetch-depth:/ { fetch = value($0) }
+        /^      - / { step++ }
+        step == 0 { next }
+        /^ *(- )?if: */ { cond[step] = value($0) }
+        /^ *(- )?timeout-minutes:/ { tmo[step] = value($0) }
+        /^ *(- )?name: */ { name[step] = value($0); next }
+        /^ *(- )?run: */ { run[step] = value($0) }
+        /^          WITHIN_RECORD:/ { rec[step] = value($0) }
+        END {
+            if (fetch != "2")
+                print "kpi-fetch: the checkout fetches depth [" fetch "], want 2 for --against HEAD^1"
+            if (nf == 0)
+                print "kpi-record: the catalogue holds no figure"
+            bind = 0; checks = 0; check = 0
+            for (s = 1; s <= step; s++) {
+                if (name[s] == "Bind the built site to its source commit") bind = s
+                if (run[s] == want_check) { checks++; check = s }
+            }
+            if (checks != 1)
+                print "kpi-check: " checks " step(s) run [" want_check "], want one"
+            else {
+                if (!bind || check < bind)
+                    print "kpi-check: the check is step " check ", want it after the provenance step " bind
+                if (cond[check] != want_if)
+                    print "kpi-check: the check step has if [" cond[check] "], want [" want_if "]"
+            }
+            timed = 0
+            for (i = 1; i <= nf; i++) {
+                id = fid[i]
+                if (fstep[i] == "") {
+                    print "kpi-record: " id ": its measured_by names no step of .github/workflows/pages.yml"
+                    continue
+                }
+                t = 0; n = 0
+                for (s = 1; s <= step; s++) if (name[s] == fstep[i]) { t = s; n++ }
+                if (n != 1) {
+                    print "kpi-within: " id ": " n " step(s) named " fstep[i] ", want one"
+                    continue
+                }
+                if (run[t] !~ /^sh scripts\/within\.sh [0-9][0-9]* /)
+                    print "kpi-within: " id ": " fstep[i] " runs [" run[t] "], not under sh scripts/within.sh <bound>"
+                else {
+                    bound = run[t]
+                    sub(/^sh scripts\/within\.sh /, "", bound)
+                    sub(/ .*$/, "", bound)
+                    if (tmo[t] == "" || bound + 0 > tmo[t] * 60)
+                        print "kpi-timeout: " id ": " fstep[i] " has timeout-minutes [" tmo[t] "], want one at or above its bound of " bound " s"
+                    timed += tmo[t]
+                }
+                # D3: the bound of 180 s fails the build step before its timeout of 4 minutes ends it.
+                if (fstep[i] == "Build the Docusaurus site" && run[t] != want_build)
+                    print "kpi-within: " id ": " fstep[i] " runs [" run[t] "], want [" want_build "]"
+                if (fstep[i] == "Build the Docusaurus site" && tmo[t] != "4")
+                    print "kpi-timeout: " id ": " fstep[i] " has timeout-minutes [" tmo[t] "], want 4, above its bound of 180 s"
+                if (rec[t] == "")
+                    print "kpi-within: " id ": " fstep[i] " sets no WITHIN_RECORD"
+                else if (rec[t] != "${{ runner.temp }}/kpi/" id)
+                    print "kpi-temp: " id ": WITHIN_RECORD is [" rec[t] "], want ${{ runner.temp }}/kpi/" id
+                want_record = "cargo run -q --locked -p spindle-kpi -- record " id " --from-file \"$RUNNER_TEMP/kpi/" id "\""
+                r = 0; n = 0
+                for (s = 1; s <= step; s++) if (run[s] == want_record) { r = s; n++ }
+                if (n != 1)
+                    print "kpi-record: " id ": " n " step(s) run [" want_record "], want one"
+                else {
+                    if (r < t || (check && r > check))
+                        print "kpi-record: " id ": recorded in step " r ", want it after its step " t " and before the check step " check
+                    if (cond[r] != want_if)
+                        print "kpi-record: " id ": the record step has if [" cond[r] "], want [" want_if "]"
+                }
+            }
+            if (timed > job_timeout + 0)
+                print "kpi-timeout: the timed steps sum " timed " minute(s), over the job timeout of " job_timeout
+        }'
+}
+
+# This tree holds; under it, the page check's run line of story:docs-page-check-cached is unchanged
+# (pages_departures above, D10).
+cases=$((cases + 1))
+pages_kpi_departures "$pages_yml" "$pages_kpi_catalogue" >"$work/pages.out"
+[ ! -s "$work/pages.out" ] ||
+    fail "pages.yml's Build documentation departs from story:kpi-docs-figures: $(tr '\n' ';' <"$work/pages.out")"
+
+# A stub of this tree's pages.yml changed by one awk or sed program fails with its tag.
+expect_pages_kpi() {
+    tag=$1
+    what=$2
+    shift 2
+    "$@" >"$work/pages.stub.yml"
+    cases=$((cases + 1))
+    if cmp -s "$pages_yml" "$work/pages.stub.yml"; then
+        fail "pages.yml stub '$what' changes nothing in pages.yml"
+        return
+    fi
+    pages_kpi_departures "$work/pages.stub.yml" "$pages_kpi_catalogue" >"$work/pages.out"
+    grep -q "^$tag: " "$work/pages.out" ||
+        fail "pages.yml stub '$what' is not refused with '$tag': [$(tr '\n' ';' <"$work/pages.out")]"
+}
+
+# drop_in_step <step name> <line pattern>: this tree's pages.yml without the lines of that step that
+# match the pattern.
+drop_in_step() {
+    awk -v step="$1" -v pat="$2" '
+        /^      - / { on = 0 }
+        $0 == "      - name: " step { on = 1 }
+        on && $0 ~ pat { next }
+        { print }' "$pages_yml"
+}
+
+expect_pages_kpi kpi-within "Check generated pages without WITHIN_RECORD" \
+    drop_in_step "Check generated pages" '^        env:$|^          WITHIN_RECORD:'
+expect_pages_kpi kpi-within "Build the Docusaurus site without WITHIN_RECORD" \
+    drop_in_step "Build the Docusaurus site" '^        env:$|^          WITHIN_RECORD:'
+expect_pages_kpi kpi-within "Build the Docusaurus site outside within.sh" \
+    sed "s|run: sh scripts/within.sh 180 sh -c 'npm --prefix website ci && npm --prefix website run build'\$|run: npm --prefix website ci \&\& npm --prefix website run build|" "$pages_yml"
+expect_pages_kpi kpi-within "Build the Docusaurus site timing npm run build alone" \
+    sed "s|run: sh scripts/within.sh 180 sh -c 'npm --prefix website ci && npm --prefix website run build'\$|run: npm --prefix website ci \&\& sh scripts/within.sh 180 npm --prefix website run build|" "$pages_yml"
+expect_pages_kpi kpi-timeout "Build the Docusaurus site without its timeout-minutes" \
+    drop_in_step "Build the Docusaurus site" '^        timeout-minutes:'
+expect_pages_kpi kpi-timeout "Build the Docusaurus site with a timeout of 3 minutes, its bound" \
+    awk '/^      - / { on = 0 } $0 == "      - name: Build the Docusaurus site" { on = 1 }
+        on && /^        timeout-minutes:/ { print "        timeout-minutes: 3"; next } { print }' "$pages_yml"
+expect_pages_kpi kpi-timeout "Build the Docusaurus site with a timeout of 5 minutes, past the job's 15" \
+    awk '/^      - / { on = 0 } $0 == "      - name: Build the Docusaurus site" { on = 1 }
+        on && /^        timeout-minutes:/ { print "        timeout-minutes: 5"; next } { print }' "$pages_yml"
+expect_pages_kpi kpi-temp "WITHIN_RECORD under target/" \
+    sed 's|WITHIN_RECORD: \${{ runner.temp }}/kpi/docs.page_check_ms$|WITHIN_RECORD: target/kpi/within/docs.page_check_ms|' "$pages_yml"
+expect_pages_kpi kpi-record "no record step for docs.build_ms" \
+    awk 'function flush() { if (block !~ /record docs\.build_ms /) printf "%s", block; block = "" }
+        /^      - / { flush() }
+        { block = block $0 "\n" }
+        END { flush() }' "$pages_yml"
+expect_pages_kpi kpi-record "docs.page_check_ms recorded from another file" \
+    sed 's|--from-file "\$RUNNER_TEMP/kpi/docs.page_check_ms"|--from-file target/kpi/within/docs.page_check_ms|' "$pages_yml"
+expect_pages_kpi kpi-record "a record step without the planning condition" \
+    awk '/^      - name: Record the page check.s time$/ { r = 1 }
+        r && /^        if: / { print "        if: always()"; r = 0; next } { print }' "$pages_yml"
+expect_pages_kpi kpi-check "no check step" \
+    sed 's|cargo run -q --locked -p spindle-kpi -- check --job docs --lane docs --against HEAD^1|true|' "$pages_yml"
+expect_pages_kpi kpi-check "the check of another job" \
+    sed 's|-- check --job docs --lane docs|-- check --job gate --lane docs|' "$pages_yml"
+expect_pages_kpi kpi-check "the check without --lane docs" \
+    sed 's|-- check --job docs --lane docs|-- check --job docs --lane ci|' "$pages_yml"
+expect_pages_kpi kpi-check "the check against main" \
+    sed 's|--lane docs --against HEAD^1|--lane docs --against main|' "$pages_yml"
+expect_pages_kpi kpi-check "the check through task" \
+    sed 's|run: cargo run -q --locked -p spindle-kpi -- check --job docs --lane docs --against HEAD^1|run: task check:kpi JOB=docs LANES=docs KPI_AGAINST=HEAD^1|' "$pages_yml"
+expect_pages_kpi kpi-check "the check before the provenance step" \
+    awk '/^      - name: Hold the docs figures$/ { held = $0; hold = 1; next }
+        hold && /^      - / { hold = 0 }
+        hold { held = held "\n" $0; next }
+        /^      - name: Bind the built site to its source commit$/ { print held }
+        { print }' "$pages_yml"
+expect_pages_kpi kpi-fetch "a checkout of depth 1" sed 's/^          fetch-depth: 2$/          fetch-depth: 1/' "$pages_yml"
+
+# A docs figure added to the catalogue whose step is not timed is refused too.
+cases=$((cases + 1))
+jq '.figures += [.figures[0] | .id = "docs.typecheck_ms" | .measured_by = "spindle-kpi record --from-file of scripts/within.sh around the step Typecheck the Docusaurus site of .github/workflows/pages.yml"]' \
+    "$pages_kpi_catalogue" >"$work/docs.stub.json"
+pages_kpi_departures "$pages_yml" "$work/docs.stub.json" >"$work/pages.out"
+grep -q '^kpi-within: docs.typecheck_ms: ' "$work/pages.out" ||
+    fail "a catalogue figure on Typecheck the Docusaurus site is not refused with kpi-within: [$(tr '\n' ';' <"$work/pages.out")]"
+
+# --- pages.yml: the docs figures, adversary of wave 52 (story:kpi-docs-figures) ------------------
+
+pages_kpi_baseline=${KPI_DOCS_BASELINE:-$root/kpi/baseline/docs.json}
+
+# A cold cache does not lock the docs figures red. Swatinem/rust-cache saves target/ in its post
+# step only under `post-if: success() || env.CACHE_ON_FAILURE == 'true'` (its action.yml:74 at the
+# pinned commit). A run that restores no cache (the toolchain or a CARGO_/RUST environment variable
+# changed, or the one main cache evicted) compiles spindle-docs cold inside the timed step (286-499
+# s in the 83 cold runs of 2026-11-28/29, main and pull requests), the check fails
+# docs.page_check_ms as worse, the job fails, the post step does not save, and the next run restores
+# nothing again, on main and on every pull request. It holds when the rust-cache step saves on
+# failure, or when spindle-docs is compiled by an untimed step before the timed one.
+cases=$((cases + 1))
+pages_kpi_job=$(awk '/^  [a-z_-]+:$/{name=$0; next} /^    name: Build documentation$/{print name}' "$pages_yml")
+awk -v key="$pages_kpi_job" '$0 == key {on=1; next} on && /^  [^ #]/{on=0} on' "$pages_yml" |
+    awk '
+        /^      - / { step++ }
+        /^ *(- )?uses: *Swatinem\/rust-cache@/ { cache = step }
+        step && step == cache && /^          cache-on-failure: *.?true.? *$/ { saves = 1 }
+        /^ *(- )?name: Check generated pages$/ { timed = step }
+        /^ *(- )?run: .*cargo build .*-p spindle-docs/ && step && !timed { built = 1 }
+        END { exit !(saves || built) }' ||
+    fail "pages.yml: a cold cache fails docs.page_check_ms, and the rust-cache step saves only on success, so no later run restores a cache: no cache-on-failure on the rust-cache step and no untimed cargo build of spindle-docs before Check generated pages"
+
+# The band of a sampled docs figure admits every value its own seed admits. The seed's spread was
+# read from step times of the jobs API (D1), whole seconds: a step of 12 s ran between 11 and 13 s,
+# and within.sh, which the check compares, records milliseconds of the command alone (main run
+# 46338052850: a step of 12 s, within.sh 11.945 s; the band of docs.page_check_ms starts at 11935
+# ms). So the band covers the spread widened by one second on each side.
+cases=$((cases + 1))
+jq -r --slurpfile cat "$pages_kpi_catalogue" '
+    .figures[] | . as $b
+    | ($cat[0].figures[] | select(.id == $b.id)) as $k
+    | select($k.kind == "sampled")
+    | ([((($b.value * ($k.tolerance.percent // 0)) + 99) / 100 | floor), ($k.tolerance.absolute // 0)] | max) as $band
+    | select(($b.value - $band) > ($b.spread.min - 1000) or ($b.value + $band) < ($b.spread.max + 1000))
+    | "\($b.id): band \($b.value - $band)..\($b.value + $band) ms, its seed \($b.spread.min)..\($b.spread.max) ms in whole seconds"' \
+    "$pages_kpi_baseline" >"$work/pages.band.out"
+[ ! -s "$work/pages.band.out" ] ||
+    fail "a docs band excludes values its seed holds at one second of resolution: $(tr '\n' ';' <"$work/pages.band.out")"
 
 rm -rf "$work"
 if [ "$failures" -ne 0 ]; then
