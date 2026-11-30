@@ -149,23 +149,24 @@ fn a_serving_probe_does_not_report_success_for_a_reply_never_acknowledged() {
     let caller = caller_with_a_small_window(probe.port);
     let reply = send_line(&caller);
 
-    // The caller reads nothing for longer than the probe lingers.
+    // The caller reads nothing for longer than the probe lingers; the probe ends within 3 s, so a
+    // `serve` that ignores `--linger` fails here.
     let status = probe.exit_within(Duration::from_secs(3));
     let held = received(&caller);
     assert!(
         held < reply,
         "precondition: the caller was meant to hold less than the {reply}-byte reply, holds {held}"
     );
-    if let Some(status) = status {
-        let stdout = probe.rest();
-        assert!(
-            !status.success(),
-            "the serving probe exited {status} and printed {:?} while its caller had received \
-             and acknowledged {held} of the {reply} bytes of its reply: in a guest init powers \
-             off now, the rest of the reply is lost, and the probe reported it served",
-            stdout.trim()
-        );
-    }
+    let status =
+        status.expect("a probe given --linger 1 ends within 3 s of an unacknowledged reply");
+    let stdout = probe.rest();
+    assert!(
+        !status.success(),
+        "the serving probe exited {status} and printed {:?} while its caller had received \
+         and acknowledged {held} of the {reply} bytes of its reply: in a guest init powers \
+         off now, the rest of the reply is lost, and the probe reported it served",
+        stdout.trim()
+    );
 }
 
 #[test]

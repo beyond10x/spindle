@@ -537,7 +537,12 @@ const SETTLE_WITHIN_SETTING: &str = "settle_within";
 /// A value that is not a whole number of seconds, at least 1, naming the variable.
 pub(crate) fn settle_within() -> Result<Duration> {
     let variable = format!("{ENV_SETTING_PREFIX}{}", env_name(SETTLE_WITHIN_SETTING));
-    let Some(raw) = std::env::var_os(&variable) else {
+    settle_within_of(&variable, std::env::var_os(&variable))
+}
+
+/// [`settle_within`] of the value `raw` of the variable `variable`, `None` where it is unset.
+fn settle_within_of(variable: &str, raw: Option<std::ffi::OsString>) -> Result<Duration> {
+    let Some(raw) = raw else {
         return Ok(spindle_host::SETTLE_WITHIN);
     };
     let raw = raw.to_string_lossy();
@@ -714,4 +719,33 @@ fn print(out: &mut impl Write, report: &Report) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without the setting a component waits the production settle bound, 10 s; with it, the
+    /// whole seconds it names (`story:test-step-headroom`).
+    #[test]
+    fn the_settle_bound_without_the_setting_is_ten_seconds() {
+        let variable = "SPINDLE_SETTING_SETTLE_WITHIN";
+        assert_eq!(
+            settle_within_of(variable, None).expect("the default"),
+            Duration::from_secs(10)
+        );
+        assert_eq!(
+            settle_within_of(variable, Some("3".into())).expect("3 s"),
+            Duration::from_secs(3)
+        );
+        for refused in ["0", "-1", "1.5", "ten"] {
+            let error = settle_within_of(variable, Some(refused.into()))
+                .expect_err("refused")
+                .to_string();
+            assert!(
+                error.contains(variable) && error.contains("at least 1"),
+                "{error}"
+            );
+        }
+    }
 }

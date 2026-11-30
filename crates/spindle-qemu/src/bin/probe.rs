@@ -122,13 +122,14 @@ fn serve(listen: SocketAddr, linger: Duration) -> Result<(), String> {
     // until the caller has acknowledged every byte of it, at most `linger`, and fail naming the
     // caller if it has not. Do not wait for the caller to close its own side: the caller's guest
     // powers off once it has the reply, and nothing sends that close again if it is lost.
-    let deadline = Instant::now() + linger;
+    // A linger past what the clock can hold waits as long as it takes.
+    let deadline = Instant::now().checked_add(linger);
     loop {
         let unacknowledged = unacknowledged(&stream)?;
         if unacknowledged == 0 {
             break;
         }
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Err(format!(
                 "{unacknowledged} bytes of the reply to {peer} not acknowledged within {linger:?}"
             ));
@@ -249,18 +250,19 @@ enum Wait {
 }
 
 /// Polls `queued`, a reader of the bytes the peer has not acknowledged yet, until it returns 0
-/// or `linger` has passed; a failed read ends the wait with its error.
+/// or `linger` has passed; a failed read ends the wait with its error. A linger past what the
+/// clock can hold waits as long as it takes.
 fn close_acknowledged(
     mut queued: impl FnMut() -> Result<usize, String>,
     linger: Duration,
 ) -> Result<Wait, String> {
-    let deadline = Instant::now() + linger;
+    let deadline = Instant::now().checked_add(linger);
     loop {
         let unacknowledged = queued()?;
         if unacknowledged == 0 {
             return Ok(Wait::Acknowledged);
         }
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Ok(Wait::Unacknowledged(unacknowledged));
         }
         std::thread::sleep(Duration::from_millis(20));

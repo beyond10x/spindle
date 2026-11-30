@@ -17,8 +17,8 @@
 //! One lane per component and call reads the component's committed events through a reading
 //! handle of its own ([`spindle_kernel::Reading::events_placed_after`]), on a thread of its
 //! own, and posts those bound to its call in order. A post that fails, or that is answered
-//! anything but `2xx`, is sent again after a pause that doubles from [`FIRST_PAUSE`] up to the
-//! call's `backoff_cap_ms` (5 s unless the table names one), without end, and the lane's later
+//! anything but `2xx`, is sent again after a pause that doubles from [`FIRST_PAUSE`], or the cap where that is
+//! shorter, up to the call's `backoff_cap_ms` (5 s unless the table names one), without end, and the lane's later
 //! events wait for it. A stopped lane leaves after the post under way, at most the call's
 //! `timeout_ms`, and gives up a read that waits for the store's feed
 //! ([`spindle_kernel::Reading::events_placed_after_unless_stopped`]). Once every bound event of a
@@ -574,7 +574,7 @@ impl Delivery {
             "fields": spindle_ingress::decimals(&self.ir, fields, &committed.event.payload),
         })
         .to_string();
-        let mut pause = FIRST_PAUSE;
+        let mut pause = FIRST_PAUSE.min(self.sent.backoff_cap());
         loop {
             match self.sent.post(runtime, body.clone()) {
                 Ok(()) => return true,
