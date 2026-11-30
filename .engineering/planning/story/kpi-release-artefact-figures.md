@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:kpi-release-artefact-figures
 kind: story
-status: active
+status: implemented
 title: The release workflow refuses to publish a binary, image or UI bundle that grew past its baseline
 relations:
 - decomposes: epic:kpi-ratchet
@@ -19,10 +19,11 @@ scope:
   path: kpi/baseline/artefact.json
 - confidence: cited
   path: scripts/release-linux-binary.adversary-test.sh
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T04:18:39Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-30T04:18:39Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "active", to: "implemented", at: "2026-11-30T08:23:36Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":2,"review_outcome":10}}}
 ---
 # The release workflow refuses to publish a binary, image or UI bundle that grew past its baseline
 

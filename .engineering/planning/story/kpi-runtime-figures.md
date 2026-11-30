@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:kpi-runtime-figures
 kind: story
-status: active
+status: implemented
 title: The runtime cost of two fixed workloads is counted exactly and held by the baseline
 relations:
 - decomposes: epic:kpi-ratchet
@@ -45,10 +45,11 @@ scope:
   path: scripts/kpi-catalogue.adversary-test.sh
 - confidence: cited
   path: ui/src/api/generated
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T04:18:38Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-30T04:18:39Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "active", to: "implemented", at: "2026-11-30T08:23:35Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":2,"review_outcome":10}}}
 ---
 # The runtime cost of two fixed workloads is counted exactly and held by the baseline
 
