@@ -84,7 +84,7 @@ tasks:
     cmds:
       - cargo nextest run --workspace --locked --no-run
       - defer: { task: test:slowest }
-      - sh scripts/within.sh 120 cargo nextest run --workspace --locked
+      - sh scripts/within.sh 120 env -u NEXTEST_TEST_THREADS cargo nextest run --workspace --locked
 
   test:slowest:
     desc: The ten slowest tests of the last nextest run of the profile NEXTEST_PROFILE, default unless given, read from its JUnit report
