@@ -245,11 +245,34 @@ awk '/^\[/{section=$0} /slow-timeout/{print section " " $0}' "$nextest_toml" >"$
 [ "$(cat "$work/timeouts")" = '[profile.default] slow-timeout = { period = "30s", terminate-after = 2 }' ] ||
     fail "nextest.toml's slow-timeout is not the default profile's 30 s x 2 alone: $(cat "$work/timeouts")"
 
+# --- every nextest run of the Taskfile runs its profile's test threads --------------------------
+
+# A build wrapper sets NEXTEST_TEST_THREADS to its own width, which beats a profile's test-threads:
+# slot gives a job on a build node the node's free cores at the job's start, 1 or 2 on a busy node,
+# and `task check` reaches its test step minutes later. Every cargo nextest run that runs tests (not
+# a --no-run build) drops it, so its profile's count applies. Prints each Taskfile line that keeps it.
+nextest_thread_faults() {
+    awk '/cargo nextest run/ && !/--no-run/ && !/env -u NEXTEST_TEST_THREADS / { print FILENAME ":" FNR ": " $0 }' "$1"
+}
+cases=$((cases + 1))
+thread_faults=$(nextest_thread_faults "$taskfile")
+[ -z "$thread_faults" ] ||
+    fail "a nextest run of the Taskfile keeps a build wrapper's NEXTEST_TEST_THREADS over its profile's test-threads: $thread_faults"
+# The check refuses the test step of task check with NEXTEST_TEST_THREADS kept.
+cases=$((cases + 1))
+awk '/^  check:the_tests_pass_within_the_budget:/{on=1} on && /within.sh 120 env /{sub(/env -u NEXTEST_TEST_THREADS /, "env "); on=0} {print}' \
+    "$taskfile" >"$work/Taskfile.threads.yml"
+if cmp -s "$taskfile" "$work/Taskfile.threads.yml"; then
+    fail "the stub that keeps NEXTEST_TEST_THREADS in check:the_tests_pass_within_the_budget changes nothing"
+elif [ -z "$(nextest_thread_faults "$work/Taskfile.threads.yml")" ]; then
+    fail "nextest_thread_faults passes a test step of task check that keeps NEXTEST_TEST_THREADS"
+fi
+
 # --- check:macos and CI's macOS job (story:macos-lanes-within-budget) ---------------------------
 
 # The macOS job's lanes are the four cargo test lines it ran before: the packages they built and
 # the tests they selected, as the NEXTEST line of check:macos and the macos profile's default-filter.
-macos_nextest='env -u CLOUDSPEC_ESS_SYSTEM_DIR -u CLOUDSPEC_ESS_PORT -u CLOUDSPEC_ESS_CALLER_HEADER -u CLOUDSPEC_ESS_SECRET_HEADER -u CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN -u CLOUDSPEC_ESS_SYSTEM -u CLOUDSPEC_ESS_DOMAIN -u CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER cargo nextest run --locked --profile macos -p spindle-spec -p spindle-capability -p spindle-kernel -p spindle-timer -p spindle-channel -p spindle-telemetry -p spindle-host -p spindle-conformance -p spindle-cli -p spindle-qemu -p spindle-firecracker'
+macos_nextest='env -u NEXTEST_TEST_THREADS -u CLOUDSPEC_ESS_SYSTEM_DIR -u CLOUDSPEC_ESS_PORT -u CLOUDSPEC_ESS_CALLER_HEADER -u CLOUDSPEC_ESS_SECRET_HEADER -u CLOUDSPEC_ESS_TRUSTED_CALLER_TOKEN -u CLOUDSPEC_ESS_SYSTEM -u CLOUDSPEC_ESS_DOMAIN -u CLOUDSPEC_ESS_TRUSTED_CALLER_HEADER cargo nextest run --locked --profile macos -p spindle-spec -p spindle-capability -p spindle-kernel -p spindle-timer -p spindle-channel -p spindle-telemetry -p spindle-host -p spindle-conformance -p spindle-cli -p spindle-qemu -p spindle-firecracker'
 macos_filter='package(=spindle-spec) | package(=spindle-capability) | package(=spindle-kernel) | package(=spindle-timer) | package(=spindle-channel) | package(=spindle-telemetry) | package(=spindle-host) | package(=spindle-conformance) | (binary_id(=spindle-cli::spindle-cli) & (test(~admit::) | test(~conform::) | test(~run::) | test(~replay::))) | (binary_id(=spindle-qemu::spindle-qemu) & test(~off_linux::)) | (binary_id(=spindle-firecracker::spindle-firecracker) & test(~off_linux::))'
 
 # macos_install_checked <job> <VAR>: a step of the job pins <VAR>_SHA256 and checks its download

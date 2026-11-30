@@ -12,6 +12,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ess_compiler::EssIr;
@@ -54,10 +55,16 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// `ess/` compiled once per test process: a walk opens two or three targets per seed, and compiling
+/// the specification for each one was most of a walk's time.
 fn ir() -> EssIr {
-    spindle_spec::load(&root().join("ess"))
-        .expect("ess/ loads")
-        .ir
+    static IR: OnceLock<EssIr> = OnceLock::new();
+    IR.get_or_init(|| {
+        spindle_spec::load(&root().join("ess"))
+            .expect("ess/ loads")
+            .ir
+    })
+    .clone()
 }
 
 fn laptop() -> Environment {
