@@ -20,6 +20,15 @@ are Spindle's releases.
   variable with `--stdin`, `--scenario` or `--component`, and a document call of a consumer's name
   exit 2; a URL off loopback over `http://` exits 1; an event no component publishes, or one kept
   in `memory`, exits 3. Before, each of these variables was named on stderr and ignored.
+- The release workflow holds the sizes it is about to publish against `kpi/baseline/artefact.json`
+  before anything is pushed, signed or uploaded: a new `kpi` job records the published
+  `b10x-spindle` of each of the five targets, the two UI bundles and, when the image was built,
+  each image's uncompressed size, and checks them against the release before; `image-push`,
+  `image-manifest`, `sign` and `publish` need it. It runs on the release pull request too
+  (`Cargo.toml` and `kpi/baseline/artefact.json` join its paths), so the sizes are taken in before
+  the tag; a backfill takes `baseline_from_main` to hold a tag against `main`'s baseline
+  (`story:kpi-release-artefact-figures`).
+
 ### Fixed
 
 - An `updates:` outcome whose `sets:` writes the subject's identity (ess/23) re-keys the row in
@@ -30,14 +39,6 @@ are Spindle's releases.
   identity updates or removes the moved row. The removal and the creation commit in one write
   group, so a row created under the new identity in between refuses the command with the store's
   conflict and writes nothing (`story:an-update-that-writes-the-identity-moves-the-row`).
-- The release workflow holds the sizes it is about to publish against `kpi/baseline/artefact.json`
-  before anything is pushed, signed or uploaded: a new `kpi` job records the published
-  `b10x-spindle` of each of the five targets, the two UI bundles and, when the image was built,
-  each image's uncompressed size, and checks them against the release before; `image-push`,
-  `image-manifest`, `sign` and `publish` need it. It runs on the release pull request too
-  (`Cargo.toml` and `kpi/baseline/artefact.json` join its paths), so the sizes are taken in before
-  the tag; a backfill takes `baseline_from_main` to hold a tag against `main`'s baseline
-  (`story:kpi-release-artefact-figures`).
 
 ## [0.43.0] - 2026-11-30
 
