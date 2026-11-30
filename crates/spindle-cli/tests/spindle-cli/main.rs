@@ -127,6 +127,7 @@ mod served_operations;
 mod served_world;
 mod spec_change;
 mod split_causes;
+mod split_restart;
 mod state_lock;
 mod state_move;
 mod stdin_bindings;

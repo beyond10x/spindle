@@ -169,6 +169,92 @@ pub const DEAD_LETTER_CASES: &[Case] = &[
     },
 ];
 
+/// The cases of a store that keeps a delivery cursor ([`Store::delivery_position`]): the memory,
+/// SQLite and PostgreSQL stores (`story:committed-events-survive-restart`). A store that keeps
+/// none, the IndexedDB one, runs [`CASES`] alone.
+pub const DELIVERY_CASES: &[Case] = &[
+    Case {
+        name: "a_store_holds_no_delivery_cursor_before_one_is_saved",
+        run: a_store_holds_no_delivery_cursor_before_one_is_saved,
+    },
+    Case {
+        name: "the_last_delivery_cursor_saved_is_read_back",
+        run: the_last_delivery_cursor_saved_is_read_back,
+    },
+];
+
+fn delivery_position(case: &str, store: &mut dyn Store) -> Option<u64> {
+    store
+        .delivery_position()
+        .unwrap_or_else(|error| panic!("{case}: the delivery cursor reads: {error}"))
+}
+
+fn delivered(case: &str, store: &mut dyn Store, position: u64) {
+    store
+        .delivered(position)
+        .unwrap_or_else(|error| panic!("{case}: the delivery cursor {position} is saved: {error}"));
+}
+
+/// A store no cursor was saved in answers `None`, events committed or not: no cursor is not the
+/// cursor `0`.
+fn a_store_holds_no_delivery_cursor_before_one_is_saved(store: &mut dyn Store) {
+    let case = "a_store_holds_no_delivery_cursor_before_one_is_saved";
+    assert_eq!(
+        delivery_position(case, store),
+        None,
+        "{case}: an empty store"
+    );
+    store
+        .commit_events(&[named("P")], &[])
+        .unwrap_or_else(|error| panic!("{case}: the events commit: {error}"));
+    assert_eq!(
+        delivery_position(case, store),
+        None,
+        "{case}: a store holding an event"
+    );
+}
+
+/// The cursor saved is read back, `0` included; a later save wins, whether it names a position
+/// past the last one or before it.
+fn the_last_delivery_cursor_saved_is_read_back(store: &mut dyn Store) {
+    let case = "the_last_delivery_cursor_saved_is_read_back";
+    delivered(case, store, 0);
+    assert_eq!(
+        delivery_position(case, store),
+        Some(0),
+        "{case}: 0 is a cursor"
+    );
+    store
+        .commit_events(&[named("P")], &[])
+        .unwrap_or_else(|error| panic!("{case}: the events commit: {error}"));
+    let head = store
+        .events_head()
+        .unwrap_or_else(|error| panic!("{case}: the head reads: {error}"));
+    delivered(case, store, head);
+    assert_eq!(
+        delivery_position(case, store),
+        Some(head),
+        "{case}: the head"
+    );
+    delivered(case, store, head + 7);
+    assert_eq!(
+        delivery_position(case, store),
+        Some(head + 7),
+        "{case}: a later save"
+    );
+    delivered(case, store, 1);
+    assert_eq!(
+        delivery_position(case, store),
+        Some(1),
+        "{case}: a later save of an earlier position"
+    );
+    assert_eq!(
+        names(&after(case, store, 0)),
+        ["P"],
+        "{case}: no save is an event"
+    );
+}
+
 /// A dead letter of the command `command`, its input naming `order`.
 fn letter(command: &str, order: &str) -> DeadLetter {
     DeadLetter {

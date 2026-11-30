@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T17:58:18Z",
+  "actor": "human:operator",
+  "artifact": "story:kpi-ci-job-figures",
+  "kind": "story",
+  "revision": 16,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46452698723 (PR 149 Gate, PostgreSQL, macOS green on 33363af347e5890f5cb4809ed6b8394c80004ae5; merged e07ab2e65e57d87e3167952859bf6217b7d6ac3c)"
+  }
+}

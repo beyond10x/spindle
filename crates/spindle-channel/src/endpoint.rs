@@ -191,6 +191,76 @@ impl Sender {
         Ok(staged)
     }
 
+    /// Stages `event` again, as [`Self::publish`] stages it, but only for the `at_least_once`
+    /// bindings it triggers to a component other than this sender's own; returns how many. After
+    /// a restart, an event the component's store committed whose envelopes were not acknowledged
+    /// is staged this way from its log (`story:committed-events-survive-restart`, D2): an
+    /// `at_most_once` envelope not sent before the restart is lost, as its delivery allows.
+    ///
+    /// An event the component does not publish stages nothing and is no error. A binding whose
+    /// `where` condition is false, or whose input the event does not fill, stages nothing: it was
+    /// reported when the event was first published.
+    ///
+    /// # Errors
+    /// [`ChannelError::NotConnected`] when a binding it restages leads to a component no channel
+    /// is connected to; nothing is staged then.
+    pub fn restage(
+        &mut self,
+        position: u64,
+        event: Event,
+        staged_at: SystemTime,
+    ) -> Result<usize, ChannelError> {
+        let publishes = self
+            .router
+            .publishes(&self.component)
+            .is_some_and(|events| events.contains(&event.name));
+        if !publishes {
+            return Ok(0);
+        }
+        let routes = self
+            .router
+            .routes()
+            .iter()
+            .filter(|route| {
+                route.event == event.name
+                    && route.delivery == Delivery::AtLeastOnce
+                    && route.to != self.component
+            })
+            .collect::<Vec<_>>();
+        if let Some(route) = routes
+            .iter()
+            .find(|route| !self.channels.contains_key(&route.to))
+        {
+            return Err(ChannelError::NotConnected {
+                binding: route.binding.clone(),
+                component: route.to.clone(),
+            });
+        }
+        let mut envelopes = Vec::with_capacity(routes.len());
+        for route in routes {
+            let Ok(Some(command)) = route.invoke(&event) else {
+                continue;
+            };
+            envelopes.push(Envelope {
+                id: DeliveryId(self.next),
+                binding: route.binding.clone(),
+                from: self.component.clone(),
+                to: route.to.clone(),
+                delivery: route.delivery,
+                on_failure: route.on_failure,
+                attempt: 1,
+                command,
+                sent_at_us: None,
+            });
+            self.next += 1;
+        }
+        let staged = envelopes.len();
+        for envelope in envelopes {
+            self.outbox.stage(position, staged_at, envelope);
+        }
+        Ok(staged)
+    }
+
     /// The [`DeliveryId`] the next envelope this sender stages carries. Ids are minted one after
     /// another, so the envelopes one [`publish`](Self::publish) staged carry every id from the one
     /// this answers before it up to, not including, the one it answers after it. Reads only.

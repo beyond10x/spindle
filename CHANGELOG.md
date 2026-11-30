@@ -19,6 +19,36 @@ are Spindle's releases.
   synthesised once per test run, not per test: the first test process builds it under an
   exclusive file lock into `target/` and publishes it by `rename` under the digest of its sources,
   and the conformance tests and `conform` cases on `ess/` read it (`story:test-step-headroom`).
+- `run --component` keeps the component's state across runs and delivers, after a restart, the
+  events its store committed before a crash whose `at_least_once` envelopes were not
+  acknowledged. `--state <dir>` is taken with `--component` where `store.durable` is bound to
+  `sqlite` (`<dir>/<component>.sqlite`, the directory locked as a served run locks its own); with
+  `postgres` the component's tables are opened from the `database_*` settings (`database_lease`
+  is refused). The store keeps a delivery cursor in its own log (`Store::delivery_position`,
+  `Store::delivered`), saved once a call settled with nothing staged or unacknowledged; on start,
+  once every link is up and before the ingress reads ready or a tick starts, the component stages
+  the events committed after it again for its `at_least_once` bindings only (`Sender::restage`)
+  and waits until they settle. A store with no cursor yet saves its head and replays nothing; a
+  served run on a store holding a cursor keeps it too, and `state move` leaves it behind. An
+  `at_most_once` event not sent before a crash is lost, and a restart starts each periodic binding
+  anew. The replay settles its whole backlog under one `settle_within` bound
+  (`story:committed-events-survive-restart`).
+
+### Changed
+
+- `spindle-kpi take` and `spindle-kpi check` (`task kpi:take`, `task check:kpi`) refuse with
+  exit 2 a measurement directory that does not exist or holds no measurement of a figure of their
+  lanes and job, of either kind; the refusal names the directory, the lanes and the job, and says
+  that a directory downloaded for a run on a build node sits in the tree, outside `target/` and
+  outside every path `.gitignore` names. A lane the call does not hold refuses nothing. `take`
+  ends with `kpi: take: <dir>: <n> figures of lanes <lanes> measured, <w> taken into the
+  baseline`, so a take that changes nothing still names what it read
+  (`story:kpi-take-refuses-an-empty-measurement`).
+
+## [0.47.0] - 2026-11-30
+
+### Added
+
 - The Gate, macOS and Build documentation jobs hold their own wall time against
   `kpi/baseline/ci.json`: a first step writes the job's start, and a step "Hold the job's wall
   time" records `ci.<job>.wall_ms` and runs `spindle-kpi check --job <job> --lane ci` (the last

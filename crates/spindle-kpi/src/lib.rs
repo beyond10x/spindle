@@ -63,6 +63,37 @@ impl Paths {
     pub fn baseline(&self, lane: &str) -> PathBuf {
         self.root.join(baseline_path(lane))
     }
+
+    /// The directory of measurements as given, relative to the root unless it was absolute.
+    pub fn measured_shown(&self) -> String {
+        self.measured
+            .strip_prefix(&self.root)
+            .unwrap_or(&self.measured)
+            .display()
+            .to_string()
+    }
+}
+
+/// Where a measurement directory downloaded from a CI run sits for a run on a build node.
+pub const DOWNLOADED_HINT: &str = "a directory downloaded for a run on a build node sits in the tree, outside target/ and outside every path .gitignore names (for example kpi-measured/ at the root, removed after the take): the build node receives the tree without either";
+
+/// The refusal of a measurement directory that holds no measurement of the call's figures: one
+/// that does not exist, is empty or holds only figures of other lanes or jobs. `job` is the job
+/// the call is about, when it names one.
+pub fn no_figure_measured(paths: &Paths, lanes: &[String], job: Option<&str>) -> anyhow::Error {
+    let dir = paths.measured_shown();
+    let state = if paths.measured.exists() {
+        "holds"
+    } else {
+        "does not exist, so it holds"
+    };
+    let of = match job {
+        Some(job) => format!("job {job} in lanes {}", lanes.join(",")),
+        None => format!("lanes {}", lanes.join(",")),
+    };
+    anyhow!(
+        "the measurement directory {dir} {state} no measurement of a figure of {of}; {DOWNLOADED_HINT}"
+    )
 }
 
 /// `ess/kpi/<lane>.json`, relative to the root.
