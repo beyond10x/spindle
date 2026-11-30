@@ -2523,5 +2523,71 @@ for k_item in kpi_gates_publication:needs-image-push kpi_gates_publication:needs
     fi
 done
 
+# --- wave 50 U4 adversary, round 1 ------------------------------------------------------------
+# Each copy breaks one promise of the kpi job and must be refused by at least one kpi_* predicate.
+# adversary_w50_u4_r1_image_ran_not_success: IMAGE_RAN is not the image job's success, so a tag
+#   run whose image ran records and checks no image size (acceptance: the nine sizes are held).
+# adversary_w50_u4_r1_describe_keeps_distance: `git describe` without --abbrev=0 answers
+#   <tag>-<n>-g<hash> whenever HEAD^ is past the previous release, as on every real tag run, and
+#   --against then names HEAD^ (git resolves a describe name), not the release before (D3).
+# adversary_w50_u4_r1_kpi_job_continue_on_error: a kpi job that may fail reports success to
+#   needs.kpi.result, so image-push, image-manifest, sign and publish run on a red check.
+# adversary_w50_u4_r1_check_step_continue_on_error: the same for the check step alone.
+cat >"$kpi/r1-mutant.awk" <<'AWK'
+function swap(s, from, to,    i) {
+    i = index(s, from)
+    return i ? substr(s, 1, i - 1) to substr(s, i + length(from)) : s
+}
+/^  [a-z][a-z0-9_-]*:$/ { jn = substr($1, 1, length($1) - 1) }
+/^[^ ]/ { jn = "" }
+kind == "image-ran-not-success" && jn == "kpi" { $0 = swap($0, "IMAGE_RAN: ${{ needs.image.result == 'success' }}", "IMAGE_RAN: ${{ needs.image.result == 'skipped' }}") }
+kind == "describe-keeps-distance" && jn == "kpi" { $0 = swap($0, "git describe --tags --abbrev=0 --match", "git describe --tags --match") }
+kind == "kpi-job-continue-on-error" && jn == "kpi" && $0 == "    runs-on: ubuntu-24.04" { print; $0 = "    continue-on-error: true" }
+kind == "check-step-continue-on-error" && jn == "kpi" && $0 == "      - name: Hold the artefact sizes against the baseline" { print; $0 = "        continue-on-error: true" }
+{ print }
+AWK
+# HEAD^ is one commit past the release before here, as on a real tag run: 0.44.0 is cut
+# from a main that moved on after 0.43.0.
+kgit checkout -q -f main
+printf 'of 0.44.0\n' >"$kg/kpi/baseline/artefact.json"
+kgit commit -q -a -m 0.44.0 && kgit tag -a 0.44.0 -m 0.44.0
+kgit checkout -q -f 0.43.0
+kpi_r1_distance() {
+    krun "$1" kpi "- name: Hold the artefact sizes against the baseline" "$kpi/r1-check.sh" ||
+        { echo "no check step"; return 1; }
+    kgit checkout -q -f 0.44.0
+    : >"$kpi/c-log"
+    : >"$kpi/c-fails"
+    (cd "$kg" && KPI_STUB_LOG=$kpi/c-log KPI_STUB_FAILS=$kpi/c-fails GITHUB_EVENT_NAME=push GITHUB_SHA=$kpi_main \
+        BASELINE_FROM_MAIN=false IMAGE_RAN=false TAG=0.44.0 COMMIT=x GITHUB_STEP_SUMMARY=$kpi/c-summary \
+        bash "$kpi/r1-check.sh" >"$kpi/c-out" 2>&1 </dev/null)
+    k_status=$?
+    kgit checkout -q -f 0.43.0
+    [ "$k_status" -eq 0 ] && [ "$(cat "$kpi/c-log")" = "check --job release --lane artefact --against 0.43.0 | baseline of 0.44.0" ] ||
+        { echo "a tag run two commits past the release before does not check against 0.43.0: $(tr '\n' ';' <"$kpi/c-log")"; return 1; }
+}
+for k_kind in image-ran-not-success describe-keeps-distance kpi-job-continue-on-error check-step-continue-on-error; do
+    k_case=adversary_w50_u4_r1_$(printf '%s' "$k_kind" | tr - _)
+    awk -v kind="$k_kind" -f "$kpi/r1-mutant.awk" "$workflow" >"$kpi/r1-$k_kind.yml"
+    cases=$((cases + 1))
+    if cmp -s "$workflow" "$kpi/r1-$k_kind.yml"; then
+        fail "$k_case: the copy '$k_kind' is release.yml unchanged"
+        continue
+    fi
+    k_refused=
+    for k_pred in kpi_gates_publication kpi_needs kpi_if kpi_permissions kpi_records kpi_image_size kpi_against \
+        kpi_baseline_from_main kpi_uploads_measured kpi_paths kpi_guarded; do
+        "$k_pred" "$kpi/r1-$k_kind.yml" >/dev/null || { k_refused=$k_pred; break; }
+    done
+    [ -n "$k_refused" ] || fail "$k_case: a copy of release.yml with '$k_kind' passes every kpi predicate"
+done
+# The behaviour the describe mutant breaks, on this tree: green here, red on that copy.
+cases=$((cases + 1))
+why=$(kpi_r1_distance "$workflow") || fail "adversary_w50_u4_r1_against_release_before_at_distance: release.yml: $why"
+cases=$((cases + 1))
+if kpi_r1_distance "$kpi/r1-describe-keeps-distance.yml" >/dev/null; then
+    fail "adversary_w50_u4_r1_against_release_before_at_distance: the copy 'describe-keeps-distance' passes"
+fi
+
 echo "release-linux-binary-adversary: $cases cases, $failures failed"
 [ "$failures" -eq 0 ]
