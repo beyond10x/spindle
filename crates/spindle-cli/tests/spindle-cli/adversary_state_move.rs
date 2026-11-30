@@ -106,7 +106,7 @@ fn sql(statements: &[String]) -> Vec<String> {
             answered = client
                 .simple_query(statement)
                 .await
-                .unwrap_or_else(|error| panic!("{statement}: {error}"))
+                .unwrap_or_else(|error| panic!("{statement}: {}", crate::server_error(&error)))
                 .into_iter()
                 .filter_map(|message| match message {
                     tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0).map(str::to_owned),
@@ -1059,7 +1059,7 @@ fn a_move_with_a_serving_role_limited_to_the_stores_share_moves_the_directory() 
                 .expect("a count")
         })
         .collect();
-    let _ = sql(&[format!("DROP OWNED BY {role}"), format!("DROP ROLE {role}")]);
+    sql(&[crate::role_dropped(&role)]);
     assert!(
         served,
         "run admits the settings: {first:?} {}",

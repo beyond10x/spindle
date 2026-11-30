@@ -12,6 +12,7 @@ tasks:
   check:
     desc: The repository gate
     cmds:
+      - rm -rf target/kpi/measured/
       - aep plan artifact validate
       - task: check:the_ess_pin_is_one_release
       - task: check:changed_paths_are_classified
@@ -42,6 +43,7 @@ tasks:
       - cargo clippy --workspace --all-targets --locked -- -D warnings
       - task: check:the_kernel_builds_on_one_backend
       - task: check:the_tests_pass_within_the_budget
+      - task: check:kpi
 
   check:the_kernel_builds_on_one_backend:
     desc: spindle-kernel and its tests build without a warning with the postgres feature alone and with the sqlite feature alone, which the workspace build never selects
@@ -82,7 +84,7 @@ tasks:
     cmds:
       - cargo nextest run --workspace --locked --no-run
       - defer: { task: test:slowest }
-      - sh scripts/within.sh 120 cargo nextest run --workspace --locked
+      - sh scripts/within.sh 120 env -u NEXTEST_TEST_THREADS cargo nextest run --workspace --locked
 
   test:slowest:
     desc: The ten slowest tests of the last nextest run of the profile NEXTEST_PROFILE, default unless given, read from its JUnit report
@@ -491,3 +493,34 @@ tasks:
     desc: The adversary's cases of story:kpi-catalogue-specified, on this tree and copies of its Taskfile.yml and ess/ - the story's table of 35 figures equals the lane enums and catalogues; the fixture check fails on a stub catalogue, a baseline that does not validate, a catalogue whose ids differ from its lane enum (an unknown id, a missing variant, an entry in another lane's file, a duplicate) and a fixture no pattern names; the refusal check fails on an invalid fixture that validates or is refused elsewhere; the drift check fails on a hand edit to spindle-kpi-api
     cmds:
       - sh scripts/kpi-catalogue.adversary-test.sh {{.TASK_EXE}}
+
+  check:kpi:
+    desc: 'spindle-kpi check holds the measurements in MEASURED (default target/kpi/measured) of the job JOB (default gate) and the lanes LANES (default runtime,test,build, the lanes the Gate measures inside task check) against each lane''s enum, catalogue ess/kpi/<lane>.json and baseline kpi/baseline/<lane>.json, a lane without a baseline file not held; the baseline against the one on KPI_AGAINST when set, else main, else origin/main; the measurements of COMMIT when given, else HEAD. Exit 1 on worse, improved-not-taken, missing, baseline-worse-without-decision, stale or unmatched'
+    vars:
+      JOB: '{{.JOB | default "gate"}}'
+      LANES: '{{.LANES | default "runtime,test,build"}}'
+      MEASURED: '{{.MEASURED | default "target/kpi/measured"}}'
+    cmds:
+      - cmd: |
+          against=${KPI_AGAINST:-}
+          if [ -z "$against" ]; then
+            if git rev-parse -q --verify 'main^{commit}' >/dev/null; then against=main
+            elif git rev-parse -q --verify 'origin/main^{commit}' >/dev/null; then against=origin/main
+            else against=none; fi
+          fi
+          cargo run -q --locked -p spindle-kpi -- check --job {{.JOB}} --lane {{.LANES}} --against "$against" --measured {{.MEASURED}}{{if .COMMIT}} --commit {{.COMMIT}}{{end}}
+
+  kpi:take:
+    desc: 'spindle-kpi take writes the measured exact values of LANES (default runtime,test,build; of the job JOB alone when given) from MEASURED (default target/kpi/measured) into kpi/baseline/<lane>.json, creating a lane''s file when absent; a better value replaces the old one, a worse one only with AUTHORIZED_BY=<decision id>, which it records; a stale measurement (not of COMMIT, default HEAD, or on CI of another run) is refused'
+    vars:
+      LANES: '{{.LANES | default "runtime,test,build"}}'
+      MEASURED: '{{.MEASURED | default "target/kpi/measured"}}'
+    cmds:
+      - cargo run -q --locked -p spindle-kpi -- take --lane {{.LANES}} --measured {{.MEASURED}}{{if .JOB}} --job {{.JOB}}{{end}}{{if .COMMIT}} --commit {{.COMMIT}}{{end}}{{if .AUTHORIZED_BY}} --authorized-by {{.AUTHORIZED_BY}}{{end}}
+
+  kpi:seed:
+    desc: 'spindle-kpi seed sets the sampled figure FIGURE from RUNS, a file of <run-id> <value> lines read through gh at implementation time: the median as its value and the spread (runs, min, median, max, first and last run id) in kpi/baseline/<lane>.json, ceil(100 * max(max - median, median - min) / median) as its tolerance percent in ess/kpi/<lane>.json; a worse median or a wider band than the one set before only with AUTHORIZED_BY=<decision id>'
+    requires:
+      vars: [FIGURE, RUNS]
+    cmds:
+      - cargo run -q --locked -p spindle-kpi -- seed --figure {{.FIGURE}} --runs {{.RUNS}}{{if .AUTHORIZED_BY}} --authorized-by {{.AUTHORIZED_BY}}{{end}}

@@ -58,7 +58,7 @@ fn sql(url: &str, statement: &str) {
         client
             .batch_execute(statement)
             .await
-            .unwrap_or_else(|error| panic!("{statement}: {error}"));
+            .unwrap_or_else(|error| panic!("{statement}: {}", crate::server_error(&error)));
         drop(client);
         let _ = driver.await;
     });

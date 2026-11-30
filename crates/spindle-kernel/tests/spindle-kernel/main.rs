@@ -147,3 +147,25 @@ mod unsupported;
 mod upsert_creation_related_refusal;
 #[cfg(feature = "sqlite")]
 mod where_selected_values;
+
+/// `error` with the server's own words: its message, SQLSTATE, detail and hint where the server
+/// answered, which tokio_postgres's `Display` hides behind "db error".
+#[cfg(feature = "postgres")]
+fn server_error(error: &tokio_postgres::Error) -> String {
+    match error.as_db_error() {
+        Some(answered) => format!(
+            "{error}: {} (SQLSTATE {}){}{}",
+            answered.message(),
+            answered.code().code(),
+            answered
+                .detail()
+                .map(|detail| format!("; detail: {detail}"))
+                .unwrap_or_default(),
+            answered
+                .hint()
+                .map(|hint| format!("; hint: {hint}"))
+                .unwrap_or_default(),
+        ),
+        None => format!("{error:?}"),
+    }
+}

@@ -472,7 +472,7 @@ fn sql(statement: &str) {
         client
             .batch_execute(statement)
             .await
-            .unwrap_or_else(|error| panic!("{statement}: {error}"));
+            .unwrap_or_else(|error| panic!("{statement}: {}", crate::server_error(&error)));
         drop(client);
         let _ = driver.await;
     });
@@ -1184,7 +1184,7 @@ fn sql_value(query: &str) -> Option<String> {
         let answered = client
             .simple_query(query)
             .await
-            .unwrap_or_else(|error| panic!("{query}: {error}"))
+            .unwrap_or_else(|error| panic!("{query}: {}", crate::server_error(&error)))
             .into_iter()
             .find_map(|message| match message {
                 tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0).map(str::to_owned),

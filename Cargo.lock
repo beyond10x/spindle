@@ -2367,6 +2367,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "spindle-kpi"
+version = "0.41.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde_json",
+ "spindle-kpi-api",
+]
+
+[[package]]
+name = "spindle-kpi-api"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "spindle-node"
 version = "0.41.0"
 dependencies = [

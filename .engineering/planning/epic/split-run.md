@@ -2,13 +2,15 @@
 format: aep.planning-md/3
 id: epic:split-run
 kind: epic
-status: draft
+status: proposed
 title: 'A split run: each component, and the store, in its own process'
 summary: run --component for any specification over tcp, one front ingress, PostgreSQL through eventlog-postgres, durable delivery and a lock on SQLite state.
 relations:
 - serves: vision:spindle
 - informed_by: epic:deployment-targets
-revision: 5
+revision: 6
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T19:52:03Z", actor: "human:operator", revision: 6}
 ---
 # A split run: each component, and the store, in its own process
 

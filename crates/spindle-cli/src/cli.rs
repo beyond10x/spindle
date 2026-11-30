@@ -324,10 +324,16 @@ pub enum Command {
     /// loopback address, refusing a request that does not carry the token in the setting
     /// `ingress_token` or whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`. Before
     /// anything listens, a peer without its variable exits 1 naming every such peer and variable,
-    /// a component reached over the network without `ingress` exits 1 naming
-    /// `SPINDLE_SETTING_INGRESS`, and a component with an external cause exits 1 naming each
-    /// cause: `run --component` answers no external cause, from an `[http.<name>]` call or
-    /// otherwise, where a served `run` of the whole specification does. It prints
+    /// and a component reached over the network without `ingress` exits 1 naming
+    /// `SPINDLE_SETTING_INGRESS`. The component's external causes are answered as a served `run`
+    /// answers them: by the `[http.<name>]` call a cause is bound to, then `--decisions`, the
+    /// environment's `[decisions]` file and `--answer-default` (above); only the calls the
+    /// component's own causes are bound to are checked and their secrets read, and a cause
+    /// nothing answers exits 1 before anything listens. A call blocks the component for up to its
+    /// `timeout_ms`, at most 30 s, while a peer waits at most 10 s for what its command led to
+    /// here: a peer that waits longer fails its request, or on a tick exits 1. A view read waits
+    /// behind a call too: the component answers reads on the thread that runs its commands,
+    /// where a served `run` answers them beside it. It prints
     /// `{"component", "listening", "peers"}` once listening. A request waits until every link is
     /// up, and `GET /__spindle/ready` answers `503` with `"linking": true` until then; each
     /// command then runs with everything its events lead to on every process before it is
@@ -336,10 +342,11 @@ pub enum Command {
     /// host context read from the settings `host_context_<field>` as a served run reads them
     /// (above), and fires on the wall clock: a tick that ran is printed as such a line with
     /// `"cause": "tick"`, and one refused on stderr as every refusal is. Its state is kept in a
-    /// temporary directory removed when it ends, and an environment document with a `[seed]` or a
-    /// `[decisions]` table exits 1.
+    /// temporary directory removed when it ends, and an environment document with a `[seed]`
+    /// table exits 1.
     /// A link that closes, or a peer that breaks the link protocol, exits 1 naming the peer;
-    /// SIGINT or SIGTERM exits 130 or 143. However it ends, a request still waiting, before or
+    /// SIGINT or SIGTERM exits 130 or 143, a call under way given up at once, its command failing
+    /// as undecided as on a failed call. However it ends, a request still waiting, before or
     /// after the links are up, is answered `503`.
     ///
     /// Each durable store (the `--state` file, each component's file in a served `--state`
@@ -822,13 +829,15 @@ pub enum Command {
     /// `settings`). Each instance is placed on its target as `spindle.placement.PlaceInstance`
     /// decides, its component admitted against `--environment`, whose `name` is the environment
     /// a target provides; each one placed is launched by its target's launcher as `b10x-spindle
-    /// play <spec> --environment <file> --component <component>`, every other component's
-    /// instance its peer. This build launches `Process` targets; an instance on another kind, or
-    /// one placement or its launcher refuses, is named on stderr and not run. An instance of a
-    /// component reached over the network serves its ingress on a loopback address the control
-    /// process chooses. The control process binds each instance's link and ingress address itself
-    /// and hands the listeners to the instance it launches, so no other process can take an
-    /// address in between; an instance not run has its listeners closed.
+    /// run <spec> --environment <file>`, its component in `SPINDLE_COMPONENT`, so it runs as
+    /// `run --component` does, its periodic bindings started from the instance's settings
+    /// `host_context_<field>`, every other component's instance its peer. This build launches
+    /// `Process` targets; an instance on another kind, or one placement or its launcher refuses,
+    /// is named on stderr and not run. An instance of a component reached over the network serves
+    /// its ingress on a loopback address the control process chooses. The control process binds
+    /// each instance's link and ingress address itself and hands the listeners to the instance it
+    /// launches, so no other process can take an address in between; an instance not run has its
+    /// listeners closed.
     ///
     /// Prints `{"listening": "<address>", "url": "http://<address>/?t=<token>"}` once serving.
     /// Every request needs the token, as `?t=` or `Authorization: Bearer`, and a `Host` header of
@@ -843,7 +852,9 @@ pub enum Command {
     /// binary. SIGINT, SIGTERM or SIGHUP stops every instance and exits 130, 143 or 129. Each
     /// instance is also sent SIGTERM by the system should `deploy` end without stopping it. An
     /// environment document with a `[seed]` or a `[decisions]` table exits 1 before anything is
-    /// launched: no instance submits a seed or answers an external cause from a file.
+    /// launched: no instance submits a seed or answers an external cause from a file. An instance
+    /// answers only the external causes the environment binds to an `[http.<name>]` call; one
+    /// whose component has a cause bound otherwise exits 1.
     Deploy {
         /// The specification directory.
         spec: PathBuf,
@@ -1197,9 +1208,9 @@ fn json_object(text: &str) -> Result<Map<String, Value>, String> {
 #[derive(Debug, clap::Args)]
 pub struct RunComponent {
     /// Run only this component, its event bindings carried over TCP (see above). Given with
-    /// `--state`, `--scenario`, `--stdin`, `--decisions`, `--answer-default`,
-    /// `--drop-retries`, `--clock`, `--mint-seed` or a flag only a served run reads but
-    /// `--console`, exits 2 before anything is loaded.
+    /// `--state`, `--scenario`, `--stdin`, `--drop-retries`, `--clock`, `--mint-seed` or a flag
+    /// only a served run reads but `--console`, exits 2 before anything is loaded; `--decisions`
+    /// and `--answer-default` answer its external causes as they answer a served run's.
     #[arg(
         long,
         env = "SPINDLE_COMPONENT",
@@ -1207,8 +1218,6 @@ pub struct RunComponent {
             "state",
             "scenario",
             "stdin",
-            "decisions",
-            "answer_default",
             "drop_retries",
             "clock",
             "mint_seed",

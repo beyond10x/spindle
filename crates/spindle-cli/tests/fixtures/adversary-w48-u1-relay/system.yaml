@@ -1,0 +1,42 @@
+format: ess/34
+system: relay
+version: v1
+summary: Kicks taken over the network, each relayed by a binding to a second component that asks an approval desk outside the model.
+domains:
+  - relay.front
+  - relay.approval
+components:
+  - component: front
+    summary: Takes kicks from callers outside the process.
+    owns:
+      domains:
+        - relay.front
+    accepts:
+      commands:
+        - relay.front.Kick
+    publishes:
+      events:
+        - relay.front.Kicked
+    reached_by: network
+  - component: probe
+    summary: Asks the approval desk about each kick; only a binding reaches it.
+    owns:
+      domains:
+        - relay.approval
+    accepts:
+      commands:
+        - relay.approval.Ask
+    publishes:
+      events:
+        - relay.approval.Approved
+    reached_by: in_process
+bindings:
+  - id: ask-on-kick
+    when:
+      event: relay.front.Kicked
+    invoke:
+      command: relay.approval.Ask
+    mapping:
+      request_id: event.kick_id
+    delivery: at_most_once
+    on_failure: drop

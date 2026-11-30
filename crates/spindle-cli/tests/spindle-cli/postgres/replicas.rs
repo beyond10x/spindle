@@ -277,6 +277,151 @@ fn leader_and_standby(environment: &Path, schema: &str) -> (Replica, Replica) {
     (leader, standby)
 }
 
+/// One sample of the lease rows of board and ledger in a schema: when it was read, board's token
+/// and end (seconds since 1970 by the database's clock), and ledger's token.
+#[derive(Clone, Copy, Debug)]
+struct Sampled {
+    at: Instant,
+    board: (i64, f64),
+    ledger: i64,
+}
+
+/// The lease rows of board and ledger in `schema`, read every 20 ms until `stop` reads true.
+fn sampling(schema: &str, stop: Arc<std::sync::atomic::AtomicBool>) -> Vec<Sampled> {
+    let url = owner_url();
+    let query = format!(
+        "SELECT coalesce((SELECT (body->>'token')::bigint FROM {schema}.spindle_board_p_lease \
+         WHERE row_key = 'lease'), 0), coalesce((SELECT (body->>'until')::float8 FROM \
+         {schema}.spindle_board_p_lease WHERE row_key = 'lease'), 0), coalesce((SELECT \
+         (body->>'token')::bigint FROM {schema}.spindle_ledger_p_lease WHERE row_key = \
+         'lease'), 0)"
+    );
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let (client, connection) = runtime
+        .block_on(tokio_postgres::connect(&url, tokio_postgres::NoTls))
+        .expect("a connection of the test's own");
+    let driver = runtime.spawn(connection);
+    let mut samples = Vec::new();
+    while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+        let row = runtime
+            .block_on(client.query_one(&query, &[]))
+            .expect("the lease rows are read");
+        samples.push(Sampled {
+            at: Instant::now(),
+            board: (row.get(0), row.get(1)),
+            ledger: row.get(2),
+        });
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(client);
+    let _ = runtime.block_on(driver);
+    samples
+}
+
+/// The leader renews every fifth of the lease from the start of the take that won it its
+/// leases, not from the end: where the lease of ledger, taken after board's, waits for its row
+/// (held 1.2 s from before the run starts; at least 0.6 s of it after board is taken) on a 5 s
+/// lease, the first renewal of board lands within half a fifth of the lease after ledger is
+/// taken (at once, or a fifth after board's take began), not a whole fifth later. A first
+/// renewal counted from the end left a run whose takes were slow, as on a busy server, with
+/// board's lease not known held as it began serving, so its egress could not read its store.
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn the_first_renewal_is_a_fifth_of_the_lease_after_the_take_began() {
+    const LONG: &str = "5";
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let environment = environment(directory.path());
+    let schema = schema();
+    let with_lease = || {
+        let mut command = run(&environment, &schema);
+        command.env("SPINDLE_SETTING_DATABASE_LEASE", LONG);
+        command
+    };
+    // A first run creates the lease rows and releases them as it exits.
+    let mut first = Replica::start(with_lease());
+    first.ready_by(Instant::now() + ANSWER);
+    first.signal(rustix::process::Signal::TERM);
+    first.exit_within(ANSWER);
+
+    let (locked, locking) = mpsc::channel();
+    let holder = {
+        let url = owner_url();
+        let lock = format!(
+            "SELECT body::text FROM {schema}.spindle_ledger_p_lease WHERE row_key = 'lease' FOR \
+             UPDATE"
+        );
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime");
+            let (mut client, connection) = runtime
+                .block_on(tokio_postgres::connect(&url, tokio_postgres::NoTls))
+                .expect("a connection of the test's own");
+            let driver = runtime.spawn(connection);
+            let transaction = runtime
+                .block_on(client.transaction())
+                .expect("a transaction");
+            runtime
+                .block_on(transaction.query_one(&lock, &[]))
+                .expect("ledger's lease row is locked");
+            locked.send(()).expect("the test waits");
+            std::thread::sleep(Duration::from_millis(1200));
+            runtime
+                .block_on(transaction.commit())
+                .expect("the transaction ends");
+            drop(client);
+            let _ = runtime.block_on(driver);
+        })
+    };
+    locking.recv().expect("ledger's lease row is locked");
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sampler = {
+        let schema = schema.clone();
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || sampling(&schema, stop))
+    };
+    let leader = Replica::start(with_lease());
+    leader.ready_by(Instant::now() + ANSWER);
+    holder.join().expect("the lock ends");
+    std::thread::sleep(Duration::from_millis(2500));
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let samples = sampler.join().expect("the samples");
+
+    let first_sample = *samples.first().expect("a sample");
+    let board_taken = samples
+        .iter()
+        .find(|sample| sample.board.0 > first_sample.board.0)
+        .copied()
+        .unwrap_or_else(|| panic!("board is never taken: {samples:?}"));
+    let ledger_taken = samples
+        .iter()
+        .find(|sample| sample.ledger > first_sample.ledger)
+        .copied()
+        .unwrap_or_else(|| panic!("ledger is never taken: {samples:?}"));
+    let renewed = samples
+        .iter()
+        .find(|sample| sample.at > ledger_taken.at && sample.board.1 > board_taken.board.1)
+        .copied()
+        .unwrap_or_else(|| panic!("board is never renewed: {samples:?}"));
+    let waited = ledger_taken.at.duration_since(board_taken.at);
+    assert!(
+        waited >= Duration::from_millis(600),
+        "ledger's take waited for its row, as the test held it up to 1.2 s from before the run \
+         started: board taken {board_taken:?}, ledger {ledger_taken:?}"
+    );
+    let after = renewed.at.duration_since(ledger_taken.at);
+    assert!(
+        after < Duration::from_millis(500),
+        "board's first renewal came {after:?} after ledger was taken, {waited:?} after board was: \
+         {}",
+        leader.printed()
+    );
+}
+
 #[test]
 #[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
 fn a_second_process_stands_by() {

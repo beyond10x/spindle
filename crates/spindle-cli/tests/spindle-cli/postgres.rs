@@ -280,7 +280,7 @@ fn sql(statements: &[String]) -> Vec<String> {
             answered = client
                 .simple_query(statement)
                 .await
-                .unwrap_or_else(|error| panic!("{statement}: {error}"))
+                .unwrap_or_else(|error| panic!("{statement}: {}", crate::server_error(&error)))
                 .into_iter()
                 .filter_map(|message| match message {
                     tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0).map(str::to_owned),
