@@ -6,6 +6,16 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- An `updates:` outcome whose `sets:` writes the subject's identity (ess/23) re-keys the row in
+  `run`, `play`, `deploy` and `conform`, as ESS's interpreter does: the row comes to rest under the
+  identity written with every other field, and the old identity names nothing. Before, the command
+  was taken but the row stayed under the old identity holding a field named like its identity. The
+  removal and the creation commit in one write group, so a row created under the new identity in
+  between refuses the command with the store's conflict and writes nothing
+  (`story:an-update-that-writes-the-identity-moves-the-row`).
+
 ## [0.43.0] - 2026-11-30
 
 ### Added
