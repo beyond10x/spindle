@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:kpi-docs-figures
 kind: story
-status: active
+status: implemented
 title: Build documentation holds the time of the docs build and of the generated-page check
 relations:
 - decomposes: epic:kpi-ratchet
@@ -24,10 +24,11 @@ scope:
   path: scripts/gate-scripts.adversary-test.sh
 - confidence: cited
   path: scripts/kpi-catalogue.adversary-test.sh
-revision: 14
+revision: 15
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T08:39:45Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":23}}}
 - {from: "proposed", to: "active", at: "2026-11-30T08:39:46Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"review_outcome":23}}}
+- {from: "active", to: "implemented", at: "2026-11-30T11:27:11Z", actor: "human:operator", revision: 15, decided_on: {"recorded":{"test_result":2,"review_outcome":24}}}
 ---
 # Build documentation holds the time of the docs build and of the generated-page check
 
