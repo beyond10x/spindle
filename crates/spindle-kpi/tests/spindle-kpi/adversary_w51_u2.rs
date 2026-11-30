@@ -126,8 +126,15 @@ fn adv_w51_u2_a_first_seed_wider_than_the_catalogue_band_needs_a_decision() {
     );
     tree.commit("lane");
     let catalogue_before = tree.read("ess/kpi/test.json");
-    // Sorted 73 100 127: median 100, ceil(100 * 27 / 100) = 27 %, wider than the catalogue's 25 %.
-    tree.write("runs.txt", "r1 100\nr2 73\nr3 127\n");
+    // 73, 127 and 18 runs of 100: median 100, ceil(150 * 27 / 100) = 41 %, wider than the
+    // catalogue's 25 % (story:kpi-sampled-band-holds-runner-spread: a seed reads at least 20 runs).
+    let runs: String = [73, 127]
+        .into_iter()
+        .chain([100; 18])
+        .enumerate()
+        .map(|(n, v)| format!("r{} {v}\n", n + 1))
+        .collect();
+    tree.write("runs.txt", &runs);
     tree.kpi(&["seed", "--figure", "s.a", "--runs", "runs.txt"], &[])
         .refused()
         .says("AUTHORIZED_BY");

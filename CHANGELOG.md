@@ -31,10 +31,23 @@ are Spindle's releases.
   step of the Gate and macOS, the last before the upload in Build documentation). A run whose Rust
   cache was not restored by its exact key prints `not held: cache miss` and holds nothing.
   `scripts/kpi-ci-span.sh` reads a job's span from the step times of the jobs API into the runs
-  file `task kpi:seed` reads. The bands are seeded from `main` runs that restored the cache, each
-  covering its seed widened by one second: macOS from 31 runs, and, provisionally until they are
-  re-seeded from re-runs of the pull request's own jobs, the Gate from 20 and Build documentation
-  from 7 (`story:kpi-ci-job-figures`).
+  file `task kpi:seed` reads. The bands follow the rule of `task kpi:seed`: the Gate's is rebanded
+  from its seed of 20 `main` runs that restored the cache, macOS's from its 31 such runs, and
+  Build documentation's is seeded from 20 attempts of the pull request's own job, run
+  46411284374 (`story:kpi-ci-job-figures`).
+
+- A sampled key figure's band holds the spread its runners already showed: `task kpi:seed` sets it
+  to one and a half times the seed's largest deviation from its median,
+  `ceil(150 * max(max - median, median - min) / median)`, and refuses a runs file of fewer than 20
+  runs. `task kpi:reband FIGURE=<id>` applies the rule to a figure's committed spread without new
+  runs; a wider band needs `AUTHORIZED_BY=<decision id>`, which it writes into the baseline entry.
+  Both refuse a decision the entry already carries, which `task check:kpi` would read as none.
+  The committed bands are moved to the rule under `approval-record:wave53-bands`: the test step
+  27 to 40 %, the slowest test 74 to 111 %, the PostgreSQL run 23 to 35 %, the test build 39 to
+  59 %, the docs build 175 to 258 %, the Gate's wall time 15 to 22 % and macOS's 40 to 59 %.
+  The test step of pull request 146's Gate (103033 ms against the band 20601 ms of 76299 ms) now
+  passes; the edge is 106819 ms (`story:kpi-sampled-band-holds-runner-spread`).
+
 ## [0.45.0] - 2026-11-30
 
 ### Added

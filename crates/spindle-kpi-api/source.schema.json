@@ -210,7 +210,7 @@
     },
     "spindle.kpi.Spread": {
       "additionalProperties": false,
-      "description": "The runs a sampled figure's baseline value and band were set from: the value is the median, and the band in percent is the smallest whole percent within which every run lies, `ceil(100 * max(max - median, median - min) / median)`.",
+      "description": "The runs a sampled figure's baseline value and band were set from, at least 20: the value is the median, and the band in whole percent is one and a half times the runs' largest deviation from it, `ceil(150 * max(max - median, median - min) / median)`, so the next run of the same runners lies inside it.",
       "properties": {
         "first_run": {
           "description": "The id of the first run read, a CI run id.",
@@ -288,8 +288,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:075567ccf353921e5606f3c2ac48db5ac8f66fd93e202140ce9f843fdd83cdfd",
-    "source_digest": "c3b761a627db56e12f56811d8f9fc20f18d5712463872092511e8f76fd541f45",
+    "contract_digest": "slice-sha256/2:f1726765c5280a9972e5a3c47bda76c13fa7b55d1b1fc35773ea0f93fe91986b",
+    "source_digest": "29c0e29bba6202e12e68d35bfa3f6b8b709b736aabb91a295a8c909e66abc16b",
     "specification_version": "v1",
     "system": "spindle"
   }
