@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:kpi-sampled-band-holds-runner-spread
 kind: story
-status: active
+status: implemented
 title: A sampled figure's band holds the runner spread its own seed shows
 relations:
 - serves: vision:spindle
@@ -97,10 +97,11 @@ scope:
   path: ui/src/api/generated/types-report.json
 - confidence: cited
   path: ui/src/api/generated/types.ts
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T11:51:36Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":8}}}
 - {from: "proposed", to: "active", at: "2026-11-30T11:51:36Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":8}}}
+- {from: "active", to: "implemented", at: "2026-11-30T17:58:18Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"test_result":2,"review_outcome":9}}}
 ---
 ## Outcome
 
