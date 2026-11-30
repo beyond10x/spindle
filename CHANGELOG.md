@@ -28,6 +28,12 @@ are Spindle's releases.
   (`Cargo.toml` and `kpi/baseline/artefact.json` join its paths), so the sizes are taken in before
   the tag; a backfill takes `baseline_from_main` to hold a tag against `main`'s baseline
   (`story:kpi-release-artefact-figures`).
+- The Gate counts the runtime cost of two fixed workloads exactly, the same on every run, and
+  `task check:kpi` holds it against `kpi/baseline/runtime.json`: rally's match and a fixed run of
+  notes on a manual clock, each its commands, host turns, store rows and bytes written,
+  allocations and calls on its stores (reads included), and rally's envelopes and their frame
+  bytes, first sends only (a redelivered envelope is not counted); and the log calls of renewing
+  24 rows in one bulk write. A rise of any of them fails the Gate (`story:kpi-runtime-figures`).
 
 ### Fixed
 
@@ -39,12 +45,6 @@ are Spindle's releases.
   identity updates or removes the moved row. The removal and the creation commit in one write
   group, so a row created under the new identity in between refuses the command with the store's
   conflict and writes nothing (`story:an-update-that-writes-the-identity-moves-the-row`).
-- The Gate counts the runtime cost of two fixed workloads exactly, the same on every run, and
-  `task check:kpi` holds it against `kpi/baseline/runtime.json`: rally's match and a fixed run of
-  notes on a manual clock, each its commands, host turns, store rows and bytes written,
-  allocations and calls on its stores (reads included), and rally's envelopes and their frame
-  bytes, first sends only (a redelivered envelope is not counted); and the log calls of renewing
-  24 rows in one bulk write. A rise of any of them fails the Gate (`story:kpi-runtime-figures`).
 
 ## [0.43.0] - 2026-11-30
 
