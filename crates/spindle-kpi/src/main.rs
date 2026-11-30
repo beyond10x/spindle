@@ -117,7 +117,7 @@ enum Report {
         /// The figure of the packages
         #[arg(long)]
         packages: String,
-        /// The figure of the names held with more than one version
+        /// The figure of the names listed more than once (another version or another source)
         #[arg(long)]
         duplicates: String,
     },
@@ -166,7 +166,7 @@ fn measure(paths: &Paths, report: Report) -> Result<()> {
                 format!(": {}", names.join(" "))
             };
             println!(
-                "kpi: lock {what}: {} packages, {} names with more than one version{listed}",
+                "kpi: lock {what}: {} packages, {} names listed more than once (another version or another source){listed}",
                 counts.packages,
                 names.len()
             );

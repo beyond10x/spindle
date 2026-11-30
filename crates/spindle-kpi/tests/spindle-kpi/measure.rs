@@ -37,9 +37,9 @@ fn measure_lock_records_the_packages_and_the_names_held_more_than_once() {
     let tree = tree("measure-lock");
     tree.write("Cargo.lock", LOCK);
     // Seven entries; beta has two versions and gamma three, and each counts once.
-    tree.kpi(&lock_args("Cargo.lock"), &[])
-        .ok()
-        .says("7 packages, 2 names with more than one version: beta gamma");
+    tree.kpi(&lock_args("Cargo.lock"), &[]).ok().says(
+        "7 packages, 2 names listed more than once (another version or another source): beta gamma",
+    );
     assert_eq!(value(&tree, "b.packages"), Some(7));
     assert_eq!(value(&tree, "b.duplicates"), Some(2));
 
@@ -50,7 +50,7 @@ fn measure_lock_records_the_packages_and_the_names_held_more_than_once() {
     );
     tree.kpi(&lock_args("single.lock"), &[])
         .ok()
-        .says("2 packages, 0 names with more than one version");
+        .says("2 packages, 0 names listed more than once (another version or another source)");
     assert_eq!(value(&tree, "b.packages"), Some(2));
     assert_eq!(value(&tree, "b.duplicates"), Some(0));
 }

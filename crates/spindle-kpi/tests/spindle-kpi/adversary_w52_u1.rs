@@ -64,7 +64,7 @@ fn one_version_from_a_registry_and_from_git_is_held_twice() {
     tree.write("Cargo.lock", &five_entries("version = 4\n\n"));
     tree.kpi(&lock_args("Cargo.lock"), &[])
         .ok()
-        .says("5 packages, 1 names with more than one version: foo");
+        .says("5 packages, 1 names listed more than once (another version or another source): foo");
     assert_eq!(value(&tree, "b.packages"), Some(5));
     assert_eq!(value(&tree, "b.duplicates"), Some(1));
 }
@@ -84,9 +84,9 @@ fn lock_formats_1_3_and_4_count_alike() {
         ("v1.lock", v1),
     ] {
         tree.write(file, &text);
-        tree.kpi(&lock_args(file), &[])
-            .ok()
-            .says("5 packages, 1 names with more than one version: foo");
+        tree.kpi(&lock_args(file), &[]).ok().says(
+            "5 packages, 1 names listed more than once (another version or another source): foo",
+        );
         assert_eq!(value(&tree, "b.packages"), Some(5), "{file}");
         assert_eq!(value(&tree, "b.duplicates"), Some(1), "{file}");
     }
@@ -147,7 +147,7 @@ fn a_lock_that_gains_a_second_version_fails_check_as_worse() {
     tree.commit("a second syn");
     tree.kpi(&lock_args("Cargo.lock"), &[])
         .ok()
-        .says("5 packages, 1 names with more than one version: syn");
+        .says("5 packages, 1 names listed more than once (another version or another source): syn");
     tree.check("build")
         .fails(&[("worse", "b.packages"), ("worse", "b.duplicates")]);
 }

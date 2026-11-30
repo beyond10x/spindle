@@ -28,7 +28,7 @@
       "unit": "count",
       "better": "lower",
       "kind": "exact",
-      "measured_by": "spindle-kpi from the package names with more than one version in Cargo.lock (story:kpi-build-figures)",
+      "measured_by": "spindle-kpi from the package names listed more than once in Cargo.lock, with another version or from another source (story:kpi-build-figures)",
       "tolerance": { "absolute": 0 }
     }
   ]

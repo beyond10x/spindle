@@ -5,15 +5,18 @@
 # fails (with its status) or runs longer than the bound (with 124). The command is not stopped at
 # the bound: it ends on its own, so its output stays whole, and the step still fails. With
 # WITHIN_RECORD=<file> set it also writes the wall time in milliseconds, one integer, into <file>.
+# The bound `none` only times and records: it fails on the command's own status alone, for a
+# command whose wall time includes a wait it does not own, such as a build queued for a slot.
 set -eu
 
 if [ "$#" -lt 2 ]; then
-    echo "usage: within.sh <seconds> <command> [<argument>...]" >&2
+    echo "usage: within.sh <seconds>|none <command> [<argument>...]" >&2
     exit 2
 fi
 bound=$1
 shift
 case $bound in
+    none) ;;
     '' | *[!0-9]*)
         echo "within: the bound '$bound' is not a whole number of seconds" >&2
         exit 2
@@ -42,6 +45,14 @@ if [ -n "${WITHIN_RECORD:-}" ]; then
     echo "$elapsed_ms" >"$WITHIN_RECORD"
 fi
 
+if [ "$bound" = none ]; then
+    if [ "$status" -ne 0 ]; then
+        echo "within: $elapsed s, no bound, the command failed with status $status: $*" >&2
+        exit "$status"
+    fi
+    echo "within: $elapsed s, no bound: $*"
+    exit 0
+fi
 if [ "$status" -ne 0 ]; then
     echo "within: $elapsed s of $bound s, the command failed with status $status: $*" >&2
     exit "$status"
