@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-11-30
+
 ### Added
 
 - A served `run` started by a cloudspec-generated Kubernetes deployment posts the events the

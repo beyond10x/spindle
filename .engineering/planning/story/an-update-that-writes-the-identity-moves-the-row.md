@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:an-update-that-writes-the-identity-moves-the-row
 kind: story
-status: active
+status: implemented
 title: An update that writes the subject's identity moves the row
 relations:
 - serves: vision:spindle
@@ -44,10 +44,11 @@ scope:
   path: website/docs/concepts/specification.md
 - confidence: cited
   path: website/docs/status.md
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T04:18:38Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-30T04:18:38Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "active", to: "implemented", at: "2026-11-30T08:23:34Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"test_result":2,"review_outcome":10}}}
 ---
 # An update that writes the subject's identity moves the row
 

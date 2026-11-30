@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:run-reads-cloudspec-events-environment
 kind: story
-status: active
+status: implemented
 title: run reads the event delivery a generated Kubernetes deployment sets
 relations:
 - serves: vision:spindle
@@ -48,10 +48,11 @@ scope:
   path: website/docs/reference/cli.md
 - confidence: cited
   path: website/docs/status.md
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T04:18:37Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-30T04:18:38Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "active", to: "implemented", at: "2026-11-30T08:23:33Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"test_result":2,"review_outcome":10}}}
 ---
 # run reads the event delivery a generated Kubernetes deployment sets
 
