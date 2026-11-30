@@ -33,6 +33,9 @@ mod gate;
 mod grants;
 mod held_null;
 mod input_list_quantifier;
+#[path = "../support/once.rs"]
+#[allow(dead_code)]
+mod once_per_run;
 mod payload_conversions;
 mod refusal;
 mod retry;

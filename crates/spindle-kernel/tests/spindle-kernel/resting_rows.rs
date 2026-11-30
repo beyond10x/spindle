@@ -236,10 +236,6 @@ fn a_view_read_of_forty_rows_beside_a_hundred_thousand_events_answers_in_under_2
     );
     let expected = feed.scan(VIEWED);
     assert_eq!(expected.rows.len(), 40, "the viewed entity rests 40 rows");
-    let mut wholes = vec![whole];
-    for _ in 0..2 {
-        wholes.push(timed(|| whole_feed(&path, &named)).1);
-    }
 
     let (opened, open) = timed(|| SqliteStore::open(&path).expect("SQLite reopens"));
     let mut store = opened;
@@ -260,9 +256,9 @@ fn a_view_read_of_forty_rows_beside_a_hundred_thousand_events_answers_in_under_2
         );
         on_reading.push(took);
     }
-    let (whole, on_store, on_reading) = (median(wholes), median(on_store), median(on_reading));
+    let (on_store, on_reading) = (median(on_store), median(on_reading));
     eprintln!(
-        "{} events, {} rows read: whole-feed scan (the read before) {whole:?} median of 3; \
+        "{} events, {} rows read: whole-feed scan (the read before) {whole:?}, timed once; \
          open {open:?}; view read on the store {on_store:?}, on its reading handle \
          {on_reading:?}, median of 5",
         feed.events,

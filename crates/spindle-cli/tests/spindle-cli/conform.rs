@@ -85,12 +85,30 @@ fn run_spec(dir: &Path, spec: &str) -> (Output, Value, Value) {
     (output, read_json(&report), read_json(&results))
 }
 
-/// Where `spec` is `ess/`, the suite of the test run's fixture, made once per run, to pass with
-/// `--suite` as `task check:conformance` passes the suite it synthesised
-/// (`story:test-step-headroom`). A copy of `ess/` is synthesised by the run itself.
+/// Where `spec` is `ess/`, or the copy [`skipping_spec`] or [`failing_spec`] writes, the suite
+/// of the test run's fixture, made once per run, to pass with `--suite` as `task
+/// check:conformance` passes the suite it synthesised (`story:test-step-headroom`). Another
+/// specification is synthesised by the run itself.
 fn supplied(spec: &str) -> Option<String> {
-    (spec == SPEC).then(|| utf8(&crate::suite_fixture::ess().path()).to_owned())
+    let suite = if spec == SPEC {
+        crate::suite_fixture::ess()
+    } else {
+        let path = Path::new(spec);
+        let name = path.file_name()?.to_str()?;
+        if !COPIES.contains(&name) {
+            return None;
+        }
+        let store = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join("conformance-suite-copies")
+            .join(name);
+        crate::suite_fixture::library_of(path, &store)
+    };
+    Some(utf8(&suite.path()).to_owned())
 }
+
+/// The names of the copies of `ess/` whose suites the fixture holds; each is written alike by
+/// every test that writes it.
+const COPIES: [&str; 2] = ["skipping-ess", "failing-ess"];
 
 /// [`run_spec`] on `ess/`.
 fn run_ess(dir: &Path) -> (Output, Value, Value) {

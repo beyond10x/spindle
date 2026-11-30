@@ -4,13 +4,14 @@
 //! files, the ESS pin and the sources that synthesise it ([`crate::suite_fixture`]).
 //!
 //! The case re-runs this test binary eight times at once, each child calling the fixture on a
-//! copy of `ess/` with a store of the case's own, so each opens the lock file as a file
+//! copy of `ess/` with a store of the case's own (without `ess conform synthesize`, whose suite
+//! of `ess/` the run's own fixture holds), so each opens the lock file as a file
 //! description of its own, as the processes of a nextest run do.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-use crate::suite_fixture;
+use crate::{once_per_run, suite_fixture};
 
 /// The variables a child reads: the specification, the store and the file it writes its suite to.
 const CHILD_SPEC: &str = "SPINDLE_TEST_FIXTURE_SPEC";
@@ -58,7 +59,7 @@ fn a_child_reads_the_fixture() {
     ) else {
         return;
     };
-    let read = suite_fixture::of(Path::new(&spec), Path::new(&store));
+    let read = suite_fixture::library_of(Path::new(&spec), Path::new(&store));
     std::fs::write(out, read.suite).expect("the child writes the suite it read");
 }
 
@@ -100,7 +101,7 @@ fn passed(children: Vec<Child>) {
 
 /// The lines of the store's build counter: one per build.
 fn builds(store: &Path) -> Vec<String> {
-    std::fs::read_to_string(store.join(suite_fixture::BUILDS))
+    std::fs::read_to_string(store.join(once_per_run::BUILDS))
         .unwrap_or_default()
         .lines()
         .map(str::to_owned)
@@ -131,7 +132,7 @@ fn the_suite_fixture_is_built_once_under_concurrency() {
         "every child read the same suite"
     );
     let key = suite_fixture::key_of(&spec);
-    let published = suite_fixture::of(&spec, &store);
+    let published = suite_fixture::library_of(&spec, &store);
     assert_eq!(published.key, key);
     assert_eq!(published.suite.as_bytes(), read[0].as_slice());
     assert_eq!(
@@ -139,7 +140,9 @@ fn the_suite_fixture_is_built_once_under_concurrency() {
         1,
         "a published copy is read, not built"
     );
-    if let Some(written) = &published.ess_suite {
+    // The copy is `ess/` byte for byte, so its suite is the one `ess conform synthesize` writes
+    // for `ess/`, which the run's fixture of `ess/` holds; the copy is built without `ess`.
+    if let Some(written) = &suite_fixture::ess().ess_suite {
         assert_eq!(
             published.suite.trim_end(),
             written.trim_end(),
@@ -157,13 +160,13 @@ fn the_suite_fixture_is_built_once_under_concurrency() {
     passed(children(&spec, &store, &out, 2));
     let built = builds(&store);
     assert_eq!(built.len(), 2, "the changed copy is built once: {built:?}");
-    let published = suite_fixture::of(&spec, &store);
+    let published = suite_fixture::library_of(&spec, &store);
     assert_eq!(
         published.key, moved,
         "the published copy carries the new key"
     );
     assert_eq!(
-        std::fs::read_to_string(published.dir.join(suite_fixture::KEY)).expect("its key file"),
+        std::fs::read_to_string(published.dir.join(once_per_run::KEY)).expect("its key file"),
         moved
     );
     assert!(
