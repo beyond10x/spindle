@@ -263,6 +263,23 @@ fn an_omitted_parameter_is_refused_as_a_parameter() {
     });
 }
 
+/// [`crate::omitted_parameter::class_does_not_follow_row_order`] on PostgreSQL: a read refused
+/// as unsupported or for its parameters is so whichever identity a row of each cause has.
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn the_refusal_class_of_an_omitted_parameter_does_not_follow_row_order() {
+    let url = std::env::var("SPINDLE_TEST_DATABASE_URL")
+        .expect("SPINDLE_TEST_DATABASE_URL names a loopback PostgreSQL (task check:postgres)");
+    let database = Database::new(url);
+    crate::omitted_parameter::class_does_not_follow_row_order("postgres", &|| {
+        let component = fresh();
+        Box::new(
+            PostgresStore::open(&database, &component, 1)
+                .unwrap_or_else(|error| panic!("the store of {component} opens: {error}")),
+        )
+    });
+}
+
 /// Adversary, wave 51 U1, on PostgreSQL: `case` of [`crate::adversary_w51_u1`], each host
 /// keeping `desk` in a store of its own.
 fn adversary_w51_u1_on(case: fn(&str, &dyn Fn() -> Box<dyn Store>)) {

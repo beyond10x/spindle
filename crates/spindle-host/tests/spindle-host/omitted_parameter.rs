@@ -274,6 +274,92 @@ fn an_omitted_parameter_is_refused_as_a_parameter_on_memory_and_sqlite() {
     });
 }
 
+/// Whether a read is refused for its parameters or as unsupported does not depend on the order
+/// of its rows: `ItemOfSession` read without `session_id` over an item of a session (unknown
+/// only without the parameter) and an item of none (unknown with it too, through its own
+/// `Optional` field) is unsupported whichever of the two identities comes first; over items
+/// all of a session it is refused for its parameters, naming `session_id` once. Each host keeps
+/// `desk` in a store `open` gives.
+pub(crate) fn class_does_not_follow_row_order(store: &str, open: &dyn Fn() -> Box<dyn Store>) {
+    let without = json!({});
+    for items in [
+        [("i1", "a", Some("s1")), ("i2", "a", None)],
+        [("i1", "a", None), ("i2", "a", Some("s1"))],
+    ] {
+        let mut host = host(open(), &items);
+        match served(&mut host, OF_SESSION, &without) {
+            Err(HostError::Unsupported(detail)) => assert!(
+                detail.contains("is unknown for a row") && !detail.contains("send "),
+                "{store} {items:?}: the refusal names the unknown filter and asks for no \
+                 parameter: {detail}"
+            ),
+            other => panic!(
+                "{store} {OF_SESSION} without session_id over {items:?}: unsupported, as a row \
+                 of no session is unknown with the parameter sent too, not {other:?}"
+            ),
+        }
+        assert_eq!(
+            interpreted(&interpreter(&items), OF_SESSION, &without),
+            None,
+            "{store} {items:?}: ESS's interpreter refuses the read"
+        );
+    }
+    for items in [
+        [("i1", "a", Some("s1")), ("i2", "x", Some("s2"))],
+        [("i1", "x", Some("s2")), ("i2", "a", Some("s1"))],
+    ] {
+        let mut host = host(open(), &items);
+        match served(&mut host, OF_SESSION, &without) {
+            Err(HostError::Parameters { view, detail }) => {
+                assert_eq!(view, OF_SESSION, "{store} {items:?}");
+                assert_refused_for_the_parameter(store, OF_SESSION, &detail);
+                assert_eq!(
+                    detail.matches("defined(param.session_id)").count(),
+                    2,
+                    "{store} {items:?}: session_id is guarded once in each form: {detail}"
+                );
+            }
+            other => panic!(
+                "{store} {OF_SESSION} without session_id over {items:?}: a refusal of the read's \
+                 parameters, not {other:?}"
+            ),
+        }
+    }
+}
+
+#[test]
+fn the_refusal_class_does_not_follow_row_order_on_memory_and_sqlite() {
+    class_does_not_follow_row_order("memory", &|| Box::new(MemoryStore::default()));
+    let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state directory");
+    let drawn = std::cell::Cell::new(0_u32);
+    class_does_not_follow_row_order("sqlite", &|| {
+        drawn.set(drawn.get() + 1);
+        Box::new(
+            SqliteStore::open(&state.path().join(format!("desk-{}.sqlite", drawn.get())))
+                .expect("the SQLite file opens"),
+        )
+    });
+}
+
+/// A read of one row by its identity ([`Host::view`]) carries no parameter, so a filter unknown
+/// for the row only without one is refused for the read's parameters naming the two guarded
+/// forms of the filter, and does not ask for the parameter.
+#[test]
+fn a_read_of_one_row_does_not_ask_for_a_parameter_it_cannot_carry() {
+    let mut host = host(Box::new(MemoryStore::default()), &SESSIONS);
+    match host.view(OF_SESSION, &json!("i1")) {
+        Err(HostError::Parameters { view, detail }) => {
+            assert_eq!(view, OF_SESSION);
+            assert_refused_for_the_parameter("memory", OF_SESSION, &detail);
+            assert!(
+                !detail.contains("send "),
+                "a read of one row cannot send a parameter: {detail}"
+            );
+        }
+        other => panic!("{OF_SESSION} of i1: a refusal of the read's parameters, not {other:?}"),
+    }
+}
+
 /// No view of the fixture whose filter names `session_id` answers "not implemented" when the read
 /// leaves it out, over a source holding a row its filter cannot decide without it.
 #[test]

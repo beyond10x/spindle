@@ -2456,15 +2456,20 @@ impl Host {
     /// reference reads the same row, loaded before the filter is evaluated.
     ///
     /// A view that declares parameters is read as [`Host::list_with`] reads it with no parameter
-    /// values, so a required parameter is refused as left out. A computed field (`expr:`) is
-    /// answered as [`Host::list_with`] answers it.
+    /// values, so a required parameter is refused as left out, and a filter unknown for the row
+    /// only through an `Optional` parameter it compares with is refused as a refusal of the
+    /// read's parameters: a read of one row carries no parameter, so the refusal names the two
+    /// guarded forms of the filter and does not ask for the parameter. A computed field
+    /// (`expr:`) is answered as [`Host::list_with`] answers it.
     ///
     /// # Errors
     /// [`HostError::NoView`], [`HostError::Unsupported`] for a view [`Host::list`] cannot answer,
     /// for a computed field ESS determines no value of for the row, and for an aggregate view,
     /// whose rows are groups and none an instance's,
-    /// [`HostError::Parameters`] for a view with a required parameter, and [`HostError::Store`]
-    /// when the store cannot be read.
+    /// [`HostError::Parameters`] for a view with a required parameter, or whose filter is unknown
+    /// for the row only through an `Optional` parameter it compares with, naming the guarded
+    /// forms of the filter, and [`HostError::Store`] when the store cannot be read; a filter
+    /// unknown for the row for another cause is [`HostError::Unsupported`].
     ///
     /// Each read is counted once on the counters of the component that owns the view's source
     /// ([`Sink::viewed`]): answered, with 1 row returned where it answers one and 0 where it
@@ -2536,7 +2541,8 @@ impl Host {
             identity,
             &stored.row,
         )?;
-        if !held(
+        let mut omitted = Omitted::default();
+        let held = omitted.held(
             &self.ir,
             declared,
             identity,
@@ -2544,7 +2550,9 @@ impl Host {
             &referenced,
             &parameters,
             now,
-        )? {
+        )?;
+        omitted.refusal(&self.ir, declared, false)?;
+        if !held {
             return Ok(None);
         }
         crate::view::project(&self.ir, declared, identity, &stored.row, &referenced)
@@ -2593,8 +2601,9 @@ impl Host {
     /// list field's element (`exists w in g.words` inside `exists g in slots`), a list field's
     /// element (and a member of it, `g.id == param.group`) read as a field is and also compared
     /// with `==` or `!=` to an outer binder. A filter unknown for a row refuses the read, as
-    /// ESS's interpreter refuses it; one unknown through an `Optional` parameter left out, such as
-    /// `==` with it, as a refusal of the read's parameters that names the guarded forms;
+    /// ESS's interpreter refuses it: as a refusal of the read's parameters, naming the guarded
+    /// forms, where every row it leaves unknown is unknown only through `Optional` parameters
+    /// left out that it compares with (`==` with one), whatever order the rows come in;
     /// one unknown only because a path it reads through a reference reads no row (the reference
     /// is empty or names no row) does not hold the row, as the interpreter hides it.
     /// Read from the same store as [`Host::view`], for either consistency. A view that reads
@@ -2626,9 +2635,9 @@ impl Host {
     /// does not declare, a required one left out or one not of its declared type or newtype, and
     /// for a page given without its size or a size without its page, a negative one, a page below
     /// `first_page` or an offset past what a read can count, before anything is read, and for an
-    /// `Optional` one left out that leaves the filter unknown for a row, naming the two guarded
-    /// forms of the filter; [`HostError::Unsupported`] for a filter unknown for a row for another
-    /// cause, for an
+    /// `Optional` one left out that is the only cause of the filter being unknown for every row it
+    /// leaves unknown, naming the two guarded forms of the filter; [`HostError::Unsupported`] for
+    /// a filter unknown for some row for another cause, for an
     /// aggregate ESS determines no value of, and for a computed field ESS determines no value of
     /// for a row (one unknown, absent where the field is required, or with no spelling of its
     /// type); and [`HostError::Store`] when the store cannot be read.
@@ -3949,8 +3958,9 @@ impl Listing<'_> {
     ) -> Result<Vec<Map<String, Value>>, HostError> {
         if let Some(aggregation) = &self.declared.aggregation {
             let mut kept = Vec::new();
+            let mut omitted = Omitted::default();
             for (identity, stored) in scan {
-                if held(
+                if omitted.held(
                     ir,
                     self.declared,
                     &identity,
@@ -3962,6 +3972,7 @@ impl Listing<'_> {
                     kept.push((identity, stored.row));
                 }
             }
+            omitted.refusal(ir, self.declared, true)?;
             return crate::view::aggregate(
                 ir,
                 self.declared,
@@ -3974,9 +3985,10 @@ impl Listing<'_> {
         }
         let mut rows = Vec::new();
         let mut far = Far::default();
+        let mut omitted = Omitted::default();
         for (identity, stored) in scan {
             let referenced = far.referenced(ir, self.declared, load, &identity, &stored.row)?;
-            if held(
+            if omitted.held(
                 ir,
                 self.declared,
                 &identity,
@@ -3993,36 +4005,66 @@ impl Listing<'_> {
                 rows.push((identity, row));
             }
         }
+        omitted.refusal(ir, self.declared, true)?;
         crate::view::order(ir, self.declared, &mut rows);
         Ok(rows.into_iter().map(|(_, row)| row).collect())
     }
 }
 
-/// Whether `declared` holds `row` for `parameters`, `referenced` the rows its
-/// references name ([`crate::view::holds`]); a filter unknown for the row through an `Optional`
-/// parameter the read left out is refused [`HostError::Parameters`], naming the parameter and
-/// the guarded forms of the filter; a row that is not a value of its entity's fields, or a filter
-/// unknown for it for another cause, [`HostError::Unsupported`], naming it.
-fn held(
-    ir: &EssIr,
-    declared: &ResolvedView,
-    identity: &Value,
-    row: &Row,
-    referenced: &crate::view::Referenced<'_>,
-    parameters: &ess_primitives::FactStore,
-    now: Option<ess_primitives::Rfc3339Instant>,
-) -> Result<bool, HostError> {
-    crate::view::holds(ir, declared, identity, row, referenced, parameters, now).map_err(|unheld| {
-        match unheld {
-            crate::view::Unheld::Omitted(detail) => HostError::Parameters {
-                view: declared.name.to_string(),
-                detail,
-            },
-            crate::view::Unheld::Unsupported(detail) => {
-                HostError::Unsupported(format!("view {}: {detail}", declared.name))
+/// The `Optional` parameters a read left out that are the cause of the view's filter being unknown
+/// for one of the rows it read ([`crate::view::Unheld::Omitted`]), gathered over every row, so
+/// whether the read is refused for its parameters does not depend on the order of its rows: a
+/// row unknown for another cause refuses it [`HostError::Unsupported`] whichever row comes first,
+/// and only where none does is it refused [`HostError::Parameters`] ([`Omitted::refusal`]).
+#[derive(Default)]
+struct Omitted(Vec<String>);
+
+impl Omitted {
+    /// Whether `declared` holds `row` for `parameters`, `referenced` the rows its references name
+    /// ([`crate::view::holds`]): a row whose filter is unknown only through `Optional` parameters
+    /// the read left out is not held and its parameters are noted; a row that is not a value of
+    /// its entity's fields, or whose filter is unknown for it for another cause, is refused
+    /// [`HostError::Unsupported`], naming it.
+    #[allow(clippy::too_many_arguments)]
+    fn held(
+        &mut self,
+        ir: &EssIr,
+        declared: &ResolvedView,
+        identity: &Value,
+        row: &Row,
+        referenced: &crate::view::Referenced<'_>,
+        parameters: &ess_primitives::FactStore,
+        now: Option<ess_primitives::Rfc3339Instant>,
+    ) -> Result<bool, HostError> {
+        match crate::view::holds(ir, declared, identity, row, referenced, parameters, now) {
+            Ok(holds) => Ok(holds),
+            Err(crate::view::Unheld::Omitted(names)) => {
+                for name in names {
+                    if !self.0.contains(&name) {
+                        self.0.push(name);
+                    }
+                }
+                Ok(false)
             }
+            Err(crate::view::Unheld::Unsupported(detail)) => Err(HostError::Unsupported(format!(
+                "view {}: {detail}",
+                declared.name
+            ))),
         }
-    })
+    }
+
+    /// [`HostError::Parameters`] for `declared`, naming the parameters noted and the two guarded
+    /// forms of its filter ([`crate::view::left_out`]), and telling the caller to send them where
+    /// the read can carry parameters (`sendable`); nothing where none was noted.
+    fn refusal(self, ir: &EssIr, declared: &ResolvedView, sendable: bool) -> Result<(), HostError> {
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        Err(HostError::Parameters {
+            view: declared.name.to_string(),
+            detail: crate::view::left_out(ir, declared, &self.0, sendable),
+        })
+    }
 }
 
 /// The instant a read of `declared` holds its rows against: the clock's civil time, read once,
