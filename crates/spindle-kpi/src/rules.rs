@@ -19,7 +19,11 @@ use crate::{
 /// The six rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rule {
+    /// A measured value worse than the baseline by more than the figure's band.
     Worse,
+    /// A measured value better than the baseline by more than the figure's band, exact or sampled:
+    /// a figure with band 0 on any improvement, one with a band only past it, so a few units of
+    /// noise inside the band are not a change to take.
     ImprovedNotTaken,
     Missing,
     BaselineWorseWithoutDecision,
@@ -284,8 +288,8 @@ pub fn check(paths: &Paths, check: &Check) -> Result<Report> {
                         "{value} against the baseline {base_value}, {better} is better, band {band}"
                     ),
                 });
-            } else if (!sampled && by < 0) || (sampled && -by > band) {
-                let edge = if sampled {
+            } else if -by > band {
+                let edge = if band > 0 {
                     format!(", band {band}")
                 } else {
                     String::new()

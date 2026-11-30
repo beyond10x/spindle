@@ -78,10 +78,36 @@ fn worse_beyond_the_band_fails_and_within_it_passes() {
 }
 
 #[test]
-fn an_improvement_not_taken_fails() {
-    let tree = two_directions("improved", json!({ "absolute": 5 }), 10);
+fn an_exact_figure_with_a_band_is_improved_not_taken_only_past_it() {
+    // 1 % of 1,000,000 is 10,000; 0.01 % better is 100 units, inside the band.
+    let tree = two_directions("improved-exact-band", json!({ "percent": 1 }), 1_000_000);
+    let run = holds(&tree, 999_900, 1_000_100);
+    run.ok();
+    assert_eq!(run.violations(), vec![]);
+    // At the band's edge, 10,000 better, still inside it.
+    holds(&tree, 990_000, 1_010_000).ok();
+    // 2 % better is 20,000 units, past the band.
+    holds(&tree, 980_000, 1_020_000).fails(&[
+        ("improved-not-taken", "t.lower"),
+        ("improved-not-taken", "t.higher"),
+    ]);
+}
+
+#[test]
+fn an_exact_figure_with_band_0_is_improved_not_taken_on_one_unit() {
+    let tree = two_directions("improved-exact-0", json!({ "absolute": 0 }), 10);
     holds(&tree, 9, 10).fails(&[("improved-not-taken", "t.lower")]);
     holds(&tree, 10, 11).fails(&[("improved-not-taken", "t.higher")]);
+}
+
+#[test]
+fn an_improvement_not_taken_fails() {
+    // An exact figure with a band of 5 units: inside it passes, past it fails.
+    let tree = two_directions("improved", json!({ "absolute": 5 }), 10);
+    holds(&tree, 9, 11).ok();
+    holds(&tree, 5, 15).ok();
+    holds(&tree, 4, 15).fails(&[("improved-not-taken", "t.lower")]);
+    holds(&tree, 5, 16).fails(&[("improved-not-taken", "t.higher")]);
 
     // A sampled figure, compared on CI: inside its band passes, past its lower edge fails.
     let tree = Tree::new("improved-sampled");
