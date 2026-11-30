@@ -205,3 +205,47 @@ fn a_serving_probe_runs_until_its_reply_is_acknowledged() {
         .expect("the probe exits once its reply is acknowledged");
     assert!(status.success(), "the serving probe exited {status}");
 }
+
+/// Adversary of wave 54 U1 (`story:test-step-headroom`): the case above names `--linger 1` and
+/// passes when the probe has not exited by 3 s, so it passes whether `serve` reads `--linger` or
+/// keeps 5 s. Here the probe must end within 3 s, failing, as a linger of 1 s makes it.
+#[test]
+fn adversary_w54_u1_a_serving_probe_given_a_linger_of_one_second_fails_at_one_second() {
+    let mut probe = Serving::start(&["--linger", "1"]);
+    let caller = caller_with_a_small_window(probe.port);
+    let reply = send_line(&caller);
+
+    let status = probe.exit_within(Duration::from_secs(3));
+    let held = received(&caller);
+    assert!(
+        held < reply,
+        "precondition: the caller was meant to hold less than the {reply}-byte reply, holds {held}"
+    );
+    let status =
+        status.expect("a probe given --linger 1 ends within 3 s of an unacknowledged reply");
+    assert!(!status.success(), "the serving probe exited {status}");
+}
+
+/// Adversary of wave 54 U1: `--linger` takes any `u64`. A value too large to add to the clock
+/// panics in `serve` (`Instant::now() + linger`) once the reply is written, where it could be
+/// refused when the arguments are read, or waited as far as the clock goes.
+#[test]
+fn adversary_w54_u1_a_huge_linger_does_not_panic() {
+    let mut probe = Serving::start(&["--linger", &u64::MAX.to_string()]);
+    let caller = TcpStream::connect(("127.0.0.1", probe.port)).expect("connects");
+    let _ = send_line(&caller);
+    caller
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .expect("a read timeout");
+    let mut line = String::new();
+    let _ = BufReader::new(&caller).read_line(&mut line);
+    drop(caller);
+    if let Some(status) = probe.exit_within(Duration::from_secs(3)) {
+        assert_ne!(
+            status.code(),
+            Some(101),
+            "the serving probe given --linger {} panicked (exit 101)",
+            u64::MAX
+        );
+    }
+}
