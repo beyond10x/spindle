@@ -2,12 +2,14 @@
 format: aep.planning-md/3
 id: story:commands-as-fast-as-0-25
 kind: story
-status: draft
+status: archived
 title: A served run answers a command mix as fast as 0.25 did
 relations:
 - serves: vision:spindle
 - informed_by: story:kpi-runtime-figures
-revision: 1
+revision: 3
+transitions:
+- {from: "draft", to: "archived", at: "2026-11-30T06:20:58Z", actor: "human:operator", revision: 3}
 ---
 # A served run answers a command mix as fast as 0.25 did
 
@@ -24,3 +26,7 @@ Reported by a consumer running spindle in production behind a proxy; it reads ev
 - The benchmark fixture and command mix are committed; the benchmark runs under 60 s and inside the test step's 120 s.
 - The bisect names the commit (or commits) between 0.25.0 and 0.43.0 with the time before and after each.
 - The benchmark is red on 0.43.0 against the 0.25.0 figure and green after the fix, or the story states the departure and the new figure.
+
+## Withdrawn
+
+Withdrawn on 2026-11-30 at the reporter's request. The 30 % figure came from one probe run per binary, back to back, on a loaded shared machine without a build pool, measuring wall time of 40 sequential requests each started as a new process; the responses were not compared. The reporter's own gate shows no slowdown between 0.25.0 and 0.43.0, and a planning probe here found the two release binaries using the same server CPU within noise. Runtime cost is held from 0.44.0 by `story:kpi-runtime-figures`.

@@ -11,11 +11,23 @@ scope:
 - confidence: inferred
   path: CHANGELOG.md
 - confidence: cited
+  path: crates/spindle-conformance/tests/fixtures/adversary-w50-u2
+- confidence: cited
+  path: crates/spindle-conformance/tests/spindle-conformance/adversary_w50_u2.rs
+- confidence: cited
+  path: crates/spindle-conformance/tests/spindle-conformance/main.rs
+- confidence: cited
   path: crates/spindle-docs/src/status.rs
 - confidence: cited
   path: crates/spindle-kernel/src/execute.rs
 - confidence: cited
+  path: crates/spindle-kernel/src/execute/affects.rs
+- confidence: cited
+  path: crates/spindle-kernel/src/execute/delete.rs
+- confidence: cited
   path: crates/spindle-kernel/tests/fixtures/adversary-re-key
+- confidence: cited
+  path: crates/spindle-kernel/tests/fixtures/re-key-each
 - confidence: cited
   path: crates/spindle-kernel/tests/spindle-kernel/adversary_re_key.rs
 - confidence: cited
@@ -32,7 +44,7 @@ scope:
   path: website/docs/concepts/specification.md
 - confidence: cited
   path: website/docs/status.md
-revision: 6
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T04:18:38Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-30T04:18:38Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":9}}}
@@ -211,3 +223,13 @@ from the tree) or **inferred**.
 - Tests also: the SQLite run of the carried `adversary_re_key` case and the racing-creation case's
   wrapping test store live in the test files named above — inferred
 
+## Delivered
+
+Wave 50, unit U2, merged into wave/50 at f8465313a (unit 11b9ceb3c, adversary merge 231cbdad6 of fb42c5e06, round 2 952bf9925). The two red re-key cases of wave 49's U3 adversary (1a38cf2f7) were carried and are green, with a SQLite run added. This round's adversary found two red conformance cases where an `each:` entry names the new identity: an updating entry created the row a second time and the command failed with a store conflict, and a deleting entry was skipped and left the row. `affect` now reads the state after the re-key, so the entry updates or removes the moved row, as ESS's interpreter does; two kernel cases on memory and SQLite hold it.
+
+Changed from the plan, during the wave:
+
+- `execute/affects.rs` and `execute/delete.rs` changed beside `execute.rs` (round 2).
+- A `null` written as the identity leaves the row where it is, as the story says for a missing value; no case covers it (D2).
+- IndexedDB has no case of its own; the re-key there rests on the write group every store already commits atomically (D1 A).
+- The wave gate found one allocation more per update that keeps its identity (`runtime.rally.allocations` 109665 against the baseline 109581, taken on U3's branch without this unit); 539c75265 spells the identity only where the row moves, and all 15 runtime figures equal the baseline again.

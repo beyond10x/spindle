@@ -19,7 +19,7 @@ scope:
   path: kpi/baseline/artefact.json
 - confidence: cited
   path: scripts/release-linux-binary.adversary-test.sh
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T04:18:39Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-30T04:18:39Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":9}}}
@@ -241,3 +241,13 @@ Lines read at 49631a56b. Every line is **cited** or **inferred**.
 - Not touched: `crates/spindle-kpi/` (it records with `--bytes-of` and `--from-file` of
   `story:kpi-ratchet-check`); `ess/` and the generated projections (D9) — inferred
 - Would collide with: any change to `release.yml` and its adversary script — inferred
+
+## Delivered
+
+Wave 50, unit U4, merged into wave/50 at 0ed92ee8c (unit 7d0c75209, adversary merge 220842c5b of a61dad5a7, round 2 9c24e03ef). The adversary's red cases were mutations of the workflow the release checks did not refuse: the kpi job's `IMAGE_RAN` set to skipped, so a tag run held 7 sizes instead of 9; `git describe` without `--abbrev=0`, comparing against main's tip; `continue-on-error` on the kpi job or its check step, which lets publishing run past a failed check. The checks now pin the kpi job's environment to its five bindings, compare at a distance from the tag, and refuse `continue-on-error` on the job and every step. The recovery of a red tag run in AGENTS.md says its take-in pull request merges once the Gate is green, since its own release run measures main.
+
+Changed from the plan, during the wave:
+
+- The existing case that expected two `targets=` lists expects three: the kpi job's list also equals the build matrix.
+- The kpi job builds `spindle-kpi` in debug.
+- `kpi/baseline/artefact.json` is taken in on the wave's pull request from its first release run (D5, D10).

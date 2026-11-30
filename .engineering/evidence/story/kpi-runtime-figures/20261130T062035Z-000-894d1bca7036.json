@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T06:20:35Z",
+  "actor": "human:operator",
+  "artifact": "story:kpi-runtime-figures",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w50-kpirun at 52e0db409: the adversary's log-read case green after round 2; 15 figures compared by check:kpi, the same on 25 runs. Local gate on 539c75265: task check exit 0, nextest 2721 passed, test step 66.5 s of 120 s, check:kpi 15 runtime figures 0 violations; check:postgres 223 passed in 58.0 s; check:vm 99 passed; lane scripts 38 and 21 cases passed."
+  }
+}

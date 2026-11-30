@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T06:20:34Z",
+  "actor": "human:operator",
+  "artifact": "story:run-reads-cloudspec-events-environment",
+  "kind": "story",
+  "revision": 8,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w50-events at 96025c984: the adversary's 2 red cases green after round 2; 17 story cases, 15 red before. Local gate on 539c75265: task check exit 0, nextest 2721 passed, test step 66.5 s of 120 s, check:kpi 15 runtime figures 0 violations; check:postgres 223 passed in 58.0 s; check:vm 99 passed; lane scripts 38 and 21 cases passed."
+  }
+}

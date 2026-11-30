@@ -13,8 +13,12 @@ scope:
   path: CHANGELOG.md
 - confidence: inferred
   path: Cargo.lock
+- confidence: cited
+  path: Taskfile.yml
 - confidence: inferred
   path: crates/spindle-host/Cargo.toml
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/figures
 - confidence: inferred
   path: crates/spindle-host/tests/spindle-host/figures.rs
 - confidence: inferred
@@ -24,10 +28,24 @@ scope:
 - confidence: cited
   path: crates/spindle-kernel/src/sqlite.rs
 - confidence: cited
+  path: crates/spindle-kpi-api
+- confidence: cited
+  path: crates/spindle-observe-api
+- confidence: cited
+  path: ess/domains/kpi-runtime.yaml
+- confidence: cited
+  path: ess/generated/jsonschema
+- confidence: cited
+  path: ess/kpi/runtime.json
+- confidence: cited
   path: kpi/baseline/runtime.json
 - confidence: inferred
   path: kpi/baseline/test.json
-revision: 10
+- confidence: cited
+  path: scripts/kpi-catalogue.adversary-test.sh
+- confidence: cited
+  path: ui/src/api/generated
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T04:18:38Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-30T04:18:39Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":9}}}
@@ -151,3 +169,14 @@ Lines read at 49631a56b. Every line is **cited** or **inferred**.
   `kpi/baseline/test.json` and `Cargo.lock`; `story:kpi-ratchet-check` on `Cargo.lock` (ordered
   before); changes to `host.rs` or the telemetry counters move the figures and take the baseline
   again — inferred
+
+## Delivered
+
+Wave 50, unit U3, merged into wave/50 at 5eba9f73c (unit 8408715b1 and a0f116754, adversary merge 6a9f293aa of f1548864c, round 2 52e0db409). Values taken into `kpi/baseline/runtime.json`: rally commands 87, store_rows 87, store_bytes 21752, host_turns 21, envelopes 66, envelope_bytes 18573, allocations 109581, store_calls 437; notes commands 12, store_rows 12, store_bytes 1291, host_turns 6, allocations 1477, store_calls 60; bulk_write.log_calls 3. The same values came out in 25 runs and in 24 separate processes with CI, timezone and locale variables changed. The adversary's red case: one more log read after every command moved none of the 13 figures on memory stores. Two `store_calls` figures, every `Store` call of the workload counted by a wrapper in the test, reads included, now hold it.
+
+Changed from the plan, during the wave:
+
+- Rally runs on memory stores, not the laptop environment's SQLite stores (D4/D5): on SQLite each log call runs on a tokio blocking thread started or reused by timing, and 25 runs gave 14 different allocation counts. On SQLite the six figures other than allocations equal the memory ones (adversary case). The SQLite cost is held by `bulk_write.log_calls`.
+- `envelope_bytes` is computed by rebuilding each envelope as the in-process channel encodes it, checked against the senders' `binding.*.sent` counters; envelope figures count first sends, not redeliveries.
+- Notes has two components and one binding; the catalogue declares no envelope figures for notes.
+- Two figures beyond the thirteen (D11): `runtime.rally.store_calls` and `runtime.notes.store_calls`, declared in `ess/domains/kpi-runtime.yaml` and `ess/kpi/runtime.json` with the regeneration, and the catalogue adversary's table at 37 figures.

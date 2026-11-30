@@ -24,6 +24,8 @@ scope:
   path: crates/spindle-cli/src/main.rs
 - confidence: cited
   path: crates/spindle-cli/src/serve.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w50_u1.rs
 - confidence: inferred
   path: crates/spindle-cli/tests/spindle-cli/cloudspec_environment.rs
 - confidence: inferred
@@ -46,7 +48,7 @@ scope:
   path: website/docs/reference/cli.md
 - confidence: cited
   path: website/docs/status.md
-revision: 6
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T04:18:37Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-30T04:18:38Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":9}}}
@@ -297,3 +299,13 @@ Derived 2026-11-30 at 49631a56b (`wave/49` closed) and cloudspec 491d177fb. Ever
   regenerates the pages on its own branch, and the coordinator regenerates them on `wave/50` after
   U2's merge and runs `task docs-check` there.
 
+## Delivered
+
+Wave 50, unit U1, merged into wave/50 at e882acf0b (unit acb517f21, adversary merge 3a33e2c12 of 807eceb3c, round 2 96025c984). The adversary's red cases: an empty `CLOUDSPEC_ESS_STATE_DIR` was taken as the directory "" and the run wrote its lock and SQLite files into the working directory, where `--state ""` is refused; `*` beside a name no component publishes was read as `*` alone and the run served. Both now exit as the story's rules say: the empty directory exits 2 naming the variable, and every name beside `*` is checked (an unpublished one exits 3). The deployment generator writes the list form at cloudspec 27da731ab.
+
+Changed from the plan, during the wave:
+
+- The fixture's `ledger` component also publishes `tasks.ledger.ClosureRecorded`, so `*` posts three events; the `*` cases check `board`'s two in commit order and `ledger`'s one on its own lane.
+- The restart case sets `CLOUDSPEC_ESS_EVENTS=TaskOpened,TaskClosed`, so the event after the restart can be posted.
+- An ignored `CLOUDSPEC_ESS_STATE_DIR` (memory or postgres binding) is named in its own warn line; the line naming variables not acted on is written before the bindings are known.
+- The unit tests in `cloudspec.rs` were written with the parser and have no red run.
