@@ -27,7 +27,7 @@ scope:
   path: scripts/gate-scripts.adversary-test.sh
 - confidence: cited
   path: scripts/kpi-catalogue.adversary-test.sh
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T10:27:36Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":23}}}
 - {from: "proposed", to: "active", at: "2026-11-30T10:27:36Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":23}}}
@@ -165,12 +165,17 @@ step bounds (`pages.yml:50` 60 s, `:59` 180 s, `within.sh 120` in `Taskfile.yml`
   because "The planning store validates" (`:134-136`) is skipped on class `code`. Wave 52 changed
   what the Gate and Build documentation run (the Gate's `task check` gained `kpi:measure:build` and
   the build record, `Taskfile.yml:45`, `:135-136`; Build documentation gained the untimed generator
-  step and the docs figures), so `main` runs before wave 52 do not time the same work: the Gate and
-  docs are seeded from re-runs of the pull request's own jobs (`gh run rerun <id> --job <job-id>`),
-  at least 5 attempts each that restored the cache. Where 20 `main` runs after wave 52 that restored
-  the cache exist when the story is implemented, the Gate takes those instead. Each
-  band is taken by `task kpi:seed FIGURE=ci.<job>.wall_ms RUNS=<file>`; a band wider than the
-  catalogue's needs `AUTHORIZED_BY=approval-record:wave53-approval`, named in the report.
+  step and the docs figures), so `main` runs before wave 52 do not time the same work. This story
+  commits the seeds of b9b1dc193: macOS from 31 `main` runs, the Gate from 20 `main` runs, and
+  Build documentation from 7 runs, all of which restored the cache. Each band is taken by `task
+  kpi:seed FIGURE=ci.<job>.wall_ms RUNS=<file>`, and a band wider than the catalogue's needs
+  `AUTHORIZED_BY=approval-record:wave53-approval`, named in the report.
+  Revision 8 (coordinator's decision after plan critics round 1 of
+  `story:kpi-sampled-band-holds-runner-spread`): the re-seed of the Gate and Build documentation
+  from at least 5 attempts of the pull request's own jobs does not happen in this story. It passes
+  to `story:kpi-sampled-band-holds-runner-spread`, which depends on this story and owns both
+  entries. That story keeps the Gate's 20-run `main` seed and rebands it, and seeds
+  `ci.docs.wall_ms` fresh from 20 attempts of pull request 149's Build documentation job.
 - D13 (coordinator's decision, revision 6; D-d option A): a run faster than the band fails as
   improved-not-taken (`rules.rs:291-303`; both directions `:283-303`) and is answered by a re-seed
   with `task kpi:seed`; a better median needs no decision. No change to `crates/spindle-kpi/` (D6
@@ -203,8 +208,10 @@ reported as not held.
   `not held: cache miss`, exit 0 and no call; with `KPI_CACHE_HIT=true` it sees the stub called with
   `record ci.<job>.wall_ms` and then `check --job <job> --lane ci --against HEAD^1`.
 - `kpi/baseline/ci.json` holds one entry per variant of `spindle.kpi_ci.Figure`, each with a
-  `spread` of at least 20 runs (macOS; the Gate where D12's 20 `main` runs exist) or 5 runs (docs,
-  and the Gate otherwise) whose `first_run` and `last_run` are runs that restored the cache;
+  `spread` of at least 20 runs (macOS 31, the Gate 20 `main` runs), or for `ci.docs.wall_ms` the
+  7 runs of b9b1dc193, whose re-seed from 20 runs passes to
+  `story:kpi-sampled-band-holds-runner-spread` (D12, revision 8). The `first_run` and `last_run`
+  of each spread are runs that restored the cache;
   `ess/kpi/ci.json` holds their bands; the wall steps' `spindle-kpi check` reads both without a
   parse error.
 - The `measured_by` of `ci.docs.wall_ms` in `ess/kpi/ci.json` names the step before "Upload the
