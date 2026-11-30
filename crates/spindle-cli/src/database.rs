@@ -182,12 +182,37 @@ pub(crate) fn components(
 pub(crate) fn stores(ir: &EssIr, environment: &Environment) -> Result<Stores> {
     let database = database()?;
     let components = components(ir, environment).map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
-    budgeted(&database, &components)?;
+    opened(ir, &database, &components)
+}
+
+/// The store of `component` alone, bound to `postgres`, for `run --component`
+/// ([`spindle_host::Host::component_supplied`]), opened and checked as [`stores`] opens each, its
+/// budget one component's `database_pool` and one reserved connection
+/// (`story:committed-events-survive-restart`, D1). `database_lease` is refused: several writers
+/// of one component's tables stay with a served run.
+///
+/// # Errors
+/// As [`stores`], and `database_lease` given, naming it.
+pub(crate) fn component_stores(ir: &EssIr, component: &str) -> Result<Stores> {
+    if setting("database_lease")?.is_some() {
+        bail!(
+            "database_lease ({}) is given, and run --component takes no lease: one process writes \
+             a component's tables; run the specification served for several writers",
+            variable("database_lease")
+        );
+    }
+    opened(ir, &database()?, &[component.to_owned()])
+}
+
+/// One store per component of `components` on `database`, checked against `ir`, as [`stores`]
+/// answers them.
+fn opened(ir: &EssIr, database: &Database, components: &[String]) -> Result<Stores> {
+    budgeted(database, components)?;
     // Every store is checked before any records the specification, so a misfit in one leaves
     // every record as it was.
     let mut checked = Vec::new();
-    for component in &components {
-        let mut store = PostgresStore::open(&database, component, components.len())
+    for component in components {
+        let mut store = PostgresStore::open(database, component, components.len())
             .with_context(|| format!("opening the PostgreSQL store of {component}"))?;
         let shapes = Shapes::owned(ir, component);
         let fit = store

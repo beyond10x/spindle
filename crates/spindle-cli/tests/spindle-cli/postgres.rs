@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 mod replicas;
+mod split_restart;
 
 const RALLY: &str = "examples/rally/ess";
 const POSTGRES: &str = "examples/environments/postgres.toml";

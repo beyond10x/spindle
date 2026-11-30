@@ -232,3 +232,72 @@ fn a_dead_letter_keeps_its_unknown_mark_in_a_reopened_sqlite_file() {
         vec![(id, marked)]
     );
 }
+
+/// `story:committed-events-survive-restart`, D3: the memory store keeps its delivery cursor as
+/// the contract says.
+#[test]
+fn the_memory_store_keeps_its_delivery_cursor_as_the_contract_says() {
+    assert!(!contract::DELIVERY_CASES.is_empty());
+    for case in contract::DELIVERY_CASES {
+        (case.run)(&mut MemoryStore::default());
+    }
+}
+
+/// `story:committed-events-survive-restart`, D3: the SQLite store keeps its delivery cursor as
+/// the contract says.
+#[test]
+fn the_sqlite_store_keeps_its_delivery_cursor_as_the_contract_says() {
+    for case in contract::DELIVERY_CASES {
+        let (mut store, _directory) = sqlite();
+        (case.run)(&mut store);
+    }
+}
+
+/// `story:committed-events-survive-restart`, D3: the delivery cursor saved in a SQLite file is
+/// read back by the store opened again on it.
+#[test]
+fn a_delivery_cursor_survives_a_reopened_sqlite_file() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let path = directory.path().join("log.sqlite");
+    let head = {
+        let mut store = SqliteStore::open(&path).expect("SQLite opens");
+        store.commit(&opened("t1")).expect("t1 commits");
+        let head = store.events_head().expect("the head reads");
+        store.delivered(head).expect("the cursor is saved");
+        head
+    };
+    let mut reopened = SqliteStore::open(&path).expect("SQLite opens again");
+    assert_eq!(
+        reopened.delivery_position().expect("the cursor reads"),
+        Some(head)
+    );
+}
+
+/// `story:committed-events-survive-restart`, D3: a saved delivery cursor is no event: the events
+/// read from 0 are the same before and after the save, and none is read after the head taken
+/// before it.
+#[test]
+fn a_delivery_cursor_is_no_published_event() {
+    let (mut store, _directory) = sqlite();
+    store.commit(&opened("t1")).expect("t1 commits");
+    let before = names(&mut store);
+    let head = store.events_head().expect("the head reads");
+    store.delivered(head).expect("the cursor is saved");
+    assert_eq!(names(&mut store), before, "the save is no event");
+    assert!(
+        store
+            .events_after(head, usize::MAX)
+            .expect("the events after the head read")
+            .is_empty(),
+        "no event after the head"
+    );
+    let reading = store.reading().expect("SQLite gives a reading handle");
+    assert_eq!(
+        reading
+            .events_after(0, usize::MAX)
+            .expect("the events read beside the writer")
+            .len(),
+        before.len(),
+        "the reading handle reads no save either"
+    );
+}

@@ -940,6 +940,28 @@ fn a_dead_letter_survives_on_postgres() {
     );
 }
 
+/// The delivery cursor on PostgreSQL keeps the contract, and is read back by a store opened again
+/// on the same tables (`story:committed-events-survive-restart`, D3, D7).
+#[test]
+#[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
+fn a_delivery_cursor_survives_on_postgres() {
+    let database = database();
+    for case in contract::DELIVERY_CASES {
+        let mut store = open(&database, &fresh("delivery"));
+        (case.run)(&mut store);
+    }
+    let component = fresh("delivery");
+    open(&database, &component)
+        .delivered(5)
+        .expect("the cursor is saved");
+    assert_eq!(
+        open(&database, &component)
+            .delivery_position()
+            .expect("the cursor reads"),
+        Some(5)
+    );
+}
+
 /// An update writing its subject's identity re-keys the row on PostgreSQL as on the memory and
 /// SQLite stores: `adversary_re_key`'s steps, compared with ESS's interpreter
 /// (story:an-update-that-writes-the-identity-moves-the-row).

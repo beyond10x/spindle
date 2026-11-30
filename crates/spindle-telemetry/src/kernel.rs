@@ -238,6 +238,14 @@ impl<S: Store> Store for CountingStore<S> {
     fn continue_dead_letter_ids(&mut self, after: u64) -> Result<(), StoreError> {
         self.inner.continue_dead_letter_ids(after)
     }
+
+    fn delivery_position(&mut self) -> Result<Option<u64>, StoreError> {
+        self.inner.delivery_position()
+    }
+
+    fn delivered(&mut self, position: u64) -> Result<(), StoreError> {
+        self.inner.delivered(position)
+    }
 }
 
 /// `elapsed` shared equally between `parts`; all of it for one or none.

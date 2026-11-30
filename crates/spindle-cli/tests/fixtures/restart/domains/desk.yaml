@@ -1,0 +1,36 @@
+domain: restart.desk
+summary: Reports, each filed once.
+entities:
+  - name: restart.desk.Report
+    identity:
+      name: report_id
+      type: String
+    fields:
+      - name: title
+        type: String
+    lifecycle:
+      initial: Filed
+      states: [Filed]
+      terminal: [Filed]
+commands:
+  - name: restart.desk.FileReport
+    input:
+      - name: report_id
+        type: String
+      - name: title
+        type: String
+    outcomes:
+      - name: filed
+        creates: restart.desk.Report
+        instance: report_id
+        sets:
+          title: input.title
+        emits: [restart.desk.ReportFiled]
+        payload:
+          restart.desk.ReportFiled: {report_id: input.report_id}
+        summary: The report is filed.
+events:
+  - name: restart.desk.ReportFiled
+    fields:
+      - name: report_id
+        type: String

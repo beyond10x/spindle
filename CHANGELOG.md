@@ -8,6 +8,18 @@ are Spindle's releases.
 
 ### Added
 
+- `run --component` keeps the component's state across runs and delivers, after a restart, the
+  events its store committed before a crash whose `at_least_once` envelopes were not
+  acknowledged. `--state <dir>` is taken with `--component` where `store.durable` is bound to
+  `sqlite` (`<dir>/<component>.sqlite`, the directory locked as a served run locks its own); with
+  `postgres` the component's tables are opened from the `database_*` settings (`database_lease`
+  is refused). The store keeps a delivery cursor in its own log (`Store::delivery_position`,
+  `Store::delivered`), saved once a call settled with nothing staged or unacknowledged; on start,
+  once every link is up and before the ingress reads ready or a tick starts, the component stages
+  the events committed after it again for its `at_least_once` bindings only (`Sender::restage`)
+  and waits until they settle. A store with no cursor yet saves its head and replays nothing. An
+  `at_most_once` event not sent before a crash is lost, and a restart starts each periodic binding
+  anew (`story:committed-events-survive-restart`).
 - The Gate, macOS and Build documentation jobs hold their own wall time against
   `kpi/baseline/ci.json`: a first step writes the job's start, and a step "Hold the job's wall
   time" records `ci.<job>.wall_ms` and runs `spindle-kpi check --job <job> --lane ci` (the last

@@ -32,6 +32,7 @@ admits one periodic profile, and the timer honours each word of it:
 | `cadence` | `fixed_rate` | tick *n* is due at activation + *n* × period |
 | `overlap` | `serial_per_instance` | no second tick while one is still open |
 | `missed` | `one_pending_drop_excess` | missed deadlines keep one pending tick; the rest are dropped and counted |
+| `lifetime` | `host_instance` | a new host instance is a new activation: a restart starts the grid anew and keeps no pending tick |
 
 ### Event bindings
 
@@ -46,6 +47,17 @@ another:
   frames over a TCP stream.
 
 A binding inside one component needs no channel: the runtime dispatches it in process.
+
+A component run on its own (`run --component`) that keeps its state, with `--state` on `sqlite`
+or in its PostgreSQL tables, survives a crash of its process. Its store keeps a **delivery
+cursor**: the position up to which every `at_least_once` envelope it sent was acknowledged, saved
+once a call has settled with nothing left staged or unacknowledged. On a restart, once every link
+is up and before its ingress reads ready, it stages each event its store committed after the
+cursor again for its `at_least_once` bindings only, sends them and waits until they settle. A
+store that holds no cursor yet, as one a served run wrote, saves its head and replays nothing.
+Delivery stays at least once: a bound command can run twice where a crash falls between its
+acknowledgement and the cursor's save, and the receiver recognises a duplicate by the command's
+own identity. An `at_most_once` envelope committed and not yet sent before a crash is lost.
 
 ### Dead letters
 

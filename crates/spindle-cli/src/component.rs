@@ -38,6 +38,9 @@ pub(crate) struct Linking<'a> {
     pub listen: Option<SocketAddr>,
     /// How long the component waits, in all, for its peers to listen and to link to it.
     pub link_within: Duration,
+    /// The directory the component keeps its `sqlite` state in across runs (`run --component
+    /// --state`); `None` for a temporary one.
+    pub state: Option<&'a Path>,
     /// Whether and from what the component's external causes are answered.
     pub causes: Causes<'a>,
 }
@@ -73,13 +76,42 @@ fn signalled_status(signalled: &AtomicUsize) -> Option<u8> {
     }
 }
 
-/// A component admitted on its own, before it listens: its host, the store's temporary
-/// directory, where it listens and where each peer its events lead to listens.
+/// A component admitted on its own, before it listens: its host, what keeps its state, whether
+/// that state outlives the run, where it listens and where each peer its events lead to listens.
 struct Admitted {
     host: Host,
-    state: tempfile::TempDir,
+    state: Kept,
+    /// Whether the store outlives the run, so it replays what its peers did not acknowledge
+    /// before the last run ended ([`Host::replay_unsent`]).
+    replays: bool,
     listen: SocketAddr,
     addresses: BTreeMap<String, SocketAddr>,
+}
+
+/// What keeps a component's state while it runs, released when the run ends.
+enum Kept {
+    /// A temporary directory, removed: `sqlite` without `--state`, `memory`, and `postgres`,
+    /// whose tables keep the state.
+    Temporary { _directory: tempfile::TempDir },
+    /// The `--state` directory, locked (`story:committed-events-survive-restart`, D1).
+    Locked { _lock: crate::state_lock::StateLock },
+}
+
+/// The implementation admission binds `store.durable` of `component` to on `environment`;
+/// `None` where it needs none, or where the component is not admitted, which the host reports.
+fn durable(ir: &spindle_spec::EssIr, environment: &Environment, component: &str) -> Option<String> {
+    let requirements = spindle_capability::derive(ir, Some(component))?;
+    let spindle_capability::Admission::Admitted { bindings } =
+        spindle_capability::admit(&requirements, environment)
+    else {
+        return None;
+    };
+    bindings
+        .into_iter()
+        .find(|binding| {
+            binding.capability.as_str() == spindle_capability::Capability::STORE_DURABLE
+        })
+        .map(|binding| binding.implementation.as_str().to_owned())
 }
 
 /// Refuses, naming each, the external causes `component` requires: `play --component` answers
@@ -149,10 +181,17 @@ fn answered(
 /// [`Causes::Refused`] a `[decisions]` table and an external cause. Where it is
 /// [`Causes::Answered`], the causes are answered as a served run answers them ([`answered`]); one
 /// nothing answers is refused by the host, opened without a decider.
+///
+/// Where `keeping` holds (`run --component`), the component keeps its state: in `linking.state`
+/// where `store.durable` is bound to `sqlite`, the directory locked, or in its PostgreSQL tables
+/// where it is bound to `postgres`; `--state` on any other binding is refused. Otherwise, and
+/// without `--state` on `sqlite`, it is kept in a temporary directory
+/// (`story:committed-events-survive-restart`, D1).
 fn admit(
     linking: &Linking<'_>,
     clock: Arc<dyn Clock>,
     command: &str,
+    keeping: bool,
     signalled: &Arc<AtomicUsize>,
 ) -> Result<ControlFlow<ExitCode, Admitted>> {
     let component = linking.component;
@@ -184,27 +223,85 @@ fn admit(
             signalled,
         )?,
     };
-    let state = tempfile::tempdir().context("creating the state directory")?;
-    let opened = match decider {
-        Some(decider) => {
-            Host::component_deciding(loaded.ir, &parsed, clock, state.path(), component, decider)
+    let bound = durable(&loaded.ir, &parsed, component);
+    let (state, directory, stores, replays) = match (bound.as_deref(), linking.state) {
+        (Some("sqlite"), Some(directory)) => {
+            spindle_kernel::private::create_dir_all(directory)
+                .with_context(|| format!("creating the state directory {}", directory.display()))?;
+            let lock = crate::state_lock::directory(directory)?;
+            (
+                Kept::Locked { _lock: lock },
+                directory.to_owned(),
+                spindle_host::Stores::new(),
+                true,
+            )
         }
-        None => Host::component(loaded.ir, &parsed, clock, state.path(), component),
+        (Some(crate::database::POSTGRES), None) if keeping => {
+            let stores = match crate::database::component_stores(&loaded.ir, component) {
+                Ok(stores) => stores,
+                Err(error) => {
+                    return crate::database::misfit_refused(error).map(ControlFlow::Break);
+                }
+            };
+            let scratch = tempfile::tempdir().context("creating an empty state directory")?;
+            let directory = scratch.path().to_owned();
+            (
+                Kept::Temporary {
+                    _directory: scratch,
+                },
+                directory,
+                stores,
+                true,
+            )
+        }
+        (bound, Some(directory)) => bail!(
+            "--state {} keeps a component's state in a file, and {} has {component}'s \
+             store.durable {}: --state with --component needs it bound to sqlite",
+            directory.display(),
+            parsed.name,
+            bound.map_or_else(
+                || "bound to nothing".to_owned(),
+                |bound| format!("bound to {bound}")
+            )
+        ),
+        (_, None) => {
+            let scratch = tempfile::tempdir().context("creating the state directory")?;
+            let directory = scratch.path().to_owned();
+            (
+                Kept::Temporary {
+                    _directory: scratch,
+                },
+                directory,
+                spindle_host::Stores::new(),
+                false,
+            )
+        }
     };
+    let opened = Host::component_supplied(
+        loaded.ir, &parsed, clock, &directory, component, decider, stores,
+    );
     let mut host = match opened {
         Ok(host) => host,
         Err(HostError::Refused(refusal)) => {
             println!("{refusal}");
             return Ok(ControlFlow::Break(ExitCode::from(REFUSED)));
         }
+        Err(misfit @ HostError::Misfit { .. }) => {
+            println!("{misfit}");
+            return Ok(ControlFlow::Break(ExitCode::from(REFUSED)));
+        }
         Err(error) => return Err(error.into()),
     };
+    for unrecorded in host.unrecorded() {
+        eprintln!("b10x-spindle: {}", crate::database::unrecorded(unrecorded));
+    }
     let watched = Arc::clone(signalled);
     host.stop_when(move || watched.load(Ordering::SeqCst) != 0);
     let addresses = peer_addresses(&host, component)?;
     Ok(ControlFlow::Continue(Admitted {
         host,
         state,
+        replays,
         listen,
         addresses,
     }))
@@ -237,6 +334,7 @@ pub(crate) fn play(playing: &Playing<'_>) -> Result<ExitCode> {
         &playing.linking,
         Arc::new(clock),
         "play --component",
+        false,
         &signalled,
     )? {
         ControlFlow::Continue(admitted) => admitted,
@@ -274,6 +372,7 @@ pub(crate) fn run(linking: &Linking<'_>, ticking: bool) -> Result<ExitCode> {
         linking,
         Arc::new(SystemClock),
         "run --component",
+        true,
         &signalled,
     )? {
         ControlFlow::Continue(admitted) => admitted,
@@ -430,6 +529,12 @@ fn link(
         }
         refused(host);
         std::thread::sleep(POLL);
+    }
+    // What the peers did not acknowledge before the last run ended settles before the ingress
+    // reads ready or a tick starts (`story:committed-events-survive-restart`).
+    if admitted.replays {
+        let report = host.replay_unsent()?;
+        print(&mut out, &report)?;
     }
     if let Some(ingress) = ingress.get() {
         ingress.linked();

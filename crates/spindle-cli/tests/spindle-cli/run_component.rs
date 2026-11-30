@@ -1011,13 +1011,13 @@ fn a_networked_component_without_an_ingress_is_named() {
 }
 
 /// Every flag of `run` that `--component` refuses, with a value it would take (D3, D6): those
-/// only a served run reads, `--scenario`, `--state`, and those whose work a component run does
-/// not do (`--stdin`, `--drop-retries`, `--clock`, `--mint-seed`). `--decisions` and
-/// `--answer-default` are taken: a component run answers its external causes as a served run
-/// does (`story:run-component-answers-external-causes`).
-const REFUSED_WITH_COMPONENT: [&[&str]; 27] = [
+/// only a served run reads, `--scenario`, and those whose work a component run does not do
+/// (`--stdin`, `--drop-retries`, `--clock`, `--mint-seed`). `--decisions` and `--answer-default`
+/// are taken: a component run answers its external causes as a served run does
+/// (`story:run-component-answers-external-causes`); so is `--state`, which keeps the component's
+/// state across runs (`story:committed-events-survive-restart`, `split_restart.rs`).
+const REFUSED_WITH_COMPONENT: &[&[&str]] = &[
     &["--port", "0"],
-    &["--state", "state"],
     &["--scenario", "scenario.yaml"],
     &["--http", "binding.yaml"],
     &["--address", "127.0.0.1"],
@@ -1052,10 +1052,11 @@ const REFUSED_WITH_COMPONENT: [&[&str]; 27] = [
     &["--log-format", "text"],
 ];
 
-/// story:run-one-component, acceptance 5 (D3): `run --component` with `--port`, with `--state`
-/// and with `--scenario` each exits 2 naming the conflict, `--component` given as a flag or read
-/// from `SPINDLE_COMPONENT`; and every other flag of [`REFUSED_WITH_COMPONENT`] is refused by the
-/// command line as a conflict with `--component`.
+/// story:run-one-component, acceptance 5 (D3): `run --component` with `--port`, with
+/// `--scenario` and with `--http` each exits 2 naming the conflict, `--component` given as a flag
+/// or read from `SPINDLE_COMPONENT`; and every other flag of [`REFUSED_WITH_COMPONENT`] is refused
+/// by the command line as a conflict with `--component`. `--state` left the list with
+/// `story:committed-events-survive-restart`.
 #[test]
 fn a_served_flag_with_component_is_refused() {
     let deadline = Instant::now() + START_WITHIN;
@@ -1096,7 +1097,7 @@ fn a_served_flag_with_component_is_refused() {
             assert!(stdout.is_empty(), "{arguments:?}: nothing ran: {stdout}");
         }
     }
-    for flag in REFUSED_WITH_COMPONENT {
+    for flag in REFUSED_WITH_COMPONENT.iter().copied() {
         let mut arguments = vec!["b10x-spindle", "run", "spec", "--environment", "env.toml"];
         arguments.extend_from_slice(flag);
         spindle_cli::cli::Cli::try_parse_from(&arguments)
@@ -1173,6 +1174,29 @@ fn link_within_is_checked_only_with_component() {
             stderr.contains(named),
             "the refusal names {named}: {stderr}"
         );
+    }
+}
+
+/// `story:committed-events-survive-restart`: `run --help` says that a restart starts each
+/// periodic binding anew and keeps no pending tick (ESS's `lifetime: host_instance`), and that
+/// `--state` with `--component` keeps the component's state and replays its unacknowledged
+/// `at_least_once` events.
+#[test]
+fn ticks_restart_as_a_new_activation() {
+    let Err(help) = spindle_cli::cli::Cli::try_parse_from(["b10x-spindle", "run", "--help"]) else {
+        panic!("--help answers the help");
+    };
+    let help = help
+        .to_string()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for said in [
+        "A restart starts each periodic binding anew and keeps no pending tick",
+        "With `--state`, the component keeps its state",
+        "replays each event its store committed whose `at_least_once` envelopes were not acknowledged",
+    ] {
+        assert!(help.contains(said), "run --help says {said:?}:\n{help}");
     }
 }
 

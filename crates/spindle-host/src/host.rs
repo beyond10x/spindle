@@ -907,6 +907,14 @@ impl Store for Supplied {
     fn continue_dead_letter_ids(&mut self, after: u64) -> Result<(), StoreError> {
         self.0.continue_dead_letter_ids(after)
     }
+
+    fn delivery_position(&mut self) -> Result<Option<u64>, StoreError> {
+        self.0.delivery_position()
+    }
+
+    fn delivered(&mut self, position: u64) -> Result<(), StoreError> {
+        self.0.delivered(position)
+    }
 }
 
 struct Component {
@@ -921,6 +929,9 @@ struct Component {
     /// Set while its store is lost: a reset could not empty it nor reopen it ([`Lost`]), so
     /// every read and write of it fails until a reset opens it again.
     lost: bool,
+    /// Whether it published an event since its delivery cursor was last saved
+    /// ([`Host::replay_unsent`]).
+    published: bool,
 }
 
 struct Periodic {
@@ -1328,6 +1339,7 @@ impl Host {
                     counters,
                     sink,
                     lost: false,
+                    published: false,
                 },
             );
         }
@@ -2793,6 +2805,7 @@ impl Host {
             .filter(|event| published_anywhere(&self.ir, &event.name))
             .collect();
         if !sent.is_empty() {
+            held.published = true;
             held.position += 1;
             let first = held.sender.next_delivery();
             for event in sent {
