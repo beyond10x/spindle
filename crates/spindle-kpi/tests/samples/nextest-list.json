@@ -1,0 +1,91 @@
+{
+  "rust-build-meta": {
+    "target-directory": "/work/spindle/target",
+    "build-directory": "/work/spindle/target",
+    "base-output-directories": ["debug"],
+    "non-test-binaries": {},
+    "build-script-out-dirs": {},
+    "build-script-info": {},
+    "linked-paths": [],
+    "platforms": {
+      "host": {
+        "platform": { "triple": "x86_64-unknown-linux-gnu", "target-features": "unknown" },
+        "libdir": { "status": "unavailable", "reason": "test-only" }
+      },
+      "targets": []
+    },
+    "target-platforms": [{ "triple": "x86_64-unknown-linux-gnu", "target-features": "unknown" }],
+    "target-platform": null
+  },
+  "test-count": 6,
+  "rust-suites": {
+    "spindle-kpi": {
+      "package-name": "spindle-kpi",
+      "binary-id": "spindle-kpi",
+      "binary-name": "spindle_kpi",
+      "package-id": "path+file:///work/spindle/crates/spindle-kpi#0.43.0",
+      "kind": "lib",
+      "binary-path": "/work/spindle/target/debug/deps/spindle_kpi-0000000000000001",
+      "build-platform": "target",
+      "cwd": "/work/spindle/crates/spindle-kpi",
+      "status": "listed",
+      "testcases": {}
+    },
+    "spindle-kpi::spindle-kpi": {
+      "package-name": "spindle-kpi",
+      "binary-id": "spindle-kpi::spindle-kpi",
+      "binary-name": "spindle-kpi",
+      "package-id": "path+file:///work/spindle/crates/spindle-kpi#0.43.0",
+      "kind": "test",
+      "binary-path": "/work/spindle/target/debug/deps/spindle_kpi-0000000000000002",
+      "build-platform": "target",
+      "cwd": "/work/spindle/crates/spindle-kpi",
+      "status": "listed",
+      "testcases": {
+        "check::a_lane_that_does_not_match_its_enum_fails": {
+          "kind": "test",
+          "ignored": false,
+          "filter-match": { "status": "matches" }
+        },
+        "record::record_writes_one_file_per_figure": {
+          "kind": "test",
+          "ignored": false,
+          "filter-match": { "status": "matches" }
+        },
+        "take::take_writes_improvements_and_a_worse_value_only_with_authorized_by": {
+          "kind": "test",
+          "ignored": false,
+          "filter-match": { "status": "matches" }
+        }
+      }
+    },
+    "spindle-firecracker::spindle-firecracker": {
+      "package-name": "spindle-firecracker",
+      "binary-id": "spindle-firecracker::spindle-firecracker",
+      "binary-name": "spindle-firecracker",
+      "package-id": "path+file:///work/spindle/crates/spindle-firecracker#0.43.0",
+      "kind": "test",
+      "binary-path": "/work/spindle/target/debug/deps/spindle_firecracker-0000000000000003",
+      "build-platform": "target",
+      "cwd": "/work/spindle/crates/spindle-firecracker",
+      "status": "listed",
+      "testcases": {
+        "firecracker::a_vm_boots_and_answers": {
+          "kind": "test",
+          "ignored": true,
+          "filter-match": { "status": "mismatch", "reason": "ignored" }
+        },
+        "off_linux::the_launcher_refuses_off_linux": {
+          "kind": "test",
+          "ignored": false,
+          "filter-match": { "status": "matches" }
+        },
+        "rally::a_match_runs_in_two_vms": {
+          "kind": "test",
+          "ignored": true,
+          "filter-match": { "status": "mismatch", "reason": "ignored" }
+        }
+      }
+    }
+  }
+}

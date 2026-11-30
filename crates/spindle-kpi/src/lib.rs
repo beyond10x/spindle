@@ -18,6 +18,7 @@ use spindle_kpi_api::{
 };
 
 pub mod baseline;
+pub mod measure;
 pub mod record;
 pub mod rules;
 

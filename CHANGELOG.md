@@ -34,6 +34,13 @@ are Spindle's releases.
   allocations and calls on its stores (reads included), and rally's envelopes and their frame
   bytes, first sends only (a redelivered envelope is not counted); and the log calls of renewing
   24 rows in one bulk write. A rise of any of them fails the Gate (`story:kpi-runtime-figures`).
+- `task check:kpi` holds the test figures against `kpi/baseline/test.json`: the Gate's tests run
+  and skipped as ignored, exactly (a lost test or one more ignored fails the Gate), the wall time
+  of its test step and its slowest test, and the wall time of the PostgreSQL run, which
+  `task check:postgres` now holds itself; the three times are compared on CI within the bands
+  seeded from 20 `main` runs. `scripts/within.sh` writes its wall time in milliseconds into the
+  file `WITHIN_RECORD` names, and `spindle-kpi measure nextest-list` and `measure junit` read a
+  nextest list and a JUnit report (`story:kpi-test-figures`).
 
 ### Fixed
 

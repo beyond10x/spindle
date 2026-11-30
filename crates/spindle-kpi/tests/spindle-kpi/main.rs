@@ -3,6 +3,7 @@
 
 mod adversary;
 mod check;
+mod measure;
 mod record;
 mod support;
 mod take;
