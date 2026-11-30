@@ -16,6 +16,23 @@ are Spindle's releases.
   file `WITHIN_RECORD` names, and `spindle-kpi measure nextest-list` and `measure junit` read a
   nextest list and a JUnit report (`story:kpi-test-figures`).
 
+- `task check:kpi` holds the build figures against `kpi/baseline/build.json`: the time of the
+  Gate's test build, timed without a bound into a file of its own and compared on CI within the
+  band seeded from 20 `main` runs, and the packages of `Cargo.lock` and the names it lists more
+  than once (another version or another source), exactly (a dependency that adds a package or a
+  second version fails the Gate). `scripts/within.sh none` times and records a command without a
+  bound; `spindle-kpi measure lock` reads the lock, and `task kpi:measure:build` runs it in
+  `task check` (`story:kpi-build-figures`).
+
+- Build documentation holds two of its step times against `kpi/baseline/docs.json`: the
+  generated-page check and the docs build (`npm ci` and `npm run build`, now under a bound of 180 s
+  and a step timeout of 4 minutes) are timed by `scripts/within.sh`, recorded, and compared by
+  `spindle-kpi check --job docs --lane docs` after the provenance step. A new untimed step "Build
+  the page generator" compiles `spindle-docs` first, so the page check (now under a bound of 60 s)
+  times generation alone and a cold cache cannot fail it. The bands are seeded from the 15 warm runs
+  since the cache landed (generation in milliseconds, read from their logs) and from the 44 runs of
+  the build since 2026-11-29, each widened by one second (`story:kpi-docs-figures`).
+
 ### Fixed
 
 - A view read that leaves out an `Optional` parameter its filter compares with
@@ -57,35 +74,12 @@ are Spindle's releases.
   (`Cargo.toml` and `kpi/baseline/artefact.json` join its paths), so the sizes are taken in before
   the tag; a backfill takes `baseline_from_main` to hold a tag against `main`'s baseline
   (`story:kpi-release-artefact-figures`).
-- Build documentation holds two of its step times against `kpi/baseline/docs.json`: the
-  generated-page check and the docs build (`npm ci` and `npm run build`, now under a bound of 180 s
-  and a step timeout of 4 minutes) are timed by `scripts/within.sh`, recorded, and compared by
-  `spindle-kpi check --job docs --lane docs` after the provenance step. A new untimed step "Build
-  the page generator" compiles `spindle-docs` first, so the page check (now under a bound of 60 s)
-  times generation alone and a cold cache cannot fail it. The bands are seeded from the 15 warm runs
-  since the cache landed (generation in milliseconds, read from their logs) and from the 44 runs of
-  the build since 2026-11-29, each widened by one second (`story:kpi-docs-figures`).
 - The Gate counts the runtime cost of two fixed workloads exactly, the same on every run, and
   `task check:kpi` holds it against `kpi/baseline/runtime.json`: rally's match and a fixed run of
   notes on a manual clock, each its commands, host turns, store rows and bytes written,
   allocations and calls on its stores (reads included), and rally's envelopes and their frame
   bytes, first sends only (a redelivered envelope is not counted); and the log calls of renewing
   24 rows in one bulk write. A rise of any of them fails the Gate (`story:kpi-runtime-figures`).
-- `task check:kpi` holds the test figures against `kpi/baseline/test.json`: the Gate's tests run
-  and skipped as ignored, exactly (a lost test or one more ignored fails the Gate), the wall time
-  of its test step and its slowest test, and the wall time of the PostgreSQL run, which
-  `task check:postgres` now holds itself; the three times are compared on CI within the bands
-  seeded from 20 `main` runs. `scripts/within.sh` writes its wall time in milliseconds into the
-  file `WITHIN_RECORD` names, and `spindle-kpi measure nextest-list` and `measure junit` read a
-  nextest list and a JUnit report (`story:kpi-test-figures`).
-- `task check:kpi` holds the build figures against `kpi/baseline/build.json`: the time of the
-  Gate's test build, timed without a bound into a file of its own and compared on CI within the
-  band seeded from 20 `main` runs, and the packages of `Cargo.lock` and the names it lists more
-  than once (another version or another source), exactly (a dependency that adds a package or a
-  second version fails the Gate). `scripts/within.sh none` times and records a command without a
-  bound; `spindle-kpi measure lock` reads the lock, and `task kpi:measure:build` runs it in
-  `task check` (`story:kpi-build-figures`).
-
 ### Fixed
 
 - `spindle-kpi check` raises `improved-not-taken` for an exact figure with a band only when the
