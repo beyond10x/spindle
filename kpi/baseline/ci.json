@@ -1,16 +1,41 @@
 {
   "figures": [
     {
-      "id": "ci.macos.wall_ms",
+      "id": "ci.gate.wall_ms",
       "spread": {
-        "first_run": "46213765254",
-        "last_run": "46397180153",
-        "max": 343000,
-        "median": 268000,
-        "min": 169000,
+        "first_run": "46225534845",
+        "last_run": "46404491632",
+        "max": 519000,
+        "median": 455000,
+        "min": 398000,
         "runs": 20
       },
-      "value": 268000
+      "value": 455000
+    },
+    {
+      "authorized_by": "approval-record:wave53-approval",
+      "id": "ci.macos.wall_ms",
+      "spread": {
+        "first_run": "46149156929",
+        "last_run": "46404491632",
+        "max": 370000,
+        "median": 266000,
+        "min": 169000,
+        "runs": 31
+      },
+      "value": 266000
+    },
+    {
+      "id": "ci.docs.wall_ms",
+      "spread": {
+        "first_run": "46303995099",
+        "last_run": "46404491743",
+        "max": 88000,
+        "median": 76000,
+        "min": 69000,
+        "runs": 7
+      },
+      "value": 76000
     }
   ],
   "lane": "ci"

@@ -8,8 +8,8 @@
 # or of the given attempt, and prints `<run>[/<attempt>] <ms>`, the line `task kpi:seed RUNS=<file>`
 # reads (crates/spindle-kpi/src/baseline.rs:177-201): from the start of the first step after "Set
 # up job" (the step "The job's start") to the end of the last step that ran before the step "Hold
-# the job's wall time"; in a run without that step, before the first post step. Whole seconds, as
-# the API gives them.
+# the job's wall time"; in a run without that step, before "Upload the exact built site" (D2) or else
+# before the first post step. Whole seconds, as the API gives them.
 #
 # A run is left out, and named on stderr, when the job is not found, when its log has no
 # Swatinem/rust-cache line `full match: true` (the wall step holds only a run that restored its
@@ -54,7 +54,8 @@ for run in "$@"; do
           | ($s | map(.name) | index("Set up job")) as $setup
           | ($s | map(.name) | index($wall)) as $w
           | ($s | map(.name | test("^Post |^Complete job$")) | index(true)) as $post
-          | (if $w != null then $w elif $post != null then $post else ($s | length) end) as $stop
+          | ($s | map(.name) | index("Upload the exact built site")) as $upload
+          | (if $w != null then $w elif $upload != null then $upload elif $post != null then $post else ($s | length) end) as $stop
           | if $setup == null then "no step Set up job"
             else $s[$setup + 1:$stop] as $span
             | [$span[] | select(.conclusion != "skipped")] as $ran

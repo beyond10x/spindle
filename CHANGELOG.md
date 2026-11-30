@@ -39,7 +39,10 @@ are Spindle's releases.
   step of the Gate and macOS, the last before the upload in Build documentation). A run whose Rust
   cache was not restored by its exact key prints `not held: cache miss` and holds nothing.
   `scripts/kpi-ci-span.sh` reads a job's span from the step times of the jobs API into the runs
-  file `task kpi:seed` reads (`story:kpi-ci-job-figures`).
+  file `task kpi:seed` reads. The bands are seeded from `main` runs that restored the cache, each
+  covering its seed widened by one second: macOS from 31 runs, and, provisionally until they are
+  re-seeded from re-runs of the pull request's own jobs, the Gate from 20 and Build documentation
+  from 7 (`story:kpi-ci-job-figures`).
 
 ### Fixed
 

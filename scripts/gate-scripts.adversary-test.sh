@@ -1227,7 +1227,11 @@ wall_departures() {
                 if (index(line[w, i], rec) == 1) { recs++; at_rec = i }
                 if (line[w, i] == chk) { chks++; at_chk = i }
                 if (line[w, i] == hit) hits++
+                if (line[w, i] == "run: |" && !at_run) at_run = i
             }
+            # D14: the end time is read first, so nothing the step runs (a compile) is timed.
+            if (!at_run || line[w, at_run + 1] != "ended=$(date +%s)")
+                print "wall-end: the first line of the wall step'"'"'s run is [" line[w, at_run + 1] "], want ended=$(date +%s)"
             if (recs != 1)
                 print "wall-check: the wall step records ci." job ".wall_ms " recs + 0 " time(s), want once"
             if (chks != 1)
@@ -1417,6 +1421,21 @@ jq '(.figures[] | select(.id == "ci.docs.wall_ms") | .measured_by) = "spindle-kp
 wall_measured_by "$work/ci.stub.json" "$pages_yml" "Build documentation" docs >"$work/wall.out"
 grep -q 'says in the last step' "$work/wall.out" ||
     fail "a docs measured_by that says in the last step is not refused: [$(tr '\n' ';' <"$work/wall.out")]"
+
+# The band of each wall figure admits every value of its seed widened by one second on each side:
+# the seed reads step times of the jobs API and the wall step reads date +%s, both whole seconds,
+# so one span can come out a second apart (as the docs bands above, wave 52).
+wall_baseline=${KPI_CI_BASELINE:-$root/kpi/baseline/ci.json}
+cases=$((cases + 1))
+jq -r --slurpfile cat "$wall_catalogue" '
+    .figures[] | . as $b
+    | ($cat[0].figures[] | select(.id == $b.id)) as $k
+    | ([((($b.value * ($k.tolerance.percent // 0)) + 99) / 100 | floor), ($k.tolerance.absolute // 0)] | max) as $band
+    | select(($b.spread | not) or ($b.value - $band) > ($b.spread.min - 1000) or ($b.value + $band) < ($b.spread.max + 1000))
+    | "\($b.id): band \($b.value - $band)..\($b.value + $band) ms, its seed \($b.spread.min)..\($b.spread.max) ms in whole seconds"' \
+    "$wall_baseline" >"$work/wall.band.out"
+[ ! -s "$work/wall.band.out" ] ||
+    fail "a ci band excludes values its seed holds at one second of resolution: $(tr '\n' ';' <"$work/wall.band.out")"
 
 # scripts/kpi-ci-span.sh on a stub gh: each run's span from the step after Set up job to the last
 # step that ran before the wall step (before the post steps on a run without one), in the lines
