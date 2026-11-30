@@ -50,6 +50,9 @@ fn adv_w53_u2_reband_under_the_decision_the_entry_already_carries_passes_check_a
         &[],
     );
     tree.commit("reband");
+    // A measurement of the figure, so the check compares the baseline and is not refused for an
+    // empty measurement directory (story:kpi-take-refuses-an-empty-measurement).
+    tree.record("s.m", 266000);
     let check = tree.kpi(
         &[
             "check",
@@ -68,6 +71,12 @@ fn adv_w53_u2_reband_under_the_decision_the_entry_already_carries_passes_check_a
             .contains(&("baseline-worse-without-decision".into(), "s.m".into())),
         "reband answered:\n{}\nand check --against its start answered:\n{}",
         reband.text(),
+        check.text()
+    );
+    assert_ne!(
+        check.code(),
+        2,
+        "check --against its start was refused:\n{}",
         check.text()
     );
 }

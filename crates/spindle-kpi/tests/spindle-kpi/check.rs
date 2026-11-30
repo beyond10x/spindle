@@ -418,11 +418,14 @@ fn a_baseline_that_does_not_parse_or_holds_a_broken_spread_is_refused() {
     tree.commit("lane");
     tree.baseline("test", vec![json!({ "id": "s.a", "value": "ten" })]);
     tree.check("test").refused().says("kpi/baseline/test.json");
+    // A measurement of the figure, so the refusal below is the unknown field's, not the one of an
+    // empty measurement directory (story:kpi-take-refuses-an-empty-measurement).
+    tree.record("s.a", 10);
     tree.baseline(
         "test",
         vec![json!({ "id": "s.a", "value": 10, "extra": 1 })],
     );
-    tree.check("test").refused();
+    tree.check("test").refused().says("extra");
     let spread = |min: i64, median: i64, max: i64| {
         json!({ "id": "s.a", "value": median, "spread": {
             "runs": 3, "median": median, "min": min, "max": max, "first_run": "1", "last_run": "3" } })

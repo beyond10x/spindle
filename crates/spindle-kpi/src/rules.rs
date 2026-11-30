@@ -12,8 +12,8 @@ use spindle_kpi_api::{
 
 use crate::{
     Paths, band, baseline_path, catalogue_path, ci_run, entry, git, head, integer, job_name,
-    lane_name, lanes, parse_baseline, parse_catalogue, read_baseline, read_catalogue,
-    read_measured, tolerance, variants, worse_by,
+    lane_name, lanes, no_figure_measured, parse_baseline, parse_catalogue, read_baseline,
+    read_catalogue, read_measured, tolerance, variants, worse_by,
 };
 
 /// The six rules.
@@ -140,7 +140,9 @@ pub fn stale(m: &Measurement, commit: &str, run: Option<&str>) -> Option<String>
 }
 
 /// Runs the check. An error is a refusal (a document that does not parse, a lane with no enum, a
-/// revision that does not resolve); violations are in the report.
+/// revision that does not resolve, and, decided after every document is read, a measurement
+/// directory that holds no measurement of a figure of the job in the lanes it holds, of either
+/// kind, while those lanes hold one); violations are in the report.
 pub fn check(paths: &Paths, check: &Check) -> Result<Report> {
     let mut report = Report::default();
     let measured = read_measured(&paths.measured)?;
@@ -176,6 +178,8 @@ pub fn check(paths: &Paths, check: &Check) -> Result<Report> {
         head: None,
     };
     let job = job_name(&check.job);
+    // The figures of the job in the lanes held, of either kind: the directory must hold one.
+    let mut about = BTreeSet::new();
     for lane in &check.lanes {
         let variants = variants(paths, lane)?;
         let catalogue = read_catalogue(paths, lane)?.unwrap_or(KpiCatalogue {
@@ -240,6 +244,7 @@ pub fn check(paths: &Paths, check: &Check) -> Result<Report> {
             if lane_name(&kpi.lane) != lane || job_name(&kpi.job) != job {
                 continue;
             }
+            about.insert(id.clone());
             let base_value = integer(&base.value, &format!("{}: {id}", baseline_path(lane)))?;
             let tol = tolerance(&kpi.tolerance, id)?;
             if let Some((old_baseline, old_catalogue)) = &old {
@@ -301,6 +306,9 @@ pub fn check(paths: &Paths, check: &Check) -> Result<Report> {
                 });
             }
         }
+    }
+    if !about.is_empty() && !about.iter().any(|id| measured.contains_key(id)) {
+        return Err(no_figure_measured(paths, &check.lanes, Some(job)));
     }
     Ok(report)
 }
