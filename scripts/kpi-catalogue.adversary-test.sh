@@ -56,7 +56,7 @@ test test.workspace.skipped gate count lower exact 0
 test test.workspace.step_ms gate ms lower sampled p27
 test test.workspace.slowest_ms gate ms lower sampled p74
 test test.postgres.run_ms postgres ms lower sampled p23
-build build.gate.test_build_ms gate ms lower sampled p45
+build build.gate.test_build_ms gate ms lower sampled p39
 build build.lock.packages gate count lower exact 0
 build build.lock.duplicates gate count lower exact 0
 ci ci.gate.wall_ms gate ms lower sampled p20
