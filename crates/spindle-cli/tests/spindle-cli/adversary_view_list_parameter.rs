@@ -467,8 +467,23 @@ fn forall_over_an_absent_optional_list_is_refused_as_the_interpreter_refuses() {
         None,
         "the interpreter reads no rows for a `forall` over an absent list"
     );
+    // Refused as a refusal of the read's parameters (story:view-filter-on-an-omitted-parameter):
+    // `400`, naming `tags` and the two guarded forms of the filter, where it was `501`.
     let (status, body) = yard.read(MAYBE_EXCLUDING, "");
-    assert_eq!(status, 501, "{body}");
+    assert_eq!(status, 400, "{body}");
+    let refused = body["refused"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a refusal in words: {body}"));
+    for named in [
+        "the parameter tags",
+        "{all: [defined(param.tags), ",
+        "{any: [{not: defined(param.tags)}, ",
+    ] {
+        assert!(
+            refused.contains(named),
+            "the refusal names {named}: {refused}"
+        );
+    }
     let (status, answer) = yard.read(MAYBE_EXCLUDING, "tags=");
     refused_naming(status, &answer, "tags", "tags=");
 }
