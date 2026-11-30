@@ -111,7 +111,10 @@ version and a WebDriver on `PATH`), the Node lane (`check:node_serves_a_specific
 `cargo clippy --workspace --all-targets --locked -- -D warnings`,
 `check:the_tests_pass_within_the_budget` (`cargo nextest run --workspace` after its `--no-run`
 build, under `scripts/within.sh 120`; `.config/nextest.toml` kills a test at 60 s; the ten slowest
-tests printed; `cargo-nextest` on `PATH`; dependencies build at `opt-level = 1`). The ESS pin is the `tag` of `ess-compiler`,
+tests printed; `cargo-nextest` on `PATH`; dependencies build at `opt-level = 1`;
+`NEXTEST_TEST_THREADS` dropped, so the profile's 8 threads run: slot sets it to a build-node job's
+width, the node's free cores at the job's start, 1 or 2 on a busy node, which ran the step 347 s;
+every nextest run of the Taskfile drops it, held by `scripts/gate-scripts.adversary-test.sh`). The ESS pin is the `tag` of `ess-compiler`,
 `ess-domain` and `ess-primitives` in `Cargo.toml`; CI installs the `ess` CLI of the same version
 (`.github/workflows/ci.yml`, `ESS_VERSION`), `ess/ess-inputs.yaml` requires it exactly, and
 `ESS_TOOLCHAIN` in `Taskfile.yml` and `.cargo/config.toml` routes every `ess` a task or a test

@@ -114,6 +114,16 @@ are Spindle's releases.
 
 ### Fixed
 
+- The test step of `task check` (`check:the_tests_pass_within_the_budget`) runs the default
+  profile's 8 test threads wherever it runs, and so ends within its 120 s on a busy build node.
+  slot gives a job on a build node `NEXTEST_TEST_THREADS` equal to the node's free cores when the
+  job starts, which beats the profile's `test-threads`; on a busy node that was 1 or 2, and the
+  step's 2640 tests, about 700 s of test time of which under 300 s is CPU, ran 156 to 347 s. The
+  step, `check:macos` and `check:vm` now drop that variable, as `check:postgres` already did,
+  and `scripts/gate-scripts.adversary-test.sh` refuses a nextest run of the Taskfile that keeps it.
+  On the build node at load 43 to 54 of 32 CPUs, the step took 347 s before and 94 s after.
+  The two seeded walks of `explore::` compile `ess/` once per test instead of once per target
+  they open (two or three per seed): 14.3 s and 12.8 s before, 6.3 s and 4.7 s after.
 - `BrowserStore` no longer loses the writes of a handle opened while a dropped handle's writes
   on the same database were still queued. In Firefox the new connection could be handed a stale
   key generator for the `events` object store; an event it then recorded took a key an event of
