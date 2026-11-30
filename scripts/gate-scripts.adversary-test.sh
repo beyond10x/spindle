@@ -1523,6 +1523,57 @@ else
         fail "kpi-ci-span.sh with no run passes"
 fi
 
+# --- adversary, wave 53 (story:kpi-ci-job-figures) ----------------------------------------------
+
+# adv-baseline: kpi/baseline/ci.json holds one entry per variant of spindle.kpi_ci.Figure
+# (Acceptance). A variant without one is an `unmatched` violation of the whole lane, so every wall
+# step of lane ci fails on a cache hit, the macOS job's too, although its own figure is seeded.
+cases=$((cases + 1))
+adv_enum=$(jq -r '."$defs"."spindle.kpi_ci.Figure".enum[]' \
+    "$root/ess/generated/jsonschema/schema/types/spindle.kpi_ci.Figure.schema.json")
+adv_missing=
+for adv_id in $adv_enum; do
+    jq -e --arg id "$adv_id" 'any(.figures[]; .id == $id)' "$root/kpi/baseline/ci.json" >/dev/null ||
+        adv_missing="$adv_missing $adv_id"
+done
+[ -n "$adv_enum" ] && [ -z "$adv_missing" ] ||
+    fail "adv-baseline: kpi/baseline/ci.json has no entry for [$adv_missing ] of spindle.kpi_ci.Figure: unmatched fails every wall step of lane ci"
+
+# adv-end-first: the wall step takes the end time before anything else it runs (D14: "takes the end
+# time first"; the compile of spindle-kpi is not part of the figure). A wall step that builds
+# spindle-kpi before it reads the clock times the wrong span, and the structure check must refuse it.
+for adv in "$pages_ci|Gate|gate|$wall_code|" "$pages_ci|macOS|macos|$wall_code|" \
+    "$pages_yml|Build documentation|docs|$wall_docs|$wall_upload"; do
+    a_file=${adv%%|*}; a_rest=${adv#*|}
+    a_job=${a_rest%%|*}; a_rest=${a_rest#*|}
+    a_fig=${a_rest%%|*}; a_rest=${a_rest#*|}
+    a_if=${a_rest%%|*}; a_after=${a_rest#*|}
+    cases=$((cases + 1))
+    wall_edit "$a_file" "$a_job" '
+        job && $0 == "          ended=$(date +%s)" { print "          cargo build -q --locked -p spindle-kpi" }
+        { print }' >"$work/adv.stub.yml"
+    if cmp -s "$work/adv.stub.yml" "$a_file"; then
+        fail "adv-end-first: the stub of $a_job changes nothing"
+        continue
+    fi
+    wall_departures "$work/adv.stub.yml" "$a_job" "$a_fig" "$a_if" "$a_after" >"$work/adv.out"
+    [ -s "$work/adv.out" ] ||
+        fail "adv-end-first: $a_job's wall step that builds spindle-kpi before it takes the end time is not refused"
+done
+
+# adv-docs-upload: on a Build documentation run without the wall step (a main push before this
+# story), the span ends before "Upload the exact built site" (D2: "in Build documentation, before
+# Upload"), not at the post steps: from 10:00:02 to the end of Hold the docs figures, 10:01:30.
+cases=$((cases + 1))
+span_fixture runs-601.json 601 'Build documentation' \
+    'Set up job|success|10:00:00|10:00:02' 'Run actions/checkout@x|success|10:00:02|10:00:05' \
+    'Hold the docs figures|success|10:01:20|10:01:30' 'Upload the exact built site|success|10:01:30|10:01:50' \
+    'Post Run actions/checkout@x|success|10:01:50|10:01:51' 'Complete job|success|10:01:51|10:01:52'
+printf '%s\n' "$hit" >"$span/fixtures/log-601.txt"
+a_status=$(span_run 'Build documentation' 601)
+[ "$a_status" = 0 ] && [ "$(cat "$span/out")" = "601 88000" ] ||
+    fail "adv-docs-upload: kpi-ci-span.sh 'Build documentation' 601 does not print '601 88000' (the span before Upload): exit $a_status [$(tr '\n' ';' <"$span/out")] [$(tr '\n' ';' <"$span/err")]"
+
 rm -rf "$work"
 if [ "$failures" -ne 0 ]; then
     echo "gate-scripts-adversary: $failures of $cases case(s) failed" >&2
