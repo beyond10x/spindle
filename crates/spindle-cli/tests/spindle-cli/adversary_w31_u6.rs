@@ -434,7 +434,10 @@ mod postgres {
     /// with `get_for_update`), so a commit longer than a third of the lease holds a standby's
     /// poll past its lock wait. The standby keeps standing by: it is still running, and reads
     /// ready `503` with `standby: true`. The lock is taken here as the fence takes it, for
-    /// 1.5 s.
+    /// 1.5 s, once a renewal has just landed (at least 1.8 s of the 2 s lease left), so the lease
+    /// outlives the lock. Taken where the last renewal was late, the lock lets the lease run out
+    /// (measured: 1.419 s left as the lock was taken, 0.083 s past its end as it ended), and a
+    /// lease whose end passed is free, so the standby takes it as it should.
     #[test]
     #[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
     fn a_standby_outlives_a_leader_commit_longer_than_a_third_of_the_lease() {
@@ -445,13 +448,44 @@ mod postgres {
         let (status, answer) = leader.open("t1");
         assert_eq!(status, 201, "{answer}");
 
-        let table = format!("{schema}.spindle_board_p_lease");
-        sql(&[
-            "BEGIN".to_owned(),
-            format!("SELECT body FROM {table} FOR UPDATE"),
-            "SELECT pg_sleep(1.5)".to_owned(),
-            "COMMIT".to_owned(),
-        ]);
+        let left = format!(
+            "SELECT (body->>'until')::float8 - extract(epoch FROM clock_timestamp())::float8 \
+             FROM {schema}.spindle_board_p_lease WHERE row_key = 'lease' FOR UPDATE"
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(async {
+            let (client, connection) = tokio_postgres::connect(&owner_url(), tokio_postgres::NoTls)
+                .await
+                .expect("the test database accepts its owner");
+            let driver = tokio::spawn(connection);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                client.batch_execute("BEGIN").await.expect("a transaction");
+                let remaining: f64 = client
+                    .query_one(&left, &[])
+                    .await
+                    .expect("the lease row is locked")
+                    .get(0);
+                if remaining >= 1.8 {
+                    break;
+                }
+                client.batch_execute("ROLLBACK").await.expect("a rollback");
+                assert!(
+                    Instant::now() < deadline,
+                    "no renewal left 1.8 s of the 2 s lease within 5 s: {remaining} s left"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            client
+                .batch_execute("SELECT pg_sleep(1.5); COMMIT")
+                .await
+                .expect("the lock is held 1.5 s");
+            drop(client);
+            let _ = driver.await;
+        });
         std::thread::sleep(Duration::from_millis(300));
         assert!(
             standby.running(),

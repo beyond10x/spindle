@@ -41,6 +41,15 @@ are Spindle's releases.
   a `rally.table.OpenMatch` reaches the table's ingress, so the observe page's board stays empty
   (`story:deploy-launches-any-model`).
 
+### Fixed
+
+- A leader on PostgreSQL with `database_lease` renews its leases a fifth of the lease after the
+  take that won them began, at once where the take took longer, as on a busy server or behind a
+  row lock. Before, the first renewal came a fifth of the lease after the takes ended, so a run
+  whose takes and store opening took two thirds of the lease began serving with its first
+  component's lease not known still held: its egress printed "cannot read the store" and posted
+  nothing until that renewal landed, and a request waited for it.
+
 ## [0.41.0] - 2026-11-29
 
 ### Added
