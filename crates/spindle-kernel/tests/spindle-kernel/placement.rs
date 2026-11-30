@@ -178,14 +178,61 @@ fn error_of(executed: &Executed) -> Option<&str> {
     executed.error.as_ref().map(|error| error.name.as_str())
 }
 
-/// Every scenario `ess conform synthesize --path ess` writes, by id.
-fn synthesised(ir: &EssIr) -> BTreeSet<String> {
-    ess_conformance::synthesize(ir)
-        .suite
-        .scenarios
-        .keys()
-        .map(ToString::to_string)
-        .collect()
+/// What ESS's synthesis of `ess/` makes (`ess conform synthesize --path ess`, without the
+/// authored scenarios): every scenario by id, and each refusal's scenario and code.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Synthesised {
+    scenarios: BTreeSet<String>,
+    refusals: Vec<(Option<String>, String)>,
+}
+
+/// [`Synthesised`], made once per test run and read by each case that needs it
+/// ([`crate::once_per_run`], `story:test-step-headroom`): keyed by the digest of `ess/`, the ESS
+/// pin and the sources of `spindle-spec`, which compiles it.
+fn synthesised() -> Synthesised {
+    let root = crate::once_per_run::root();
+    let key = crate::once_per_run::digest(
+        &format!(
+            "spindle-kernel-placement-synthesis/1\n{}",
+            crate::once_per_run::ess_pin()
+        ),
+        &[root.join("ess"), root.join("crates/spindle-spec/src")],
+    );
+    let store = Path::new(env!("CARGO_TARGET_TMPDIR")).join("placement-synthesis");
+    crate::once_per_run::read(
+        &store,
+        &key,
+        |building| {
+            let synthesis = ess_conformance::synthesize(&specification());
+            let synthesised = Synthesised {
+                scenarios: synthesis
+                    .suite
+                    .scenarios
+                    .keys()
+                    .map(ToString::to_string)
+                    .collect(),
+                refusals: synthesis
+                    .refusals
+                    .iter()
+                    .map(|refusal| {
+                        (
+                            refusal.scenario.as_ref().map(ToString::to_string),
+                            refusal.code().to_string(),
+                        )
+                    })
+                    .collect(),
+            };
+            std::fs::write(
+                building.join("synthesis.json"),
+                serde_json::to_string(&synthesised).expect("the synthesis serialises"),
+            )
+            .expect("writing the synthesis");
+        },
+        |dir| {
+            let text = std::fs::read_to_string(dir.join("synthesis.json")).expect("the synthesis");
+            serde_json::from_str(&text).expect("the synthesis is JSON")
+        },
+    )
 }
 
 fn assert_synthesised(scenarios: &BTreeSet<String>, id: &str) {
@@ -289,7 +336,7 @@ fn an_instance_of_a_refused_deployment_cannot_be_placed() {
     assert!(launched.events.is_empty(), "{launched:?}");
     assert_eq!(row(&mut store, INSTANCE, "i2").0, "Placed");
 
-    let scenarios = synthesised(&ir);
+    let scenarios = synthesised().scenarios;
     for command in ["PlanInstance", "PlaceInstance"] {
         assert_synthesised(
             &scenarios,
@@ -399,7 +446,7 @@ fn a_placement_refusal_names_its_cause() {
     );
     assert_eq!(row(&mut store, INSTANCE, "i1").1.get("refusal"), None);
 
-    let scenarios = synthesised(&ir);
+    let scenarios = synthesised().scenarios;
     for (outcome, _) in causes {
         assert_synthesised(
             &scenarios,
@@ -445,22 +492,16 @@ fn targets_and_requests_are_published_by_a_view() {
 
 #[test]
 fn retire_target_is_synthesised() {
-    let ir = specification();
-    let synthesis = ess_conformance::synthesize(&ir);
+    let synthesised = synthesised();
     let id = "spindle.placement.Target/state/Retired/refuses/spindle.placement.RetireTarget";
-    let refused: Vec<String> = synthesis
+    let refused: Vec<&String> = synthesised
         .refusals
         .iter()
-        .filter(|refusal| {
-            refusal
-                .scenario
-                .as_ref()
-                .is_some_and(|scenario| scenario.to_string() == id)
-        })
-        .map(|refusal| refusal.code().to_string())
+        .filter(|(scenario, _)| scenario.as_deref() == Some(id))
+        .map(|(_, code)| code)
         .collect();
     assert!(refused.is_empty(), "{id} is refused: {refused:?}");
-    assert_synthesised(&synthesised(&ir), id);
+    assert_synthesised(&synthesised.scenarios, id);
 }
 
 #[test]

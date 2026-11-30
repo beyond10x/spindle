@@ -18,7 +18,10 @@ are Spindle's releases.
   name 1 s or less, and one case per bound holds its default. `ess/`'s conformance suite is
   synthesised once per test run, not per test: the first test process builds it under an
   exclusive file lock into `target/` and publishes it by `rename` under the digest of its sources,
-  and the conformance tests and `conform` cases on `ess/` read it (`story:test-step-headroom`).
+  and the conformance tests and `conform` cases on `ess/` read it. The same holds for the two
+  copies of `ess/` the `conform` cases write and for ESS's synthesis of `ess/` the kernel's
+  placement cases read, and the 100,000-event view read case times the whole-feed scan once
+  (`story:test-step-headroom`).
 - `run --component` keeps the component's state across runs and delivers, after a restart, the
   events its store committed before a crash whose `at_least_once` envelopes were not
   acknowledged. `--state <dir>` is taken with `--component` where `store.durable` is bound to

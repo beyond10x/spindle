@@ -114,6 +114,9 @@ mod list_append;
 mod log_streams;
 mod map_input_guard;
 mod mint;
+#[path = "../../../spindle-conformance/tests/support/once.rs"]
+#[allow(dead_code)]
+mod once_per_run;
 mod placement;
 #[cfg(feature = "postgres")]
 mod postgres;
