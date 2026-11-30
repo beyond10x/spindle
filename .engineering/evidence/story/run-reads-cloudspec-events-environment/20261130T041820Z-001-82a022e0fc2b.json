@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-30T04:18:20Z",
+  "actor": "human:operator",
+  "artifact": "story:run-reads-cloudspec-events-environment",
+  "kind": "story",
+  "revision": 4,
+  "change": {
+    "change": "evidence",
+    "kind": "review_outcome",
+    "source": "review-result:wave50-acc-r2",
+    "review": "review-result:wave50-acc-r2",
+    "outcome": "fixed"
+  }
+}

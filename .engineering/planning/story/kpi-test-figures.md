@@ -25,7 +25,7 @@ scope:
   path: kpi/baseline/test.json
 - confidence: cited
   path: scripts/within.sh
-revision: 7
+revision: 8
 ---
 # No test is lost and the test steps keep their time, held by the baseline
 
@@ -52,7 +52,7 @@ milliseconds, one integer, into the file `WITHIN_RECORD` names, when set; `spind
 --from-file` turns it into a measurement. `spindle-kpi` gains readers for the nextest list and the
 JUnit report, which record through the same writer, so no figure is read by a shell pipeline.
 
-Lines are read at fca2e6444 (`wave/47`); outside the planning store the tree equals 0ee48e922.
+Lines are re-read at 49631a56b (`wave/49` closed), where `story:kpi-catalogue-specified`, `story:kpi-ratchet-check`, `story:macos-lanes-within-budget` and `story:docs-page-check-cached` are implemented.
 
 ## Why
 
@@ -76,7 +76,7 @@ of its 15 s bound. `within.sh` prints its time and nothing keeps it
 - D1: `WITHIN_RECORD=<file>` is read by `within.sh`, which writes one integer and no JSON (round 1:
   no shell script writes a measurement file); the command lines of `Taskfile.yml` stay as they are,
   so `scripts/wasm-cache-key.sh` and the `check:postgres` cases of
-  `scripts/gate-scripts.adversary-test.sh:183-219` read them unchanged.
+  `scripts/gate-scripts.adversary-test.sh:161-247` read them unchanged.
 - D2: the test and skip counts come from `cargo nextest list --workspace --locked
   --message-format json` after the `--no-run` build: a test that matches the default filter counts
   as run, one filtered out as ignored counts as skipped. No run is needed, and the count is exact.
@@ -90,13 +90,17 @@ of its 15 s bound. `within.sh` prints its time and nothing keeps it
   `test:slowest` printed in the Gate logs, and the `within:` line of the PostgreSQL job logs. The
   inventory's spread (step 72.0 / 61.2 / 89.9 s, PostgreSQL 69.0 / 52.1 / 79.5 s, 25 % each) is
   the expected order; the seeded values are the ones committed, with the run ids in `spread`.
+  `kpi:seed` reads `RUNS`, a file of `<run-id> <value>` lines (`Taskfile.yml:521-526`); the file
+  and the `gh` pipeline that writes it live in the implementor's scratch directory and are not
+  committed (the workspace rules § No Python for permanent tools: a temporary helper). The same
+  holds for every lane story that seeds a figure.
 - D5 (default A): A, `check:postgres:run` runs `check:kpi JOB=postgres LANES=test` after its run;
   the PostgreSQL job is not a required check (inventory § 1.6), so a regression there turns that job
   red without blocking a merge, and the report says so. B: no PostgreSQL figure until the job is
   required, which is the owner's ruleset and not changed here. Its base is named, not defaulted:
   `check:kpi` reads `KPI_AGAINST`, which `ci.yml`'s workflow `env:` sets to `HEAD^1` for every job
   (`story:kpi-ratchet-check` D2), and the PostgreSQL job's checkout holds that commit
-  (`fetch-depth: 2`, `ci.yml:145`).
+  (`fetch-depth: 2`, `ci.yml:146`).
 - D6: the test step grows with the tests (61.2 to 80.4 s in 20 runs): a change that takes it past
   its band seeds again with `authorized_by`, and the 120 s bound stays the hard limit.
 - D7: the readers are modules `crates/spindle-kpi/src/measure/nextest.rs` and `junit.rs`; the JUnit
@@ -106,14 +110,24 @@ of its 15 s bound. `within.sh` prints its time and nothing keeps it
   catalogue entries are declared by `story:kpi-catalogue-specified`; this story touches no ESS
   source and no generated output, and of `ess/` only its own catalogue `ess/kpi/test.json`, whose
   bands `kpi:seed` rewrites. A figure id it finds it needs beyond those five is added to
-  `ess/domains/kpi-test.yaml` and `ess/kpi/test.json` with a regeneration, and the report states
-  it as a departure.
+  `ess/domains/kpi-test.yaml` and `ess/kpi/test.json` with a regeneration, and to the table of
+  `scripts/kpi-catalogue.adversary-test.sh`, whose count check (`[ "$n" -eq 35 ]`, line 89) and
+  per-lane enum comparison (lines 95-99) move with it; the report states it as a departure.
+- D9 (round 3, coordinator's decision): `task check` runs `check:kpi-catalogue-adversary`
+  (`Taskfile.yml:31`, `:492-495`), which compares every catalogue line, tolerance included, with
+  the table in `scripts/kpi-catalogue.adversary-test.sh` (lines 39-73, compared at line 102). This
+  story edits its own lane's lines in the same change as the seed: lines 54-56
+  (`test.workspace.step_ms` `p25`, `test.workspace.slowest_ms` `empty`, `test.postgres.run_ms`
+  `p25`) take the tolerances `kpi:seed` wrote, in the table's notation (`pN`, `aN`, `pNaN`).
+  Lines 52-53 (the exact counts, `0`) do not change. The other lanes' lines are edited by their
+  own stories, in the `depends_on` order: this story first, then `story:kpi-build-figures` (line
+  57) and `story:kpi-docs-figures` (lines 72-73), then `story:kpi-ci-job-figures` (lines 60-62).
 
 ## Acceptance
 
 The test and skip counts, the test step time, the slowest test and the PostgreSQL run time are recorded by their lanes, valued in the test baseline and held by `task check:kpi`.
 
-- `check:within_fails_over_its_bound` (`Taskfile.yml:65-70`) gains a case: with `WITHIN_RECORD`
+- `check:within_fails_over_its_bound` (`Taskfile.yml:70-75`) gains a case: with `WITHIN_RECORD`
   set, `within.sh 5 true` writes one integer of milliseconds into the file; without it, it writes no
   file; under 1 s.
 - `spindle-kpi measure nextest-list` and `measure junit` have red and green cases in
@@ -122,6 +136,10 @@ The test and skip counts, the test step time, the slowest test and the PostgreSQ
 - `kpi/baseline/test.json` validates as `KpiBaseline` and holds one entry per variant of
   `spindle.kpi_test.Figure`, the sampled ones with their `spread` and the run ids of D4, whose bands
   `ess/kpi/test.json` holds; `task check:kpi` holds the lane (no "not held" line for `test`).
+- After the seed, lines 54-56 of the table in `scripts/kpi-catalogue.adversary-test.sh` carry the
+  tolerances `ess/kpi/test.json` holds, and `task check:kpi-catalogue-adversary` passes; with one
+  of those lines left at its old tolerance in a scratch copy, it fails with `kpi-catalogue-adversary:
+  FAIL: table: ess/kpi/test.json is not the table's lane test` (shown, not committed).
 - After `task check`, `target/kpi/measured/` holds the four Gate figures of this commit and
   `task check:kpi` passes.
 - On the pull request, the Gate passes `task check:kpi` with the sampled figures compared
@@ -135,19 +153,22 @@ The test and skip counts, the test step time, the slowest test and the PostgreSQ
 
 ## Scope
 
-Lines read at fca2e6444. Every line is **cited** or **inferred**.
+Lines read at 49631a56b. Every line is **cited** or **inferred**.
 
-- `scripts/within.sh:42-45` (record), `Taskfile.yml:65-70` (its case) — cited
-- `Taskfile.yml`: `check:the_tests_pass_within_the_budget` `:77-82` and `check:postgres:run`
-  `:201-219` set `WITHIN_RECORD` and record the figures; `test:slowest` `:84-89` unchanged — cited
+- `scripts/within.sh:42-45` (record), `Taskfile.yml:70-75` (its case) — cited
+- `Taskfile.yml`: `check:the_tests_pass_within_the_budget` `:82-87` and `check:postgres:run`
+  `:206-224` set `WITHIN_RECORD` and record the figures; `test:slowest` `:89-94` unchanged — cited
 - `crates/spindle-kpi/src/main.rs` (the `measure` subcommands), `crates/spindle-kpi/src/measure/`
   (new readers) and its tests; `Cargo.lock` if D7 adds a dependency — inferred
 - `kpi/baseline/test.json` (new); `ess/kpi/test.json`, the bands (D8) — cited
+- `scripts/kpi-catalogue.adversary-test.sh` lines 54-56, the test lane's sampled tolerances (D9);
+  the build, docs and ci-job stories edit lines 57, 72-73 and 60-62 after this one, ordered by
+  their `depends_on` edges — cited
 - `CHANGELOG.md` one line, not a scope entry — inferred
 - Not touched (D8): the ESS sources and the generated projections — inferred
-- Not touched: `.github/workflows/ci.yml` (the Gate runs `task check`, `:129-131`; the PostgreSQL
-  job runs `task check:postgres`, `:227-229`) — cited
-- Would collide with: `story:kpi-build-figures` (`Taskfile.yml` `:77-82`, `crates/spindle-kpi/src/`,
+- Not touched: `.github/workflows/ci.yml` (the Gate runs `task check`, `:130-132`; the PostgreSQL
+  job runs `task check:postgres`, `:228-230`) — cited
+- Would collide with: `story:kpi-build-figures` (`Taskfile.yml` `:82-87`, `crates/spindle-kpi/src/`,
   `within.sh` callers; ordered after this story); `story:kpi-runtime-figures` on
   `kpi/baseline/test.json` and `Cargo.lock`; `story:kpi-catalogue-specified` on
   `ess/kpi/test.json` (ordered before); `story:kpi-docs-figures` reads `WITHIN_RECORD` (ordered

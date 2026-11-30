@@ -24,7 +24,7 @@ scope:
   path: kpi/baseline/ci.json
 - confidence: inferred
   path: scripts/gate-scripts.adversary-test.sh
-revision: 6
+revision: 7
 ---
 # Each required job holds its own wall time against the baseline in its last step
 
@@ -35,9 +35,9 @@ last step:
 
 | figure | job | workflow |
 |---|---|---|
-| `ci.gate.wall_ms` | `Gate` | `.github/workflows/ci.yml:19-135` |
-| `ci.macos.wall_ms` | `macOS` | `ci.yml:231-272` |
-| `ci.docs.wall_ms` | `Build documentation` | `.github/workflows/pages.yml:17-61` |
+| `ci.gate.wall_ms` | `Gate` | `.github/workflows/ci.yml:20-136` |
+| `ci.macos.wall_ms` | `macOS` | `ci.yml:232-298` |
+| `ci.docs.wall_ms` | `Build documentation` | `.github/workflows/pages.yml:17-62` |
 
 Each is lane `ci`, kind `sampled`, better `lower`, with job `gate`, `macos` and `docs`, declared by
 `story:kpi-catalogue-specified` (variants of `spindle.kpi_ci.Figure`, entries of `ess/kpi/ci.json`,
@@ -50,7 +50,7 @@ out `ci`: the Gate's `task check` holds `runtime,test,build` (`story:kpi-ratchet
 docs check step `--lane docs` (`story:kpi-docs-figures` D6), so no step finds a wall figure
 missing that only the last step records.
 
-Lines are read at fca2e6444 (`wave/47`); outside the planning store the tree equals 0ee48e922.
+Lines are re-read at 49631a56b (`wave/49` closed), where `story:kpi-catalogue-specified`, `story:kpi-ratchet-check`, `story:macos-lanes-within-budget` and `story:docs-page-check-cached` are implemented.
 
 ## Why
 
@@ -101,13 +101,21 @@ Build documentation 408 / 343 / 557 s. Nothing holds a job time today; the job t
   so this story edits nothing under `crates/spindle-kpi/` and nothing in `Taskfile.yml`.
 - D7 (plan critics round 1, scope note): every check step on CI passes `--against HEAD^1`
   (`story:kpi-ratchet-check` D2); the macOS and Build documentation checkouts have `fetch-depth: 2`
-  (`ci.yml:239`, `pages.yml:25`).
+  (`ci.yml:240`, `pages.yml:25`).
 - D8 (coordinator's decision after round 1, catalogue D2 option B): the three ids and their
   catalogue entries are declared by `story:kpi-catalogue-specified`; this story touches no ESS
   source and no generated output, and of `ess/` only its own catalogue `ess/kpi/ci.json`, whose
   bands `kpi:seed` sets. A figure id it finds it needs beyond those three is added to
-  `ess/domains/kpi-ci.yaml` and `ess/kpi/ci.json` with a regeneration, and the report states it as
-  a departure.
+  `ess/domains/kpi-ci.yaml` and `ess/kpi/ci.json` with a regeneration, and to the table of
+  `scripts/kpi-catalogue.adversary-test.sh`, whose count check (`[ "$n" -eq 35 ]`, line 89) and
+  per-lane enum comparison (lines 95-99) move with it; the report states it as a departure.
+- D9 (round 3, coordinator's decision; `story:kpi-test-figures` D9): `check:kpi-catalogue-adversary`
+  in `task check` compares `ess/kpi/ci.json` with the table in
+  `scripts/kpi-catalogue.adversary-test.sh` (compared at line 102), which pins the three figures as
+  `p20`, `empty` and `p37` (lines 60-62). In the same change as the seed, this story edits lines
+  60-62 to the tolerances `kpi:seed` wrote (`ci.macos.wall_ms` goes from `empty` to a percent).
+  It lands last of the lane stories (`depends_on` on test, build, docs), so the table's other
+  lanes are already final when it edits these lines.
 
 ## Acceptance
 
@@ -123,15 +131,19 @@ The Gate, macOS and Build documentation jobs each hold their own wall time in th
   holds; each last step holds the lane (no "not held" line for `ci`).
 - On the pull request, each job log shows its wall figure compared and passing; the report names
   the three values beside the inventory medians and lists the runs each was seeded from.
+- After the seed, lines 60-62 of the table in `scripts/kpi-catalogue.adversary-test.sh` carry the
+  tolerances `ess/kpi/ci.json` holds and `task check:kpi-catalogue-adversary` passes.
 - `task check` passes and does not compare lane `ci`; its test step stays within 120 s.
 
 ## Scope
 
-Lines read at fca2e6444. Every line is **cited** or **inferred**.
+Lines read at 49631a56b. Every line is **cited** or **inferred**.
 
-- `.github/workflows/ci.yml`: Gate steps `:23-135`, macOS steps `:235-272` — cited
-- `.github/workflows/pages.yml`: steps `:21-61` — cited
-- `scripts/gate-scripts.adversary-test.sh` — inferred
+- `.github/workflows/ci.yml`: Gate steps `:24-136`, macOS steps `:236-298` — cited
+- `.github/workflows/pages.yml`: steps `:21-62` — cited
+- `scripts/gate-scripts.adversary-test.sh` (the workflow case) — inferred
+- `scripts/kpi-catalogue.adversary-test.sh` lines 60-62, the ci lane's tolerances (D9), after the
+  test, build and docs stories edit their lines (`depends_on`) — cited
 - `kpi/baseline/ci.json` (new); `ess/kpi/ci.json`, the bands (D8) — cited
 - `CHANGELOG.md` one line, not a scope entry — inferred
 - Not touched: `crates/spindle-kpi/`, `Taskfile.yml` (D6); the ESS sources and the generated

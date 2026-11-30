@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:kpi-release-artefact-figures
 kind: story
-status: draft
+status: active
 title: The release workflow refuses to publish a binary, image or UI bundle that grew past its baseline
 relations:
 - decomposes: epic:kpi-ratchet
@@ -12,10 +12,17 @@ scope:
 - confidence: cited
   path: .github/workflows/release.yml
 - confidence: cited
+  path: AGENTS.md
+- confidence: inferred
+  path: CHANGELOG.md
+- confidence: cited
   path: kpi/baseline/artefact.json
 - confidence: cited
   path: scripts/release-linux-binary.adversary-test.sh
-revision: 7
+revision: 12
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-30T04:18:39Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "proposed", to: "active", at: "2026-11-30T04:18:39Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"review_outcome":9}}}
 ---
 # The release workflow refuses to publish a binary, image or UI bundle that grew past its baseline
 
@@ -50,7 +57,12 @@ with `spindle-kpi record --bytes-of` or `--from-file`, and runs `spindle-kpi che
 `image-push`, `image-manifest`, `sign` and `publish` need `kpi` and require its success. Nothing that
 is shipped changes.
 
-Lines are read at fca2e6444 (`wave/47`); outside the planning store the tree equals 0ee48e922.
+The workflow also runs on a pull request that changes `Cargo.toml` or `kpi/baseline/artefact.json`,
+so the release pull request, which sets the workspace version in `Cargo.toml` (AGENTS.md § Cutting
+a release, step 1), measures the sizes the tag will publish and takes them into the baseline before
+the tag exists (D10).
+
+Lines are re-read at 49631a56b (`wave/49` closed), where `story:kpi-catalogue-specified`, `story:kpi-ratchet-check`, `story:macos-lanes-within-budget` and `story:docs-page-check-cached` are implemented.
 
 ## Why
 
@@ -88,10 +100,13 @@ withdrawn): this workflow holds every artefact size, and a release follows each 
   skips the rule with the printed line (`story:kpi-ratchet-check` D2), and the job log names the tag
   either way.
 - D4 (replaces `scripts/kpi-size.sh` of revision 1, round 1 decision 3; round 2, acceptance): no
-  shell script writes a measurement. The `kpi` job is the only one that builds `spindle-kpi`; it
-  measures the archives and UI bundles it downloads (`build` uploads each archive, `:403-410`; `ui`
-  uploads `ui-dist` and `ui-panel`, `:175-187`). The `image` job runs on a pull request too
-  (`:492`), but records and uploads its checked image id only on other events (`:571-585`); so its
+  shell script writes a measurement. The `kpi` job is the only one that builds `spindle-kpi`. It
+  downloads the archives (`build` uploads each `.tar.gz`, `:403-410`) and the UI bundles (`ui`
+  uploads `ui-dist` and `ui-panel`, `:175-187`). From each archive it extracts the one member
+  `b10x-spindle-<version>-<target>/b10x-spindle` (the name the `Package` step checks, `:398`) and
+  runs `--bytes-of` on that file, never on the `.tar.gz`; the UI figures are `--bytes-of` on the
+  two downloaded directories. The `image` job runs on a pull request too
+  (`:492`), but records and uploads its checked image id only on other events (`:573-585`); so its
   size goes into a step and an artifact of their own, `image-size-<target>`, with no event
   condition, and the `kpi` job records it with `--from-file`. On a pull request the image figures
   are recorded and compared like the others.
@@ -100,8 +115,9 @@ withdrawn): this workflow holds every artefact size, and a release follows each 
   has no `kpi/baseline/artefact.json`, so the lane is printed "not held" and the job passes; the
   `kpi` job uploads its `target/kpi/measured/` as the artifact `kpi-measured` on every event; the
   implementor downloads it (`gh run download <run> -n kpi-measured`) and runs `task kpi:take
-  MEASURED=<dir> COMMIT=<the run's merge commit>` (`story:kpi-ratchet-check` D9), which creates
-  the baseline file; the next run holds the lane and passes. No `main` run is waited for.
+  LANES=artefact MEASURED=<dir> COMMIT=<the run's merge commit>` (`story:kpi-ratchet-check` D9;
+  `kpi:take` defaults to `runtime,test,build`, `Taskfile.yml:516`, so `LANES=artefact` is
+  required), which creates the baseline file; the next run holds the lane and passes. No `main` run is waited for.
 - D6 (plan critics round 1, acceptance note): the `image` job is skipped on a commit without a
   Containerfile (`:492`), and `sign` and `publish` admit that case (`:807`, `:931`). The `kpi` job
   admits `image` skipped, so such a backfill still publishes; the image figures are checked only
@@ -110,28 +126,89 @@ withdrawn): this workflow holds every artefact size, and a release follows each 
   the binary shipped is not stripped, and this story changes nothing that ships, so the figure is
   the published binary and is named `published_binary_bytes`. The epic's Outcome is amended to
   match.
-- D8: a backfill of a tag older than this story has no artefact lane; its `kpi` job holds nothing
-  and passes.
+- D8 (round 3): the `kpi` job checks out the commit the workflow builds (on a backfill the tag,
+  `release.yml:58`). Its first step after the checkout tests for `crates/spindle-kpi/Cargo.toml`.
+  When the crate is missing, as on every tag before this story, it prints one line,
+  `kpi: <tag> has no artefact lane (crates/spindle-kpi/Cargo.toml); nothing held`, into the log and
+  `$GITHUB_STEP_SUMMARY`, skips the build of `spindle-kpi` and every record and check step, and
+  passes, so `sign` and `publish` of such a backfill still run. When the crate is present and the
+  baseline file it holds against (D11) is missing, as on this story's own first pull-request run,
+  the job builds `spindle-kpi`, records all nine figures, uploads `kpi-measured`, and the check
+  prints the lane "not held" (`crates/spindle-kpi/src/rules.rs:214-217`) and passes (D5).
+- D11 (round 3, what a tag run red on `kpi` does): the tag stays where it is; tags are immutable
+  and are not moved. `image-push`, `image-manifest`, `sign` and `publish` need `kpi`, so nothing of
+  that tag is pushed, signed or uploaded. The values are taken into `kpi/baseline/artefact.json` on
+  `main` by a pull request: the next release pull request, or one of its own, with the take-in of
+  D10. The release is then published by a rerun of the workflow for that tag, the backfill
+  (`workflow_dispatch` with `tag`, which runs from `refs/heads/main`, `:43-50`) with a new boolean
+  input `baseline_from_main`, default `false`. Only with `baseline_from_main: true` does the `kpi`
+  job read `kpi/baseline/artefact.json` from the dispatching commit (`github.sha`, `main`) over the
+  tag's copy (`git show "$GITHUB_SHA:kpi/baseline/artefact.json"`); a backfill without it, and every
+  tag push and pull request, reads the checked-out file, so a backfill of an earlier tag holds its
+  sizes against its own baseline. Either way it compares against the release before the tag (D3),
+  and the D8 guard tests the checked-out tag's own tree for `crates/spindle-kpi/Cargo.toml`.
 - D9 (coordinator's decision after round 1, catalogue D2 option B): the nine ids and their
   catalogue entries (with D1 A's `percent: 1`) are declared by `story:kpi-catalogue-specified`; this
   story touches no ESS source, no catalogue and no generated output. If D1 B is chosen, this story
-  sets the nine tolerances to 0 in `ess/kpi/artefact.json`. A figure id it finds it needs beyond
+  sets the nine tolerances to 0 in `ess/kpi/artefact.json` and, in the same change, lines 63-71 of
+  the table in `scripts/kpi-catalogue.adversary-test.sh` from `p1` to `0`, since
+  `check:kpi-catalogue-adversary` in `task check` compares the catalogue with that table (line
+  102); those nine lines sit beside the hunks of `story:kpi-ci-job-figures` (60-62) and
+  `story:kpi-docs-figures` (72-73), so under B this story takes them after both have merged and
+  merges main before it edits the table. A figure id it finds it needs beyond
   those nine (a new matrix target) is added to `ess/domains/kpi-artefact.yaml` and
-  `ess/kpi/artefact.json` with a regeneration, and the report states it as a departure.
+  `ess/kpi/artefact.json` with a regeneration, and to the table of
+  `scripts/kpi-catalogue.adversary-test.sh`, whose count check (`[ "$n" -eq 35 ]`, line 89) and
+  per-lane enum comparison (lines 95-99) move with it; the report states it as a departure.
+- D10 (round 3): an exact figure below its baseline is `improved-not-taken` at any distance
+  (`crates/spindle-kpi/src/rules.rs:287`, `(!sampled && by < 0)`), and an exact one more than 1 %
+  above it is `worse` (`:279`). With the workflow running on a pull request only for `release.yml`,
+  `scripts/release-linux-binary.sh` and `Containerfile` (`release.yml:13-17`), most releases would
+  first measure their sizes in the tag run, where any shrink or a growth over 1 % fails `kpi` after
+  the tag is pushed, and tags are immutable. So the `pull_request` paths gain `Cargo.toml` and
+  `kpi/baseline/artefact.json`. The release pull request always changes `Cargo.toml`, so its run
+  measures the sizes. When `kpi` fails there, the release pull request takes them in: download
+  `kpi-measured`, run `task kpi:take LANES=artefact MEASURED=<dir> COMMIT=<the run's merge commit>`,
+  with `AUTHORIZED_BY=<decision id>` for a worse value, and commit. The tag run is expected to
+  measure the same bytes: it builds the same tree (the ruleset keeps the branch up to date, so the
+  merge commit holds the tree the pull request's run measured), with `--locked` dependencies
+  (`release.yml:318`) and the toolchain `rust-toolchain.toml` pins (`1.98.1`). The build step sets
+  no `SOURCE_DATE_EPOCH` (`:306-330`; `:446` is the SBOM step and `:544` the image build), so this
+  is not proven ahead: the first tag run after this story is the proof, and its report names
+  `artefact.release.x86_64-unknown-linux-gnu.published_binary_bytes` of the pull request's run and
+  of the tag run side by side. `image-push` refuses an image whose ID differs from the checked one.
+  The take-in goes into AGENTS.md § Cutting a release inside step 3, between opening the release
+  pull request and merging it: the release pull request is not merged before its release workflow
+  run is green on the head that carries the take-in commit (when one was needed). A pull request
+  that changes a workspace `Cargo.toml` dependency also runs the workflow, which is the cost of
+  this trigger.
 
 ## Acceptance
 
 The `kpi` job of the release workflow holds the nine artefact sizes, runs when the image job was skipped, and no job that pushes, signs or uploads runs before it passes.
 
 - `scripts/release-linux-binary.adversary-test.sh` (run by
-  `check:the_release_binary_checks_refuse_what_they_must`, `Taskfile.yml:60-63`) gains cases, each
+  `check:the_release_binary_checks_refuse_what_they_must`, `Taskfile.yml:65-68`) gains cases, each
   red on a stub copy and green on this tree: `publish`, `sign`, `image-push` or `image-manifest`
   without `kpi` in `needs` or without its success in `if:`; a `kpi` job that does not need `build`,
   `image` and `ui`; a `kpi` job whose `if:` does not admit a skipped `image`; a `kpi` job with
   `id-token` or `packages` permission; a build matrix target without a `published_binary_bytes`
   record; an `image` job whose size step or `image-size-<target>` upload runs only off a pull
   request, or that uploads no size; a `kpi` job with `--against none`, or whose checkout fetches no
-  tags; a `kpi` job that does not upload `kpi-measured`. Each under 1 s.
+  tags; a `kpi` job that does not upload `kpi-measured`; `pull_request` paths without `Cargo.toml`
+  or without `kpi/baseline/artefact.json`; a `kpi` job whose `--bytes-of` names a `.tar.gz` (D4);
+  a `kpi` job with no step that tests for `crates/spindle-kpi/Cargo.toml` before it builds
+  `spindle-kpi` (D8); a `kpi` job that skips its record and upload steps when only the baseline
+  file is missing (D8); a `kpi` job that on `workflow_dispatch` with `baseline_from_main: true`
+  does not read the baseline from `$GITHUB_SHA`, or that reads it from `$GITHUB_SHA` without that
+  input (D11). Each under 1 s.
+- A backfill of a tag before this story (a stub checkout without `crates/spindle-kpi`, run as a
+  case of the same script on the `kpi` job's guard step) prints `kpi: <tag> has no artefact lane
+  (crates/spindle-kpi/Cargo.toml); nothing held` and exits 0 without building (D8).
+- AGENTS.md § Cutting a release, step 3, names the take-in of D10 between opening the release pull
+  request and merging it, and that the pull request merges only once its release workflow run is
+  green on the head carrying the take-in; it names the recovery of D11 for a tag whose `kpi` job
+  failed.
 - `kpi/baseline/artefact.json` validates as `KpiBaseline` and holds one entry per variant of
   `spindle.kpi_artefact.Figure`; `spindle-kpi check` holds the lane (no "not held" line for
   `artefact`).
@@ -141,21 +218,25 @@ The `kpi` job of the release workflow holds the nine artefact sizes, runs when t
   compared against, and passing; the report names each value beside the inventory figure where one
   exists.
 - With a scratch change to the baseline that lowers one binary size by 2 %, `spindle-kpi check
-  --measured <downloaded kpi-measured> --commit <that run's merge commit>` fails with `kpi: worse
+  --measured <downloaded kpi-measured> --commit <that run's merge commit> --job release --lane
+  artefact --against <the previous release tag>` (flags of `crates/spindle-kpi/src/main.rs:42-58`)
+  fails with `kpi: worse
   artefact.release.<target>.published_binary_bytes` and reports nothing `stale`; shown in the
   report, not committed.
 - No test added here runs longer than 60 s; the Gate test step stays within 120 s.
 
 ## Scope
 
-Lines read at fca2e6444. Every line is **cited** or **inferred**.
+Lines read at 49631a56b. Every line is **cited** or **inferred**.
 
-- `.github/workflows/release.yml`: `ui` `:146-187`, `build` `:189-411` (archives uploaded
-  `:403-410`), `image` `:490-591` (a size step and upload beside `:571-585`), new `kpi` job, `needs` and `if:` of
+- `.github/workflows/release.yml`: `pull_request` paths `:13-17` (D10), `ui` `:146-188`, `build` `:189-411` (archives uploaded
+  `:403-410`), `image` `:490-591` (a size step and upload beside `:573-585`), new `kpi` job, `needs` and `if:` of
   `image-push` `:594-595`, `image-manifest` `:703-704`, `sign` `:807-808`, `publish` `:931-932` —
   cited
 - `scripts/release-linux-binary.adversary-test.sh` — cited
 - `kpi/baseline/artefact.json` (new) — cited
+- `AGENTS.md` § Cutting a release `:237-262`, step 3 `:251-254` (D10, D11) — cited
+- `scripts/kpi-catalogue.adversary-test.sh` lines 63-71, only if D1 B is chosen (D9) — cited
 - `CHANGELOG.md` one line, not a scope entry — inferred
 - Not touched: `crates/spindle-kpi/` (it records with `--bytes-of` and `--from-file` of
   `story:kpi-ratchet-check`); `ess/` and the generated projections (D9) — inferred
