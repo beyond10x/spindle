@@ -957,11 +957,19 @@ impl Host {
         let wall = self.clock.wall();
         for component in self.components.values_mut() {
             component.cursor = true;
+            // A read of the feed answers every event this process committed, and a feed that
+            // withholds (PostgreSQL's, while a write transaction older than an event is open
+            // anywhere on the server) need not answer what an earlier run committed. So each
+            // path appends a cursor first: the reads after it answer every event committed
+            // before it.
             let Some(mut after) = component.store.delivery_position()? else {
+                let head = component.store.events_head()?;
+                component.store.delivered(head)?;
                 let head = component.store.events_head()?;
                 component.store.delivered(head)?;
                 continue;
             };
+            component.store.delivered(after)?;
             loop {
                 let page = component.store.events_after(after, PAGE)?;
                 let Some(last) = page.last() else {
