@@ -8,14 +8,6 @@ are Spindle's releases.
 
 ### Added
 
-- `task check:kpi` holds the test figures against `kpi/baseline/test.json`: the Gate's tests run
-  and skipped as ignored, exactly (a lost test or one more ignored fails the Gate), the wall time
-  of its test step and its slowest test, and the wall time of the PostgreSQL run, which
-  `task check:postgres` now holds itself; the three times are compared on CI within the bands
-  seeded from 20 `main` runs. `scripts/within.sh` writes its wall time in milliseconds into the
-  file `WITHIN_RECORD` names, and `spindle-kpi measure nextest-list` and `measure junit` read a
-  nextest list and a JUnit report (`story:kpi-test-figures`).
-
 - `task check:kpi` holds the build figures against `kpi/baseline/build.json`: the time of the
   Gate's test build, timed without a bound into a file of its own and compared on CI within the
   band seeded from 20 `main` runs, and the packages of `Cargo.lock` and the names it lists more
@@ -43,6 +35,17 @@ are Spindle's releases.
   covering its seed widened by one second: macOS from 31 runs, and, provisionally until they are
   re-seeded from re-runs of the pull request's own jobs, the Gate from 20 and Build documentation
   from 7 (`story:kpi-ci-job-figures`).
+## [0.45.0] - 2026-11-30
+
+### Added
+
+- `task check:kpi` holds the test figures against `kpi/baseline/test.json`: the Gate's tests run
+  and skipped as ignored, exactly (a lost test or one more ignored fails the Gate), the wall time
+  of its test step and its slowest test, and the wall time of the PostgreSQL run, which
+  `task check:postgres` now holds itself; the three times are compared on CI within the bands
+  seeded from 20 `main` runs. `scripts/within.sh` writes its wall time in milliseconds into the
+  file `WITHIN_RECORD` names, and `spindle-kpi measure nextest-list` and `measure junit` read a
+  nextest list and a JUnit report (`story:kpi-test-figures`).
 
 ### Fixed
 
