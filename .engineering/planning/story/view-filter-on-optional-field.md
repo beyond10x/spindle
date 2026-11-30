@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:view-filter-on-optional-field
 kind: story
-status: active
+status: implemented
 title: A view filter on an Optional field names the guard that answers it
 relations:
 - serves: vision:spindle
@@ -21,10 +21,11 @@ scope:
   path: crates/spindle-host/src/view.rs
 - confidence: cited
   path: website/docs/concepts/specification.md
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T20:40:20Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":10}}}
 - {from: "proposed", to: "active", at: "2026-11-29T20:40:20Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":10}}}
+- {from: "active", to: "implemented", at: "2026-11-30T03:59:30Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":2,"review_outcome":11}}}
 ---
 # A view filter on an Optional field names the guard that answers it
 

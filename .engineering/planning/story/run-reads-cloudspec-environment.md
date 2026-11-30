@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:run-reads-cloudspec-environment
 kind: story
-status: active
+status: implemented
 title: run reads the environment a generated Kubernetes deployment sets
 relations:
 - serves: vision:spindle
@@ -56,10 +56,11 @@ scope:
   path: website/docs/reference/cli.md
 - confidence: inferred
   path: website/docs/status.md
-revision: 36
+revision: 37
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T20:40:19Z", actor: "human:operator", revision: 33, decided_on: {"recorded":{"review_outcome":10}}}
 - {from: "proposed", to: "active", at: "2026-11-29T20:40:19Z", actor: "human:operator", revision: 34, decided_on: {"recorded":{"review_outcome":10}}}
+- {from: "active", to: "implemented", at: "2026-11-30T03:59:28Z", actor: "human:operator", revision: 37, decided_on: {"recorded":{"test_result":2,"review_outcome":11}}}
 ---
 # run reads the environment a generated Kubernetes deployment sets
 
