@@ -61,7 +61,7 @@ build build.lock.packages gate count lower exact 0
 build build.lock.duplicates gate count lower exact 0
 ci ci.gate.wall_ms gate ms lower sampled p22
 ci ci.macos.wall_ms macos ms lower sampled p59
-ci ci.docs.wall_ms docs ms lower sampled p18
+ci ci.docs.wall_ms docs ms lower sampled p33
 artefact artefact.release.x86_64-unknown-linux-gnu.published_binary_bytes release bytes lower exact p1
 artefact artefact.release.aarch64-unknown-linux-gnu.published_binary_bytes release bytes lower exact p1
 artefact artefact.release.x86_64-unknown-linux-musl.published_binary_bytes release bytes lower exact p1
@@ -71,7 +71,7 @@ artefact artefact.release.ui.dist_bytes release bytes lower exact p1
 artefact artefact.release.ui.panel_bytes release bytes lower exact p1
 artefact artefact.release.image.linux-amd64.bytes release-image bytes lower exact p1
 artefact artefact.release.image.linux-arm64.bytes release-image bytes lower exact p1
-docs docs.page_check_ms docs ms lower sampled p1669
+docs docs.page_check_ms docs ms lower sampled p145
 docs docs.build_ms docs ms lower sampled p258
 EOF
 

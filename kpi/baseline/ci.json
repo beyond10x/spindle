@@ -27,16 +27,17 @@
       "value": 266000
     },
     {
+      "authorized_by": "approval-record:wave53-bands",
       "id": "ci.docs.wall_ms",
       "spread": {
-        "first_run": "46303995099",
-        "last_run": "46404491743",
-        "max": 88000,
-        "median": 76000,
-        "min": 69000,
-        "runs": 7
+        "first_run": "46411284374/1",
+        "last_run": "46411284374/20",
+        "max": 102000,
+        "median": 84000,
+        "min": 68000,
+        "runs": 20
       },
-      "value": 76000
+      "value": 84000
     }
   ],
   "lane": "ci"
