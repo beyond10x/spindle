@@ -149,7 +149,7 @@ jobs:
             echo "kpi: ci.gate.wall_ms: not held: cache miss, the Rust cache was not restored by its exact key"
             exit 0
           fi
-          : "${KPI_JOB_STARTED:?the job's start step set no KPI_JOB_STARTED}"
+          : "${KPI_JOB_STARTED:?the start step set no KPI_JOB_STARTED}"
           cargo run -q --locked -p spindle-kpi -- record ci.gate.wall_ms "$(( (ended - KPI_JOB_STARTED) * 1000 ))"
           cargo run -q --locked -p spindle-kpi -- check --job gate --lane ci --against HEAD^1
 
@@ -328,7 +328,7 @@ jobs:
             echo "kpi: ci.macos.wall_ms: not held: cache miss, the Rust cache was not restored by its exact key"
             exit 0
           fi
-          : "${KPI_JOB_STARTED:?the job's start step set no KPI_JOB_STARTED}"
+          : "${KPI_JOB_STARTED:?the start step set no KPI_JOB_STARTED}"
           cargo run -q --locked -p spindle-kpi -- record ci.macos.wall_ms "$(( (ended - KPI_JOB_STARTED) * 1000 ))"
           cargo run -q --locked -p spindle-kpi -- check --job macos --lane ci --against HEAD^1
 

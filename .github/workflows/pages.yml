@@ -84,7 +84,7 @@ jobs:
             echo "kpi: ci.docs.wall_ms: not held: cache miss, the Rust cache was not restored by its exact key"
             exit 0
           fi
-          : "${KPI_JOB_STARTED:?the job's start step set no KPI_JOB_STARTED}"
+          : "${KPI_JOB_STARTED:?the start step set no KPI_JOB_STARTED}"
           cargo run -q --locked -p spindle-kpi -- record ci.docs.wall_ms "$(( (ended - KPI_JOB_STARTED) * 1000 ))"
           cargo run -q --locked -p spindle-kpi -- check --job docs --lane ci --against HEAD^1
       - name: Upload the exact built site
