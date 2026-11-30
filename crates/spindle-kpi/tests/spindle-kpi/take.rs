@@ -223,6 +223,8 @@ fn the_band_of_twenty_runs_holds_the_next_run_of_the_step_history() {
         .collect();
     assert_eq!(history.len(), 99);
     assert_eq!(MIN_RUNS, 20);
+    // The history holds every factor from 125 up (adversary U2-r1 F4): the factor itself is held.
+    assert_eq!(BAND_FACTOR, 150, "the rule's factor, D3");
     let outside = |factor: i64| {
         let mut out = 0;
         for (at, next) in history.iter().enumerate().skip(MIN_RUNS) {
@@ -333,6 +335,90 @@ fn reband_widens_the_step_to_the_rule_under_a_decision_it_writes() {
     tree.kpi(&["reband", "--figure", "s.a"], &[]).ok();
     assert_eq!(tree.read("kpi/baseline/test.json"), baseline_now);
     assert_eq!(tree.read("ess/kpi/test.json"), catalogue_now);
+}
+
+/// `check` takes an `authorized_by` the compared entry carries already as no decision
+/// (`rules.rs`, `widened`), so `seed` and `reband` refuse to write one, naming why, and write
+/// nothing (adversary U2-r1 F1).
+#[test]
+fn seed_and_reband_refuse_a_decision_the_entry_already_carries() {
+    let tree = reband_tree("carried");
+    tree.kpi(
+        &["reband", "--figure", "s.a", "--authorized-by", "D-9"],
+        &[],
+    )
+    .ok();
+    tree.commit("rebanded under D-9");
+
+    // s.b carries D-1; its spread now gives 45 %, wider than the catalogue's 30 %.
+    let mut catalogue: serde_json::Value = tree.json("ess/kpi/test.json");
+    for kpi in catalogue["figures"].as_array_mut().unwrap() {
+        if kpi["id"] == "s.b" {
+            kpi["tolerance"] = json!({ "percent": 30 });
+        }
+    }
+    tree.write_json("ess/kpi/test.json", &catalogue);
+    tree.commit("s.b at 30 %");
+    let catalogue_before_b = tree.read("ess/kpi/test.json");
+    // ...with min 70: ceil(150 * 30 / 100) = 45 %.
+    let mut baseline: serde_json::Value = tree.json("kpi/baseline/test.json");
+    for e in baseline["figures"].as_array_mut().unwrap() {
+        if e["id"] == "s.b" {
+            e["spread"]["min"] = json!(70);
+        }
+    }
+    tree.write_json("kpi/baseline/test.json", &baseline);
+    tree.commit("s.b spread to min 70");
+    let baseline_before_b = tree.read("kpi/baseline/test.json");
+    tree.kpi(
+        &["reband", "--figure", "s.b", "--authorized-by", "D-1"],
+        &[],
+    )
+    .refused()
+    .says("already carries D-1");
+    assert_eq!(tree.read("kpi/baseline/test.json"), baseline_before_b);
+    assert_eq!(tree.read("ess/kpi/test.json"), catalogue_before_b);
+    // A new decision widens it.
+    tree.kpi(
+        &["reband", "--figure", "s.b", "--authorized-by", "D-2"],
+        &[],
+    )
+    .ok()
+    .says("30 % to 45 %");
+
+    // seed: a worse median of s.a under the D-9 the entry carries is refused, nothing written.
+    let baseline_before = tree.read("kpi/baseline/test.json");
+    let catalogue_before = tree.read("ess/kpi/test.json");
+    tree.write("worse.txt", &"x 90000\n".repeat(20));
+    tree.kpi(
+        &[
+            "seed",
+            "--figure",
+            "s.a",
+            "--runs",
+            "worse.txt",
+            "--authorized-by",
+            "D-9",
+        ],
+        &[],
+    )
+    .refused()
+    .says("already carries D-9");
+    assert_eq!(tree.read("kpi/baseline/test.json"), baseline_before);
+    assert_eq!(tree.read("ess/kpi/test.json"), catalogue_before);
+    tree.kpi(
+        &[
+            "seed",
+            "--figure",
+            "s.a",
+            "--runs",
+            "worse.txt",
+            "--authorized-by",
+            "D-10",
+        ],
+        &[],
+    )
+    .ok();
 }
 
 #[test]

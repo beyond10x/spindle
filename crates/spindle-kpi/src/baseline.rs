@@ -297,9 +297,13 @@ pub fn seed(paths: &Paths, seed: &Seed) -> Result<Vec<String>> {
             keep_decision = old.authorized_by.clone();
         }
     }
+    let carried = old.map(|o| &o.authorized_by);
     let authorized_by = match (&needs[..], &seed.authorized_by) {
         ([], _) => keep_decision,
-        (_, Some(decision)) => EssPresence::Present(decision.clone()),
+        (why, Some(decision)) => {
+            not_carried(id, decision, carried, &why.join(" and "))?;
+            EssPresence::Present(decision.clone())
+        }
         (why, None) => bail!(
             "{id}: {}; AUTHORIZED_BY=<decision id> sets it, nothing written",
             why.join(" and ")
@@ -412,6 +416,12 @@ pub fn reband(paths: &Paths, reband: &Reband) -> Result<Vec<String>> {
                 "{id}: the band {percent} % is wider than the catalogue's {old_percent} %; AUTHORIZED_BY=<decision id> sets it, nothing written"
             );
         };
+        not_carried(
+            id,
+            decision,
+            Some(&baseline.figures[at].authorized_by),
+            &format!("the band {percent} % is wider than the catalogue's {old_percent} %"),
+        )?;
         baseline.figures[at].authorized_by = EssPresence::Present(decision.clone());
     }
 
@@ -430,6 +440,25 @@ pub fn reband(paths: &Paths, reband: &Reband) -> Result<Vec<String>> {
         "kpi: reband: {id} band {old_percent} % to {percent} % from its spread of {runs} runs (median {median}, min {min}, max {max}){decided}; wrote {}",
         wrote.join(" and ")
     )])
+}
+
+/// Refuses a decision the baseline entry carries already: `check` reads a decision the compared
+/// entry carries as none (`rules::widened`), so writing it again would leave a baseline the next
+/// check refuses (story:kpi-sampled-band-holds-runner-spread, adversary round 1 F1).
+fn not_carried(
+    id: &str,
+    decision: &str,
+    carried: Option<&EssPresence<String>>,
+    why: &str,
+) -> Result<()> {
+    if let Some(EssPresence::Present(old)) = carried
+        && old == decision
+    {
+        bail!(
+            "{id}: {why}, and the entry already carries {decision}; check reads a decision the compared entry carries as none, so name a decision of this change, nothing written"
+        );
+    }
+    Ok(())
 }
 
 /// The catalogue text with the tolerance of the entry `id` set to `percent`, its `absolute` kept

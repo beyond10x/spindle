@@ -1,7 +1,7 @@
 {
   "figures": [
     {
-      "authorized_by": "approval-record:wave53-approval",
+      "authorized_by": "approval-record:wave53-bands",
       "id": "build.gate.test_build_ms",
       "spread": {
         "first_run": "46239153902",

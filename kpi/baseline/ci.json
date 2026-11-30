@@ -1,7 +1,7 @@
 {
   "figures": [
     {
-      "authorized_by": "approval-record:wave53-approval",
+      "authorized_by": "approval-record:wave53-bands",
       "id": "ci.gate.wall_ms",
       "spread": {
         "first_run": "46225534845",
@@ -14,7 +14,7 @@
       "value": 455000
     },
     {
-      "authorized_by": "approval-record:wave53-approval",
+      "authorized_by": "approval-record:wave53-bands",
       "id": "ci.macos.wall_ms",
       "spread": {
         "first_run": "46149156929",

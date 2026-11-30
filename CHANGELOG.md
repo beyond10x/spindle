@@ -41,11 +41,12 @@ are Spindle's releases.
   `ceil(150 * max(max - median, median - min) / median)`, and refuses a runs file of fewer than 20
   runs. `task kpi:reband FIGURE=<id>` applies the rule to a figure's committed spread without new
   runs; a wider band needs `AUTHORIZED_BY=<decision id>`, which it writes into the baseline entry.
-  The committed bands are moved to the rule: the test step 27 to 40 %, the slowest test
-  74 to 111 %, the PostgreSQL run 23 to 35 %, the test build 39 to 59 %, the docs build 175 to
-  258 %, the Gate's wall time 15 to 22 % and macOS's 40 to 59 %. The test step of pull request
-  146's Gate (103033 ms against the band 20601 ms of 76299 ms) now passes; the edge is 106819 ms
-  (`story:kpi-sampled-band-holds-runner-spread`).
+  Both refuse a decision the entry already carries, which `task check:kpi` would read as none.
+  The committed bands are moved to the rule under `approval-record:wave53-bands`: the test step
+  27 to 40 %, the slowest test 74 to 111 %, the PostgreSQL run 23 to 35 %, the test build 39 to
+  59 %, the docs build 175 to 258 %, the Gate's wall time 15 to 22 % and macOS's 40 to 59 %.
+  The test step of pull request 146's Gate (103033 ms against the band 20601 ms of 76299 ms) now
+  passes; the edge is 106819 ms (`story:kpi-sampled-band-holds-runner-spread`).
 
 ## [0.45.0] - 2026-11-30
 
