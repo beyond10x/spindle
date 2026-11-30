@@ -10,9 +10,10 @@ are Spindle's releases.
 
 - The Gate counts the runtime cost of two fixed workloads exactly, the same on every run, and
   `task check:kpi` holds it against `kpi/baseline/runtime.json`: rally's match and a fixed run of
-  notes on a manual clock, each its commands, host turns, store rows and bytes written and
-  allocations, and rally's envelopes and their frame bytes; and the log calls of renewing 24 rows
-  in one bulk write. A rise of any of them fails the Gate (`story:kpi-runtime-figures`).
+  notes on a manual clock, each its commands, host turns, store rows and bytes written,
+  allocations and calls on its stores (reads included), and rally's envelopes and their frame
+  bytes, first sends only (a redelivered envelope is not counted); and the log calls of renewing
+  24 rows in one bulk write. A rise of any of them fails the Gate (`story:kpi-runtime-figures`).
 
 ## [0.43.0] - 2026-11-30
 

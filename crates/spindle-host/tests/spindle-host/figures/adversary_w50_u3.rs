@@ -24,12 +24,12 @@ use spindle_kernel::{
     Store, StoreError, Stored, Write,
 };
 
-use super::{Counting, Figures, TICKS, clock, object, rally, rally_on, root};
+use super::{Counting, Figures, StoreCalls, TICKS, clock, object, rally, rally_on, root};
 
 /// A memory store that, when `reread` is set, reads its event head once more after each write
 /// that lands, counting those reads in `reads`.
 struct Rereading {
-    inner: MemoryStore,
+    inner: StoreCalls<MemoryStore>,
     reread: bool,
     reads: Arc<AtomicU64>,
 }
@@ -156,7 +156,7 @@ fn rally_supplied(reread: bool) -> (Figures, u64) {
         .values()
         .map(|component| {
             let store = Rereading {
-                inner: MemoryStore::default(),
+                inner: StoreCalls::new(MemoryStore::default()),
                 reread,
                 reads: Arc::clone(&reads),
             };

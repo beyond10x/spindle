@@ -2,7 +2,7 @@
 # Adversarial cases for the key-figure declaration (story:kpi-catalogue-specified, wave 47 unit U3).
 # POSIX sh and jq; run as `sh scripts/kpi-catalogue.adversary-test.sh [<task executable>]`.
 #
-# table   the story's table under Figures (35 ids with lane, job, unit, better, kind and tolerance)
+# table   the story's table under Figures (37 ids with lane, job, unit, better, kind and tolerance)
 #         against the enum of each generated spindle.kpi_<lane>.Figure schema and each
 #         ess/kpi/<lane>.json, on this tree
 # fixture check:every_fixture_answer_validates_against_its_schema on copies of this tree's Taskfile.yml
@@ -43,11 +43,13 @@ runtime runtime.rally.host_turns gate count lower exact 0
 runtime runtime.rally.envelopes gate count lower exact 0
 runtime runtime.rally.envelope_bytes gate bytes lower exact 0
 runtime runtime.rally.allocations gate count lower exact 0
+runtime runtime.rally.store_calls gate count lower exact 0
 runtime runtime.notes.commands gate count lower exact 0
 runtime runtime.notes.store_rows gate count lower exact 0
 runtime runtime.notes.store_bytes gate bytes lower exact 0
 runtime runtime.notes.host_turns gate count lower exact 0
 runtime runtime.notes.allocations gate count lower exact 0
+runtime runtime.notes.store_calls gate count lower exact 0
 runtime runtime.bulk_write.log_calls gate count lower exact 0
 test test.workspace.tests gate count higher exact 0
 test test.workspace.skipped gate count lower exact 0
@@ -86,7 +88,7 @@ catalogue_lines() {
 
 cases=$((cases + 1))
 n=$(wc -l <"$work/table" | tr -d ' ')
-[ "$n" -eq 35 ] || fail "table: the story's table has 35 figures, this script holds $n"
+[ "$n" -eq 37 ] || fail "table: the story's table has 37 figures, this script holds $n"
 for lane in $lanes; do
     schema=$root/$schemas/spindle.kpi_$lane.Figure.schema.json
     catalogue=$root/ess/kpi/$lane.json

@@ -29,6 +29,10 @@
       "value": 109581
     },
     {
+      "id": "runtime.rally.store_calls",
+      "value": 437
+    },
+    {
       "id": "runtime.notes.commands",
       "value": 12
     },
@@ -47,6 +51,10 @@
     {
       "id": "runtime.notes.allocations",
       "value": 1477
+    },
+    {
+      "id": "runtime.notes.store_calls",
+      "value": 60
     },
     {
       "id": "runtime.bulk_write.log_calls",

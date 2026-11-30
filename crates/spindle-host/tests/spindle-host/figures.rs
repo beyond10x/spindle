@@ -9,11 +9,12 @@
 //! - notes: [`NOTES`], each written with `notes.pad.WriteNote` on
 //!   `crates/spindle-control/tests/fixtures/notes`, on the same clock.
 //!
-//! Both run on memory stores ([`memory`]), so each workload runs on this thread alone. On the
-//! laptop environment's SQLite stores each log call is handed to a blocking thread of the store's
-//! own runtime, which that runtime starts or reuses as the threads' timing falls: 25 runs of rally
-//! there counted 14 different allocation counts on this thread, from 123,025 to 123,073. What the
-//! SQLite store costs is held by `runtime.bulk_write.log_calls`
+//! Both run on memory stores the test supplies ([`open`], [`memory`]), so each workload runs on
+//! this thread alone. On the laptop environment's SQLite stores each log call is handed to a
+//! blocking thread of the store's own runtime, which that runtime starts or reuses as the threads'
+//! timing falls: 25 runs of rally there counted 14 different allocation counts on this thread,
+//! from 123,025 to 123,073. What the SQLite store is asked is held by `store_calls`, the same on
+//! either backend, and what one bulk write costs it by `runtime.bulk_write.log_calls`
 //! (`spindle_kernel::sqlite::tests::a_bulk_write_reads_versions_in_one_batch`).
 //!
 //! What each figure counts, over the workload's commands only (loading the specification and
@@ -23,12 +24,16 @@
 //! - `host_turns`: the calls of [`Host::submit`] and [`Host::advance`] that ran a command;
 //! - `store_rows`, `store_bytes`: what the components' counters `store.rows_written` and
 //!   `store.bytes_written` moved by;
-//! - `envelopes`: what the senders' counters `binding.<binding>.sent` moved by; `envelope_bytes`:
-//!   the bytes of each of those envelopes' frames as JSON (`Frame::Deliver`), the encoding a TCP
-//!   channel writes, each envelope as its sender stamped it (its id, its first attempt, the
-//!   clock's civil time when it was flushed);
-//! - `allocations`: the allocations this thread made inside those calls (`crate::allocations`).
+//! - `envelopes`: what the senders' counters `binding.<binding>.sent` moved by, first sends only:
+//!   a redelivered envelope is not counted; `envelope_bytes`: the bytes of each of those envelopes'
+//!   frames as JSON (`Frame::Deliver`), the encoding a TCP channel writes, each envelope as its
+//!   sender stamped it (its id, its first attempt, the clock's civil time when it was flushed);
+//! - `allocations`: the allocations this thread made inside those calls (`crate::allocations`);
+//! - `store_calls`: the calls those calls made on the components' stores through the `Store`
+//!   trait, reads and hooks included ([`StoreCalls`]): a read on SQLite costs blocking log calls
+//!   the allocations on this thread do not see.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -37,7 +42,11 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Map, Value, json};
 use spindle_capability::Environment;
 use spindle_channel::{Command, DeliveryId, Envelope, Frame, Router};
-use spindle_host::{Clock, Host, ManualClock, Report};
+use spindle_host::{Clock, Host, ManualClock, Report, Stores};
+use spindle_kernel::{
+    Change, Committed, DeadLetter, Event, MemoryStore, Origin, Reading, Removal, Scan, Scanned,
+    SqliteStore, Store, StoreError, Stored, Write,
+};
 
 /// The civil time both workloads' clocks start at: 2026-01-01T00:00:00Z.
 const STARTED: Duration = Duration::from_secs(1_767_225_600);
@@ -80,6 +89,7 @@ struct Figures {
     envelopes: i64,
     envelope_bytes: i64,
     allocations: i64,
+    store_calls: i64,
 }
 
 impl Figures {
@@ -92,6 +102,7 @@ impl Figures {
             ("store_bytes", self.store_bytes),
             ("host_turns", self.host_turns),
             ("allocations", self.allocations),
+            ("store_calls", self.store_calls),
         ];
         if workload == "rally" {
             figures.push(("envelopes", self.envelopes));
@@ -170,12 +181,14 @@ impl<'a> Counting<'a> {
             .sum()
     }
 
-    /// Runs `call` on the host, counting the allocations it made, then what its report ran.
+    /// Runs `call` on the host, counting the allocations and the store calls it made, then what
+    /// its report ran.
     fn call(&mut self, call: impl FnOnce(&mut Host) -> Report) -> Report {
-        let before = crate::allocations();
+        let (calls, before) = (store_calls(), crate::allocations());
         let report = call(self.host);
         let after = crate::allocations();
         self.figures.allocations += i64::try_from(after - before).expect("fits i64");
+        self.figures.store_calls += i64::try_from(store_calls() - calls).expect("fits i64");
         self.count(&report);
         report
     }
@@ -237,6 +250,151 @@ impl<'a> Counting<'a> {
     }
 }
 
+thread_local! {
+    static STORE_CALLS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The calls this thread made on a [`StoreCalls`] store since it started.
+fn store_calls() -> u64 {
+    STORE_CALLS.with(Cell::get)
+}
+
+/// A store that counts every call made on it through the [`Store`] trait, reads and hooks
+/// included, on the calling thread ([`store_calls`]), and hands each on to `inner`.
+pub(super) struct StoreCalls<S>(S);
+
+impl<S: Store> StoreCalls<S> {
+    pub(super) fn new(inner: S) -> Self {
+        StoreCalls(inner)
+    }
+
+    fn inner(&mut self) -> &mut S {
+        STORE_CALLS.with(|calls| calls.set(calls.get() + 1));
+        &mut self.0
+    }
+}
+
+impl<S: Store> Store for StoreCalls<S> {
+    fn load(&mut self, entity: &str, identity: &Value) -> Result<Option<Stored>, StoreError> {
+        self.inner().load(entity, identity)
+    }
+
+    fn commit(&mut self, change: &Change) -> Result<(), StoreError> {
+        self.inner().commit(change)
+    }
+
+    fn remove(&mut self, removal: &Removal) -> Result<(), StoreError> {
+        self.inner().remove(removal)
+    }
+
+    fn commit_all(&mut self, writes: &[Write]) -> Result<(), StoreError> {
+        self.inner().commit_all(writes)
+    }
+
+    fn scan(&mut self, entity: &str) -> Result<Scan, StoreError> {
+        self.inner().scan(entity)
+    }
+
+    fn counts(&mut self, entities: &[String]) -> Result<BTreeMap<String, usize>, StoreError> {
+        self.inner().counts(entities)
+    }
+
+    fn reading(&mut self) -> Option<Arc<dyn Reading>> {
+        self.inner().reading()
+    }
+
+    fn attribute(&mut self, origin: Option<Origin>) {
+        self.inner().attribute(origin);
+    }
+
+    fn outcome(&mut self, outcome: &str) {
+        self.inner().outcome(outcome);
+    }
+
+    fn commit_events(&mut self, events: &[Event], scanned: &[Scanned]) -> Result<(), StoreError> {
+        self.inner().commit_events(events, scanned)
+    }
+
+    fn forget_events(&mut self) -> Result<(), StoreError> {
+        self.inner().forget_events()
+    }
+
+    fn events_after(&mut self, position: u64, limit: usize) -> Result<Vec<Committed>, StoreError> {
+        self.inner().events_after(position, limit)
+    }
+
+    fn events_head(&mut self) -> Result<u64, StoreError> {
+        self.inner().events_head()
+    }
+
+    fn events_id(&mut self) -> Result<u64, StoreError> {
+        self.inner().events_id()
+    }
+
+    fn egress_position(&mut self, call: &str) -> Result<u64, StoreError> {
+        self.inner().egress_position(call)
+    }
+
+    fn egress_posted(&mut self, call: &str, position: u64) -> Result<(), StoreError> {
+        self.inner().egress_posted(call, position)
+    }
+
+    fn keep_dead_letter(&mut self, letter: &DeadLetter) -> Result<u64, StoreError> {
+        self.inner().keep_dead_letter(letter)
+    }
+
+    fn dead_letters(&mut self) -> Result<Vec<(u64, DeadLetter)>, StoreError> {
+        self.inner().dead_letters()
+    }
+
+    fn take_dead_letter(&mut self, id: u64) -> Result<Option<DeadLetter>, StoreError> {
+        self.inner().take_dead_letter(id)
+    }
+
+    fn last_dead_letter_id(&mut self) -> Result<u64, StoreError> {
+        self.inner().last_dead_letter_id()
+    }
+
+    fn continue_dead_letter_ids(&mut self, after: u64) -> Result<(), StoreError> {
+        self.inner().continue_dead_letter_ids(after)
+    }
+}
+
+/// A host of `ir` on `environment`, each component's state in a store of the environment's first
+/// `store.durable` implementation (`memory`, or `sqlite` in `<state>/<component>.sqlite`) that the
+/// test opens itself, wrapped in [`StoreCalls`], and supplies to the host ([`Host::supplied`]).
+fn open(
+    ir: ess_compiler::EssIr,
+    environment: &Environment,
+    clock: Arc<ManualClock>,
+    state: &Path,
+) -> Host {
+    let backend = environment.provides["store.durable"][0].clone();
+    let stores: Stores = ir
+        .components()
+        .values()
+        .map(|component| {
+            let name = component.name.as_str().to_owned();
+            let store: Box<dyn Store> = match backend.as_str() {
+                "memory" => Box::new(StoreCalls::new(MemoryStore::default())),
+                "sqlite" => Box::new(StoreCalls::new(
+                    SqliteStore::open(&state.join(format!("{name}.sqlite")))
+                        .expect("the SQLite store opens"),
+                )),
+                other => panic!("no store {other} here"),
+            };
+            (name, store)
+        })
+        .collect();
+    let mut supplied = environment.clone();
+    for key in ["store.durable", "store.ephemeral"] {
+        supplied
+            .provides
+            .insert(key.to_owned(), vec!["supplied".to_owned()]);
+    }
+    Host::supplied(ir, &supplied, clock, None, stores).expect("the environment admits the system")
+}
+
 fn memory() -> Environment {
     Environment::parse(concat!(
         "format = \"spindle-environment/1\"\n",
@@ -266,8 +424,7 @@ fn rally_on(environment: &Environment) -> Figures {
     let loaded = spindle_spec::load(&root().join("examples/rally/ess")).expect("rally compiles");
     let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state directory");
     let clock = clock();
-    let mut host = Host::new(loaded.ir, environment, clock.clone(), state.path())
-        .expect("the environment admits rally");
+    let mut host = open(loaded.ir, environment, clock.clone(), state.path());
     let mut counting = Counting::new(&mut host, clock.clone());
     counting.call(|host| {
         host.submit(
@@ -303,8 +460,7 @@ fn notes() -> Figures {
         .expect("notes compiles");
     let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state directory");
     let clock = clock();
-    let mut host =
-        Host::new(loaded.ir, &memory(), clock.clone(), state.path()).expect("memory admits notes");
+    let mut host = open(loaded.ir, &memory(), clock.clone(), state.path());
     let mut counting = Counting::new(&mut host, clock);
     for (note_id, text) in NOTES {
         counting.call(|host| {
