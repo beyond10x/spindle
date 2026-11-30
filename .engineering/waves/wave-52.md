@@ -1,6 +1,6 @@
 # Wave 52
 
-**In progress.** Planned by the coordinator on 2026-11-30. Two lane stories of `epic:kpi-ratchet`
+**Delivered.** Planned by the coordinator on 2026-11-30. Two lane stories of `epic:kpi-ratchet`
 that depend on `story:kpi-test-figures` (wave 51): U1 holds the Gate's test-build time and the
 dependency graph of `Cargo.lock`; U2 holds the time of the docs build and of the generated-page
 check in Build documentation. Both are re-read at 8b0a42925 (`wave/51` closed, with `main` after
