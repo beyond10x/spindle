@@ -28,6 +28,12 @@ are Spindle's releases.
   (`Cargo.toml` and `kpi/baseline/artefact.json` join its paths), so the sizes are taken in before
   the tag; a backfill takes `baseline_from_main` to hold a tag against `main`'s baseline
   (`story:kpi-release-artefact-figures`).
+- Build documentation holds two of its step times against `kpi/baseline/docs.json`: the
+  generated-page check and the docs build (`npm ci` and `npm run build`, now under a bound of 180 s
+  and a step timeout of 4 minutes) are timed by `scripts/within.sh`, recorded, and compared by
+  `spindle-kpi check --job docs --lane docs` after the provenance step, within the bands seeded from
+  6 warm `main` runs of the page check and 20 `main` runs of the build
+  (`story:kpi-docs-figures`).
 - The Gate counts the runtime cost of two fixed workloads exactly, the same on every run, and
   `task check:kpi` holds it against `kpi/baseline/runtime.json`: rally's match and a fixed run of
   notes on a manual clock, each its commands, host turns, store rows and bytes written,
