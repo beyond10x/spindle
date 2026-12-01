@@ -4318,10 +4318,16 @@ mod tests {
     /// error at the ceiling names the ceiling and the time the read really waited.
     #[test]
     fn a_feed_read_asks_again_a_bound_after_each_answer() {
-        let (bound, ceiling, asking) = (
-            Duration::from_millis(150),
-            Duration::from_millis(800),
-            Duration::from_millis(100),
+        let (bound, asking) = (Duration::from_millis(150), Duration::from_millis(100));
+        // Two asks take a bound, an answer, a bound, at most one pause of the read (100 ms) and
+        // an answer: 600 ms. The ceiling leaves 1.4 s past that, so a runner that stalls the
+        // read (macOS CI stalled it by about 0.5 s, leaving room for one ask under a 0.8 s
+        // ceiling) still sees the second ask.
+        let ceiling = Duration::from_secs(2);
+        let two_asks = bound + asking + bound + Duration::from_millis(100) + asking;
+        assert!(
+            ceiling >= two_asks + Duration::from_millis(1_400),
+            "the ceiling {ceiling:?} leaves room for two asks ({two_asks:?})"
         );
         let (store, _withheld, _older, position) = withholding_asked(bound, ceiling, asking);
         let failed = store.published(None);
@@ -4331,7 +4337,7 @@ mod tests {
         let text = error.to_string();
         for named in [
             format!("position {position}"),
-            "after 0.8 s".to_owned(),
+            format!("after {} s", ceiling.as_secs_f64()),
             "an older transaction held it back".to_owned(),
             "waited ".to_owned(),
         ] {
