@@ -1,6 +1,6 @@
 # Wave 55
 
-**In progress.** Planned by the coordinator on 2026-12-01. One feature story of `epic:split-run`:
+**Delivered.** Planned by the coordinator on 2026-12-01. One feature story of `epic:split-run`:
 a front process serves a split run's whole surface and forwards each command or view to the
 component process that accepts or owns it, passing the proven caller on as a trusted proxy.
 
