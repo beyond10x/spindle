@@ -60,9 +60,10 @@ fn holding(pool: usize, held: usize) -> Host {
     supplied(Box::new(store))
 }
 
-/// Writes `held` loans into `store` in one group, one transaction, the rows a reset to
-/// `world("held", held, "reader-0")` writes ([`world_writes`]), so that a case measures with
-/// them held and none of its time goes to writing them.
+/// Writes `held` loans into `store` in one group, the rows a reset to
+/// `world("held", held, "reader-0")` writes ([`world_writes`]), its rows' versions read one by
+/// one before the one append, so that a case measures with them held and writes them outside
+/// its deadline.
 fn hold(store: &mut PostgresStore, held: usize) {
     store
         .commit_all(&world_writes("held", held, "reader-0"))
@@ -151,7 +152,11 @@ fn a_reader_counts_a_set_removal_whole() {
 /// (`story:loaded-runner-writer-verdict-flake`). Measured on 2026-11-29 at 200 loans, each block
 /// starting once the thread beside took its switch and running one command untimed: a write
 /// that copied every loan while a read ran cost 5.2 to 6.4 times its own time against the
-/// comparison's bound of 4 times plus 2 ms, and failed the case 3 runs of 3.
+/// comparison's bound of 4 times plus 2 ms, and failed the case 3 runs of 3. This case measures
+/// on loans written as one group, so a writer whose cost grows with the writes landed rather than
+/// the rows passes it; the reset-shaped case beside it,
+/// `adversary_w59_u2::postgres::after_a_reset_of_the_loans_a_writer_does_not_pay_for_a_read`,
+/// holds that per-write cost.
 #[test]
 #[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
 fn reading_a_small_view_does_not_make_the_writer_pay() {
@@ -359,8 +364,9 @@ const LOADED: Duration = Duration::from_millis(13);
 
 /// A host of the rows fixture on a PostgreSQL store each of whose round trips takes at least
 /// `floor`, as a loaded runner's do, holding `held` loans written into the bare store before the
-/// host opens ([`hold`]): one group, not floored. Reads beside the host go through the store's
-/// own reading handle and wait for nothing.
+/// host opens ([`hold`]): one group, its rows' versions read one by one, not floored and outside
+/// the deadline. Reads beside the host go through the store's own reading handle and wait for
+/// nothing.
 fn loaded(pool: usize, floor: Duration, held: usize) -> Host {
     let mut inner = store_of(pool, &fresh());
     hold(&mut inner, held);
