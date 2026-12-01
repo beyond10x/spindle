@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-01T19:33:17Z",
+  "actor": "human:operator",
+  "artifact": "story:deployed-queue-gauges",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46725694966 (PR 159 Gate, PostgreSQL, macOS green on 7ef2ccd731; merged 357972f4992c727b3695683ededc0f83ae2a86c9)"
+  }
+}

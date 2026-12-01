@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:deployed-queue-gauges
 kind: story
-status: active
+status: implemented
 title: The control process of deploy writes its instances' queue gauges
 relations:
 - serves: vision:spindle
@@ -120,10 +120,11 @@ scope:
   path: website/docs/concepts/observe.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T17:30:24Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":5}}}
 - {from: "proposed", to: "active", at: "2026-12-01T17:30:24Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":5}}}
+- {from: "active", to: "implemented", at: "2026-12-01T19:33:17Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"test_result":2,"review_outcome":6}}}
 ---
 # The control process of deploy writes its instances' queue gauges
 
