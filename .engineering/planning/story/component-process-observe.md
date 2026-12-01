@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:component-process-observe
 kind: story
-status: active
+status: implemented
 title: Every component process of a split run answers the reserved routes
 relations:
 - serves: vision:spindle
@@ -61,10 +61,11 @@ scope:
   path: website/docs/examples/rally.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 9
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T14:54:51Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":10}}}
 - {from: "proposed", to: "active", at: "2026-12-01T14:54:51Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":10}}}
+- {from: "active", to: "implemented", at: "2026-12-01T17:29:56Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"test_result":2,"review_outcome":11}}}
 ---
 # Every component process of a split run answers the reserved routes
 

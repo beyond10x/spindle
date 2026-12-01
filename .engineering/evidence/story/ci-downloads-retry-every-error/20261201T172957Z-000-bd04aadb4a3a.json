@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-01T17:29:57Z",
+  "actor": "human:operator",
+  "artifact": "story:ci-downloads-retry-every-error",
+  "kind": "story",
+  "revision": 5,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46698710448 (PR 157 Gate, PostgreSQL, macOS green on 22c759cc5699d9a07dcecbed16256c135b1f1300; merged 19102c6622ee7dffb7f0d0848224004da7b9aac8)"
+  }
+}

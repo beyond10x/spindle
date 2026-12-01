@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:ci-downloads-retry-every-error
 kind: story
-status: active
+status: implemented
 title: Every pinned download of CI and the release workflow retries on any error
 relations:
 - serves: vision:spindle
@@ -26,10 +26,11 @@ scope:
   path: scripts/firecracker-fetch.sh
 - confidence: cited
   path: scripts/firecracker-fetch.test.sh
-revision: 5
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T15:34:00Z", actor: "human:operator", revision: 3, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-12-01T15:34:00Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "active", to: "implemented", at: "2026-12-01T17:29:57Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"test_result":2,"review_outcome":8}}}
 ---
 ## Outcome
 
@@ -344,4 +345,5 @@ Changed from the plan, during the wave:
 - The fetch case watches curl's stderr, not a `--trace-ascii` file, which curl writes only at exit; it checks one or more failed attempts followed by exit 0.
 - The check reads a command after `(`, `{`, a backtick, `&` and a workflow's `run:` too, and refuses a second `--retry` or `--retry-max-time` value on one line.
 - No crate test was added; the workspace test count does not move with this unit.
-- The proof that the flags work on every runner image is the pull request's CI run.
+- Pull request 157's Gate failed once on the runner's /bin/sh (dash): the fetch test wrote a shim with `echo`, whose `\047` dash reads as a quote. Round 3 (f56c2f879, merged at 22c759cc5) writes it with `printf` and adds `task check:no_script_passes_echo_a_backslash` (`scripts/check-echo.sh`, 8 cases), which fails on any `echo` that still gets a backslash, so the local gate on a host whose `sh` is bash catches it.
+- The proof that the flags work on every runner is pull request 157's run, which ran the release builds on Linux and macOS because `release.yml` changed.

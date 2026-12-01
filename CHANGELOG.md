@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-01
+
 ### Added
 
 - `run --component <name> --observe` answers `GET /__spindle/metrics`,
