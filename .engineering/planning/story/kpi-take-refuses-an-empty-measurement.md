@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:kpi-take-refuses-an-empty-measurement
 kind: story
-status: active
+status: implemented
 title: kpi:take and kpi:check refuse a measurement directory that holds no figure of their lanes
 relations:
 - serves: vision:spindle
@@ -37,10 +37,11 @@ scope:
   path: crates/spindle-kpi/tests/spindle-kpi/main.rs
 - confidence: cited
   path: kpi/baseline/test.json
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T16:58:56Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":4}}}
 - {from: "proposed", to: "active", at: "2026-11-30T16:58:56Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":4}}}
+- {from: "active", to: "implemented", at: "2026-12-01T09:11:00Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"test_result":2,"review_outcome":5}}}
 ---
 # `spindle-kpi take` and `check` refuse a measurement directory that holds no figure of their lanes
 

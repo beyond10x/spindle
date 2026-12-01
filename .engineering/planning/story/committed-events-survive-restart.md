@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:committed-events-survive-restart
 kind: story
-status: active
+status: implemented
 title: Events committed before a crash are delivered after the restart
 relations:
 - serves: vision:spindle
@@ -89,10 +89,11 @@ scope:
   path: website/docs/reference/cli.md
 - confidence: cited
   path: website/docs/status.md
-revision: 9
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T16:58:56Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-30T16:58:56Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "active", to: "implemented", at: "2026-12-01T09:11:00Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"test_result":2,"review_outcome":10}}}
 ---
 # Events committed before a crash are delivered after the restart
 
