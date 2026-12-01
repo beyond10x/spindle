@@ -14,15 +14,20 @@ export {
   DeliveryGuarantee,
   EdgeKind,
   MetricKind,
+  MetricLabelKind,
   MetricLevel,
   MetricUnit,
   NodeKind,
   OperationKind,
   RequestClass,
   RequestLogFormat,
+  SpanLevel,
+  SpanResult,
   State,
+  StoreAccess,
   TargetKind,
   TopologyFormat,
+  TraceFormat,
 } from './generated/types';
 
 export type {
@@ -50,6 +55,8 @@ export type {
   Resources,
   Sample,
   SourceCount,
+  Span,
+  SpanId,
   StatusClass,
   StateChange,
   StatusCount,
@@ -57,6 +64,8 @@ export type {
   Topology,
   TopologyEdge,
   TopologyNode,
+  Trace,
+  TraceId,
   UnmetInput,
 } from './generated/types';
 

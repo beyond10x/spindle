@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.SpanLevel.schema.json",
+  "$ref": "#/$defs/spindle.observe.SpanLevel",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:90c0901be056a39fd4de8e9e2a2f0217c873a6c8b190b42f970559947fa0254c",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.SpanLevel": {
+      "title": "SpanLevel",
+      "description": "The level a span times, each word a `spindle.observe.MetricLevel` with a `histogram` family in `seconds`: a span is one observation at the level whose duration family times it, so a family's percentile and the spans at its level are read by the same word. `ingress`: a request, from its head read to its answer. `command`: the kernel executing a command. `store`: one read or one append of a component's store. `view`: a view read. `binding`: an event binding delivering an event to the command it invokes. `external`: an external cause a command asks about.",
+      "x-ess-name": "spindle.observe.SpanLevel",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "ingress",
+        "command",
+        "store",
+        "view",
+        "binding",
+        "external"
+      ]
+    }
+  }
+}

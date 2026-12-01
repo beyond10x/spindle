@@ -8,6 +8,17 @@ are Spindle's releases.
 
 ### Added
 
+- `spindle.observe.Trace` (format `spindle-trace/1`) and `spindle.observe.Span` specify the trace
+  of one request before any run writes one: a trace id and its spans as a flat list, each with its
+  parent's id, the level it times (`SpanLevel`, each a `MetricLevel` with a duration family), the
+  label values of the metric vocabulary, `access` at `store` and `source` at `external`, its start
+  and duration in microseconds and its result (`SpanResult`). Ids take the W3C Trace Context form
+  (`TraceId`, `SpanId`). `RequestRecord` gains an optional `trace_id`, which no run writes yet; the
+  request log stays `spindle-requests/1`. The schema, the Rust types of `spindle-observe-api` and
+  the UI's TypeScript types are regenerated; a rally `OpenMatch` trace fixture and the record
+  naming it validate against them, and the rules a schema cannot hold (id form, one root, parents,
+  nesting, labels the model declares) are checked by a test module. Nothing a run answers changes
+  (`story:trace-nouns-specified`).
 - The control process of `deploy` writes the four queue gauges at `GET /__spindle/metrics` for
   each running instance (`spindle_outbox_envelopes`, `spindle_outbox_oldest_age_seconds`,
   `spindle_binding_unacknowledged_envelopes`, `spindle_timer_pending_ticks`), labelled as a served

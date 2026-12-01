@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.TraceFormat.schema.json",
+  "$ref": "#/$defs/spindle.observe.TraceFormat",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:c157f93c55a2a42e8c76a0e932510eb0444a3538f37a9b6f6137806d568cb7df",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.TraceFormat": {
+      "title": "TraceFormat",
+      "description": "The format of a trace, `spindle-trace/1`; a reader refuses any other, and the schema refuses any other value.",
+      "x-ess-name": "spindle.observe.TraceFormat",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "spindle-trace/1"
+      ]
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.SpanId.schema.json",
+  "$ref": "#/$defs/spindle.observe.SpanId",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:ad797baa21fc91381e97a81b54e7b0ffdf01df45f78a992435aaf869243ababd",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.SpanId": {
+      "title": "SpanId",
+      "description": "A span's id in the W3C Trace Context form: 16 lowercase hexadecimal digits, not all 0. The length, the digits and the rule against all 0 are held as `TraceId`'s are: by the rules a trace is checked against, not by the JSON Schema.",
+      "x-ess-name": "spindle.observe.SpanId",
+      "x-ess-kind": "newtype",
+      "type": "string",
+      "x-ess-invariants": [
+        "value.utf8_bytes == 16"
+      ]
+    }
+  }
+}

@@ -4,7 +4,7 @@ env:
   ESS_TOOLCHAIN: '0.99.2'
 
 vars:
-  OBSERVE_ROOTS: --root spindle.observe.Deployment --root spindle.observe.Catalogue --root spindle.observe.Sample --root spindle.observe.StateChange --root spindle.observe.RequestLog --root spindle.observe.MetricFamilies --root spindle.observe.Topology --root spindle.observe.ServedOperations --root spindle.observe.SeedState --root spindle.observe.Readiness --root spindle.observe.Liveness --root spindle.observe.DeadLetters --root spindle.observe.ConsolePages
+  OBSERVE_ROOTS: --root spindle.observe.Deployment --root spindle.observe.Catalogue --root spindle.observe.Sample --root spindle.observe.StateChange --root spindle.observe.RequestLog --root spindle.observe.MetricFamilies --root spindle.observe.Topology --root spindle.observe.ServedOperations --root spindle.observe.SeedState --root spindle.observe.Readiness --root spindle.observe.Liveness --root spindle.observe.DeadLetters --root spindle.observe.ConsolePages --root spindle.observe.Trace
   OBSERVE_SCHEMAS: ess/generated/jsonschema/schema/types
   KPI_ROOTS: --root spindle.kpi.KpiCatalogue --root spindle.kpi.KpiBaseline --root spindle.kpi.Measurement
 
@@ -459,7 +459,7 @@ tasks:
         sh: mktemp -d
     cmds:
       - defer: rm -rf {{.BUNDLES}}
-      - for: [Deployment, Catalogue, Sample, StateChange, RequestLog, MetricFamilies, Topology, ServedOperations, SeedState, Readiness, Liveness, DeadLetters, ConsolePages]
+      - for: [Deployment, Catalogue, Sample, StateChange, RequestLog, MetricFamilies, Topology, ServedOperations, SeedState, Readiness, Liveness, DeadLetters, ConsolePages, Trace]
         cmd: ess generate schema import-document --path {{.OBSERVE_SCHEMAS}}/spindle.observe.{{.ITEM}}.schema.json --root spindle.observe.{{.ITEM}}.document --dialect draft-2020-12 --out {{.BUNDLES}}/{{.ITEM}}.json
       - ess generate schema validate-bundle --bundle {{.BUNDLES}}/Deployment.json --root spindle.observe.Deployment.document ess/fixtures/observe/deployment.json
       - ess generate schema validate-bundle --bundle {{.BUNDLES}}/Catalogue.json --root spindle.observe.Catalogue.document ess/fixtures/observe/catalogue/*.json
@@ -474,6 +474,7 @@ tasks:
       - ess generate schema validate-bundle --bundle {{.BUNDLES}}/Liveness.json --root spindle.observe.Liveness.document ess/fixtures/observe/seed/live-*.json
       - ess generate schema validate-bundle --bundle {{.BUNDLES}}/DeadLetters.json --root spindle.observe.DeadLetters.document ess/fixtures/observe/dead-letters/*.json
       - ess generate schema validate-bundle --bundle {{.BUNDLES}}/ConsolePages.json --root spindle.observe.ConsolePages.document ess/fixtures/observe/console/*.json
+      - ess generate schema validate-bundle --bundle {{.BUNDLES}}/Trace.json --root spindle.observe.Trace.document ess/fixtures/observe/traces/*.json
       - for: [KpiCatalogue, KpiBaseline, Measurement]
         cmd: ess generate schema import-document --path {{.OBSERVE_SCHEMAS}}/spindle.kpi.{{.ITEM}}.schema.json --root spindle.kpi.{{.ITEM}}.document --dialect draft-2020-12 --out {{.BUNDLES}}/{{.ITEM}}.json
       - cmd: |
