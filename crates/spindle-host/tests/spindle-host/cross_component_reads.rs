@@ -6,7 +6,10 @@
 //! what the interpreter answers; a host running only the component that runs the command, as
 //! `play --component` runs it, refuses the read by name, naming the entity, its owner and the
 //! running component, before anything is read. An `affects:` entry over another component's
-//! entity is refused by name in either host, and writes nothing.
+//! entity is refused by name in either host, and writes nothing. A view that reads another
+//! component's entity, as its source or through a reference, is read from its owner's store by a
+//! host running both, and refused by name, before any row is read, by a host that does not run the
+//! owner (`story:cross-component-view-refused`).
 //!
 //! `tests/fixtures/cross-component-reads` declares `catalogue`, which owns resources, and
 //! `grants`, which issues grants: `IssueGrant` reads the identity of the resource whose name the
@@ -17,7 +20,7 @@
 //! `ChargeDirect` a row set of holds, `ChargeUsage` a row set of accounts whose selector walks the
 //! holds, and `ChargeOnce` a row set of the meter's own rows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -57,6 +60,14 @@ fn fixture() -> PathBuf {
 
 fn metering() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../spindle-kernel/tests/fixtures/metering-split")
+}
+
+/// `spindle-cli`'s `split-view` fixture (`story:cross-component-view-refused`): `catalogue` owns
+/// resources, `grants` owns grants, each grant naming a resource or none, and both are reached
+/// over the network. `access.grants.Grants` reads each grant's resource's name, `LiveGrants`
+/// keeps the grants whose resource is active, and `Holders` reads the grants alone.
+fn split_view() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../spindle-cli/tests/fixtures/split-view")
 }
 
 fn ir(path: &Path) -> spindle_spec::EssIr {
@@ -101,17 +112,31 @@ fn in_memory() -> Environment {
     .expect("the environment parses")
 }
 
+/// The environment the fixture at `path` is admitted on: its own `environment.toml` where it has
+/// one, else [`in_memory`].
+fn environment_of(path: &Path) -> Environment {
+    match std::fs::read_to_string(path.join("environment.toml")) {
+        Ok(text) => Environment::parse(&text).expect("the fixture's environment parses"),
+        Err(_) => in_memory(),
+    }
+}
+
 /// A host running every component of the fixture at `path`, as `run` and `play` run them.
 fn one_host(path: &Path, state: &Path) -> Host {
-    Host::new(ir(path), &in_memory(), Arc::new(ManualClock::new()), state)
-        .expect("the host admits the fixture")
+    Host::new(
+        ir(path),
+        &environment_of(path),
+        Arc::new(ManualClock::new()),
+        state,
+    )
+    .expect("the host admits the fixture")
 }
 
 /// A host running `component` alone, as `play --component` runs it.
 fn split_host(path: &Path, state: &Path, component: &str) -> Host {
     Host::component(
         ir(path),
-        &in_memory(),
+        &environment_of(path),
         Arc::new(ManualClock::new()),
         state,
         component,
@@ -363,6 +388,118 @@ fn a_row_set_guard_over_another_components_entity_is_read_from_its_owner() {
         rows_of(&mut host, CHARGE),
         2,
         "each charge decided over the holds' rows is committed"
+    );
+}
+
+const LIVE_GRANTS: &str = "access.grants.LiveGrants";
+const HOLDERS: &str = "access.grants.Holders";
+
+/// The refusal of `view`, which reads the catalogue's resources, on a host that does not run the
+/// catalogue (`story:cross-component-view-refused`, D1).
+fn across(view: &str) -> String {
+    format!(
+        "unsupported: view {view} reads access.resources.Resource, owned by component catalogue, \
+         which runs in another process"
+    )
+}
+
+/// The refusal a read answered, as text; panics on rows.
+fn refusal<T: std::fmt::Debug>(read: Result<T, HostError>) -> String {
+    match read {
+        Err(refused) => refused.to_string(),
+        Ok(rows) => panic!("refused, not answered {rows:?}"),
+    }
+}
+
+/// D1: a split `grants` host refuses each view that reads the catalogue's resources, through a
+/// related field or a filter path, by name, before it reads a row: an empty store too.
+#[test]
+fn a_split_host_refuses_a_view_across_processes_before_reading() {
+    let state = scratch();
+    let mut grants = split_host(&split_view(), state.path(), "grants");
+    assert_eq!(refusal(grants.list(GRANTS)), across(GRANTS));
+    assert_eq!(refusal(grants.list(LIVE_GRANTS)), across(LIVE_GRANTS));
+}
+
+/// D1: the refusal does not depend on the rows: a grant on no resource, and one naming a resource
+/// no store here holds, are both refused the same.
+#[test]
+fn a_split_host_refuses_it_whatever_the_rows_hold() {
+    let state = scratch();
+    let mut grants = split_host(&split_view(), state.path(), "grants");
+    outcome(
+        &mut grants,
+        ISSUE,
+        &json!({"grant_id": "g1", "holder": "ada", "resource_id": null}),
+    );
+    assert_eq!(refusal(grants.list(GRANTS)), across(GRANTS));
+    outcome(
+        &mut grants,
+        ISSUE,
+        &json!({"grant_id": "g2", "holder": "ada", "resource_id": "r1"}),
+    );
+    assert_eq!(refusal(grants.list(GRANTS)), across(GRANTS));
+}
+
+/// D1: a read beside the host's thread is refused with the same text.
+#[test]
+fn a_reader_refuses_a_view_across_processes_by_name() {
+    let state = scratch();
+    let grants = split_host(&split_view(), state.path(), "grants");
+    assert_eq!(refusal(grants.reader().list(GRANTS)), across(GRANTS));
+}
+
+/// D1: the check a surface makes before any request, given the components a host runs.
+#[test]
+fn reads_reaching_names_the_view() {
+    let model = ir(&split_view());
+    let grants = BTreeSet::from(["grants".to_owned()]);
+    let both = BTreeSet::from(["grants".to_owned(), "catalogue".to_owned()]);
+    assert_eq!(
+        refusal(spindle_host::reads_reaching(&model, GRANTS, &grants)),
+        across(GRANTS)
+    );
+    assert_eq!(
+        refusal(spindle_host::reads_reaching(&model, LIVE_GRANTS, &grants)),
+        across(LIVE_GRANTS)
+    );
+    for view in [GRANTS, LIVE_GRANTS, HOLDERS] {
+        spindle_host::reads_reaching(&model, view, &both)
+            .unwrap_or_else(|refused| panic!("{view} with both: {refused}"));
+    }
+    spindle_host::reads_reaching(&model, HOLDERS, &grants)
+        .unwrap_or_else(|refused| panic!("{HOLDERS} with grants: {refused}"));
+}
+
+/// Guard: a host running both components reads each view from each entity's owner's store.
+#[test]
+fn a_one_host_view_across_components_is_read_as_before() {
+    let state = scratch();
+    let mut host = one_host(&split_view(), state.path());
+    outcome(
+        &mut host,
+        ADD,
+        &json!({"resource_id": "r1", "name": "lamp"}),
+    );
+    outcome(
+        &mut host,
+        ISSUE,
+        &json!({"grant_id": "g2", "holder": "ada", "resource_id": "r1"}),
+    );
+    let rows = host
+        .list(GRANTS)
+        .expect("Grants is read")
+        .into_iter()
+        .map(present)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        [json!({"grant_id": "g2", "holder": "ada", "resource_name": "lamp"})]
+    );
+    let live = host.list(LIVE_GRANTS).expect("LiveGrants is read");
+    assert_eq!(
+        live.into_iter().map(Value::Object).collect::<Vec<_>>(),
+        [json!({"grant_id": "g2", "holder": "ada"})]
     );
 }
 

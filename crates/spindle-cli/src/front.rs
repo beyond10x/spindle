@@ -138,22 +138,26 @@ fn reached(
 
 /// The surface the front serves: the routes of `fronting.components` as each component's own
 /// surface has them, with the caller source the front is given, and the console routes where it
-/// serves them.
+/// serves them. Each route reaches its own component alone, as that component's process runs it:
+/// a view that reads an entity another component owns is named not served, and its read is still
+/// forwarded and answered by the component (`story:cross-component-view-refused`, D2).
 fn surface(ir: &EssIr, fronting: &Fronting<'_>) -> Result<Surface> {
     let components = &fronting.components;
+    let alone = std::collections::BTreeSet::new();
+    let reaching = Surface::reaching(&alone);
     let surface = match (
         fronting.caller_header,
         &fronting.proxy_secret,
         &fronting.tokens,
     ) {
-        (None, _, Some((_, verifier))) => Surface::verifying_tokens(
+        (None, _, Some((_, verifier))) => reaching.verifying_tokens(
             ir,
             components,
             None,
             Arc::clone(verifier) as Arc<dyn spindle_ingress::CallerToken>,
         )?,
         (Some(header), Some((_, secret)), _) => {
-            let proving = Surface::proving_callers(ir, components, None, header, secret)?;
+            let proving = reaching.proving_callers(ir, components, None, header, secret)?;
             match fronting.secret_header {
                 Some(name) => proving.secret_header(name).map_err(|refused| {
                     anyhow::anyhow!(
@@ -167,7 +171,7 @@ fn surface(ir: &EssIr, fronting: &Fronting<'_>) -> Result<Surface> {
         (Some(header), None, _) => {
             bail!("--trusted-caller-header {header} needs --trusted-caller-secret <FILE>")
         }
-        (None, _, None) => Surface::fixing_callers(ir, components, None, &fronting.callers)?,
+        (None, _, None) => reaching.fixing_callers(ir, components, None, &fronting.callers)?,
     };
     // As on a served run, a route at a console path exits 1 with the console on or off.
     let consoled = surface.clone().with_console(fronting.ingress)?;

@@ -25,9 +25,9 @@ use spindle_target::{Artifact, LaunchPlan, Launcher, Peer, ProcessLauncher, Reso
 /// The test runner kills a case at this age (`.config/nextest.toml`).
 const KILL: Duration = Duration::from_secs(60);
 /// How long a process may take to listen or to end refused, and a request to be answered.
-const START_WITHIN: Duration = Duration::from_secs(30);
+pub(super) const START_WITHIN: Duration = Duration::from_secs(30);
 /// How long the case's launcher gives an instance between `SIGTERM` and `SIGKILL`.
-const STOP_GRACE: Duration = Duration::from_secs(5);
+pub(super) const STOP_GRACE: Duration = Duration::from_secs(5);
 /// How long the launcher waits for each instance still running when it is dropped.
 const DROP_GRACE: Duration = Duration::from_secs(1);
 const _: () = assert!(
@@ -43,7 +43,7 @@ const SPLIT_ENVIRONMENT: &str = "crates/spindle-cli/tests/fixtures/front-split/e
 const RALLY: &str = "examples/rally/ess";
 const LAPTOP: &str = "examples/environments/laptop.toml";
 const PROCESSES: &str = "examples/environments/laptop-processes.toml";
-const TOKEN: &str = "front-ingress-token";
+pub(super) const TOKEN: &str = "front-ingress-token";
 const DESK: &str = "desk";
 const LEDGER: &str = "ledger";
 const RECORD: &str = "porch.visit.RecordVisit";
@@ -60,7 +60,7 @@ const CLIENT_SECRET: &str = "front-client-secret-1";
 /// The secret the front presents to each component (`--front-secret`).
 const FRONT_SECRET: &str = "front-to-component-secret-2";
 
-fn root() -> PathBuf {
+pub(super) fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -69,7 +69,12 @@ fn root() -> PathBuf {
 
 /// The method and path of `operation`'s route on `component`, each path variable filled from
 /// `input`.
-fn route(spec: &str, component: &str, operation: &str, input: &Value) -> (String, String) {
+pub(super) fn route(
+    spec: &str,
+    component: &str,
+    operation: &str,
+    input: &Value,
+) -> (String, String) {
     let ir = spindle_spec::load(&root().join(spec))
         .expect("the specification compiles")
         .ir;
@@ -95,14 +100,14 @@ fn route(spec: &str, component: &str, operation: &str, input: &Value) -> (String
 
 /// One HTTP/1.1 answer: its status, its `Content-Type` and its body as sent.
 #[derive(Debug)]
-struct Answered {
-    status: u16,
+pub(super) struct Answered {
+    pub(super) status: u16,
     content_type: Option<String>,
-    body: String,
+    pub(super) body: String,
 }
 
 impl Answered {
-    fn json(&self) -> Value {
+    pub(super) fn json(&self) -> Value {
         serde_json::from_str(&self.body)
             .unwrap_or_else(|error| panic!("{self:?} is not JSON: {error}"))
     }
@@ -110,7 +115,7 @@ impl Answered {
 
 /// One request on its own connection to `address`, each of `headers` sent as given, answered
 /// within `within`.
-fn request(
+pub(super) fn request(
     address: SocketAddr,
     (method, target): (&str, &str),
     headers: &[(&str, &str)],
@@ -179,7 +184,7 @@ fn proof(actor: &str, caller: &Value) -> String {
 }
 
 /// A child process killed and reaped when dropped.
-struct Guard(Child);
+pub(super) struct Guard(pub(super) Child);
 
 impl Drop for Guard {
     fn drop(&mut self) {
@@ -190,7 +195,7 @@ impl Drop for Guard {
 
 /// `b10x-spindle` with `arguments`, run from the workspace with no `SPINDLE_` variable but
 /// `variables`.
-fn spindle(arguments: &[&str], variables: &[(&str, String)]) -> Command {
+pub(super) fn spindle(arguments: &[&str], variables: &[(&str, String)]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_b10x-spindle"));
     command.current_dir(root()).args(arguments);
     for (name, _) in std::env::vars_os() {
@@ -300,7 +305,7 @@ fn split_variables(desk: SocketAddr, ledger: SocketAddr) -> Vec<(&'static str, S
 }
 
 /// An address on loopback nothing listens on: a port the system chose, let go.
-fn dead_address() -> SocketAddr {
+pub(super) fn dead_address() -> SocketAddr {
     TcpListener::bind("127.0.0.1:0")
         .expect("a loopback port")
         .local_addr()
@@ -447,7 +452,7 @@ fn finished(command: Command, within: Duration) -> (Option<i32>, String, String)
 }
 
 /// A launcher whose instances run `spec` on `environment` with `flags` added.
-fn artifact(spec: &str, environment: &str, flags: &[&str]) -> Artifact {
+pub(super) fn artifact(spec: &str, environment: &str, flags: &[&str]) -> Artifact {
     let mut args = vec![
         "run".to_owned(),
         root().join(spec).display().to_string(),
@@ -463,7 +468,7 @@ fn artifact(spec: &str, environment: &str, flags: &[&str]) -> Artifact {
 
 /// The plan of one `run --component` instance of `component`, its link listener at `listen`, its
 /// peers at `peers`, and where `ingress` is given that ingress and the token as its settings.
-fn plan(
+pub(super) fn plan(
     artifact: Artifact,
     component: &str,
     listen: SocketAddr,
@@ -495,7 +500,7 @@ fn plan(
 }
 
 /// A listener on `127.0.0.1` at a port the system chose, and its address.
-fn bound() -> (TcpListener, SocketAddr) {
+pub(super) fn bound() -> (TcpListener, SocketAddr) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
     let address = listener.local_addr().expect("bound");
     (listener, address)

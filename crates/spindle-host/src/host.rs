@@ -2470,8 +2470,10 @@ impl Host {
     /// answers its identity so.
     ///
     /// The row is read from the store of the component that owns the view's source. A view's
-    /// `consistency` changes nothing here: every component's store is in this process, so an
-    /// `eventual` view reads the same store a `read_your_writes` one does.
+    /// `consistency` changes nothing here: every store it reads is in this process, so an
+    /// `eventual` view reads the same store a `read_your_writes` one does. A host that does not run
+    /// the component owning the source, or an entity a reference names, as one component of a
+    /// split run does not, refuses the view by name before it reads anything ([`reads_reaching`]).
     ///
     /// A field read through a reference (`field: {related: …}`) answers the row the reference
     /// names as it stands now, loaded by its identity ([`Store::load`]) from the store of the
@@ -2487,7 +2489,8 @@ impl Host {
     /// (`expr:`) is answered as [`Host::list_with`] answers it.
     ///
     /// # Errors
-    /// [`HostError::NoView`], [`HostError::Unsupported`] for a view [`Host::list`] cannot answer,
+    /// [`HostError::NoView`], [`HostError::Unsupported`] for a view [`Host::list`] cannot answer
+    /// (one that reads another process's store among them, as [`reads_reaching`] names it),
     /// for a computed field ESS determines no value of for the row, and for an aggregate view,
     /// whose rows are groups and none an instance's,
     /// [`HostError::Parameters`] for a view with a required parameter, or whose filter is unknown
@@ -2537,6 +2540,9 @@ impl Host {
         identity: &Value,
     ) -> Result<Option<Map<String, Value>>, HostError> {
         let (declared, owner) = readable(&self.ir, view)?;
+        within(&self.ir, view, declared, |component| {
+            self.components.contains_key(component)
+        })?;
         if declared.aggregation.is_some() {
             return Err(HostError::Unsupported(format!(
                 "view {view} declares an aggregation: its rows are groups, read as a list, and \
@@ -2652,8 +2658,11 @@ impl Host {
     /// how many rows the filter keeps, where the view declares `total: true`.
     ///
     /// # Errors
-    /// [`HostError::NoView`]; [`HostError::Unsupported`], naming the construct, for a view that
-    /// declares a default row for an absent identity,
+    /// [`HostError::NoView`]; [`HostError::Unsupported`] `view <view> reads <entity>, owned by
+    /// component <component>, which runs in another process` where this host does not run the
+    /// component that owns the view's source or an entity a reference names, before anything is
+    /// read, whatever the stores hold ([`reads_reaching`]); [`HostError::Unsupported`], naming the
+    /// construct, for a view that declares a default row for an absent identity,
     /// an aggregation beside a field read through a reference, or any other filter, a measure's
     /// `where:` included; [`HostError::Parameters`], naming the parameter, for a value the view
     /// does not declare, a required one left out or one not of its declared type or newtype, and
@@ -2707,6 +2716,9 @@ impl Host {
         parameters: &Map<String, Value>,
     ) -> Result<Listed, HostError> {
         let listing = listing(&self.ir, self.clock.as_ref(), view, parameters)?;
+        within(&self.ir, view, listing.declared, |component| {
+            self.components.contains_key(component)
+        })?;
         let scan = store_of(&mut self.components, &listing.owner)?.scan(&listing.entity)?;
         listing.rows(
             &self.ir,
@@ -3683,6 +3695,47 @@ fn accepting(ir: &EssIr, command: &str) -> Option<String> {
 /// naming the construct it does not read.
 pub fn reads(ir: &EssIr, view: &str) -> Result<(), HostError> {
     readable(ir, view).map(|_| ())
+}
+
+/// [`reads`], for a host that runs only the components `reached` names, as one component of a
+/// split run does: a view that reads an entity owned by a component `reached` does not name, its
+/// source or one a reference names, is refused by name, as [`Host::list`] and [`Reader::list`]
+/// on such a host refuse it before reading a row (`story:cross-component-view-refused`).
+///
+/// # Errors
+/// As [`reads`], and [`HostError::Unsupported`] `view <view> reads <entity>, owned by component
+/// <component>, which runs in another process` for the first such entity: the source, then each
+/// reference in the compiler's order.
+pub fn reads_reaching(ir: &EssIr, view: &str, reached: &BTreeSet<String>) -> Result<(), HostError> {
+    let (declared, _) = readable(ir, view)?;
+    within(ir, view, declared, |component| reached.contains(component))
+}
+
+/// Whether a host running the components `runs` accepts reads every entity the view `view`
+/// (`declared`) reads: its source and each entity a reference names. The first one whose owner it
+/// does not run is refused by name, before any row is read ([`reads_reaching`]).
+pub(crate) fn within(
+    ir: &EssIr,
+    view: &str,
+    declared: &ResolvedView,
+    runs: impl Fn(&str) -> bool,
+) -> Result<(), HostError> {
+    let read = std::iter::once(ir.entity(&declared.source)).chain(
+        declared
+            .references
+            .iter()
+            .map(|reference| ir.entity(&reference.entity)),
+    );
+    for entity in read {
+        let owner = owner_of(ir, entity)?;
+        if !runs(&owner) {
+            return Err(HostError::Unsupported(format!(
+                "view {view} reads {}, owned by component {owner}, which runs in another process",
+                entity.name
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn readable<'ir>(ir: &'ir EssIr, view: &str) -> Result<(&'ir ResolvedView, String), HostError> {
