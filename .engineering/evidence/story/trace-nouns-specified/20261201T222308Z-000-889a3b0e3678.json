@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-01T22:23:08Z",
+  "actor": "human:operator",
+  "artifact": "story:trace-nouns-specified",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46757159310 (PR 161 Gate, PostgreSQL, macOS green on ff2b35a4; merged a0c74e5adfb141fb7f97308af823ffabf59e20e5)"
+  }
+}

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:trace-nouns-specified
 kind: story
-status: active
+status: implemented
 title: Traces are in scope, and a trace and a span are specified in spindle.observe
 relations:
 - serves: vision:spindle
@@ -64,10 +64,11 @@ scope:
   path: ui/src/api/types.test.ts
 - confidence: cited
   path: ui/src/api/types.ts
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T19:37:36Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-12-01T19:37:37Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "active", to: "implemented", at: "2026-12-01T22:23:08Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":2,"review_outcome":8}}}
 ---
 # Traces are in scope, and a trace and a span are specified in spindle.observe
 
