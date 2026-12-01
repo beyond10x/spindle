@@ -6,8 +6,6 @@ are Spindle's releases.
 
 ## [Unreleased]
 
-## [0.51.0] - 2026-12-01
-
 ### Added
 
 - The control process of `deploy` writes the four queue gauges at `GET /__spindle/metrics` for
@@ -24,6 +22,11 @@ are Spindle's releases.
   longer runs writes none, and `GET /api/stream` leaves the field out. A host builds a queue
   snapshot only where what waits changed since the last one, so an idle component process builds
   none, and a call waiting on its peers publishes what it waits for (`story:deployed-queue-gauges`).
+
+## [0.51.0] - 2026-12-01
+
+### Added
+
 - `run --component <name> --observe` answers `GET /__spindle/metrics`,
   `/__spindle/metrics/families`, `/__spindle/requests` and `/__spindle/topology` for the component
   it runs, where `--observe` beside `--component` exited 2 before; `--observe-requests` and
