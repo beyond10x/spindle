@@ -15,6 +15,8 @@ scope:
 - confidence: cited
   path: CHANGELOG.md
 - confidence: cited
+  path: Cargo.lock
+- confidence: cited
   path: README.md
 - confidence: cited
   path: crates/spindle-cli/src/cli.rs
@@ -25,21 +27,57 @@ scope:
 - confidence: cited
   path: crates/spindle-control/src/bin/spindle-control-fixture.rs
 - confidence: cited
+  path: crates/spindle-control/src/collect.rs
+- confidence: cited
   path: crates/spindle-control/src/control.rs
 - confidence: cited
   path: crates/spindle-control/src/hub.rs
 - confidence: cited
   path: crates/spindle-control/src/lib.rs
 - confidence: cited
+  path: crates/spindle-control/tests/spindle-control/adversary_w43_u1.rs
+- confidence: cited
   path: crates/spindle-control/tests/spindle-control/control.rs
+- confidence: cited
+  path: crates/spindle-host/src/host.rs
+- confidence: cited
+  path: crates/spindle-host/src/host/component.rs
 - confidence: cited
   path: crates/spindle-host/src/host/queues.rs
 - confidence: cited
+  path: crates/spindle-host/src/lib.rs
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/adversary_w58_u1.rs
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/main.rs
+- confidence: cited
   path: crates/spindle-host/tests/spindle-host/telemetry.rs
+- confidence: cited
+  path: crates/spindle-ingress/Cargo.toml
 - confidence: cited
   path: crates/spindle-ingress/src/lib.rs
 - confidence: cited
   path: crates/spindle-ingress/src/observe/metrics.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w58_u1.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/main.rs
+- confidence: cited
+  path: crates/spindle-kpi-api/.ess-output/state.json
+- confidence: cited
+  path: crates/spindle-kpi-api/source.schema.json
+- confidence: cited
+  path: crates/spindle-kpi-api/types-report.json
+- confidence: cited
+  path: crates/spindle-kpi-api/types.rs
+- confidence: cited
+  path: crates/spindle-observe-api/.ess-output/state.json
+- confidence: cited
+  path: crates/spindle-observe-api/source.schema.json
+- confidence: cited
+  path: crates/spindle-observe-api/types-report.json
+- confidence: cited
+  path: crates/spindle-observe-api/types.rs
 - confidence: cited
   path: crates/spindle-target/src/process.rs
 - confidence: cited
@@ -53,16 +91,36 @@ scope:
 - confidence: cited
   path: crates/spindle-telemetry/src/sender.rs
 - confidence: cited
+  path: crates/spindle-telemetry/tests/spindle-telemetry/adversary_w58_u1.rs
+- confidence: cited
+  path: crates/spindle-telemetry/tests/spindle-telemetry/main.rs
+- confidence: cited
   path: crates/spindle-telemetry/tests/spindle-telemetry/transport.rs
 - confidence: cited
   path: docs/design/observe.md
 - confidence: cited
   path: ess/domains/observe.yaml
 - confidence: cited
+  path: ess/generated
+- confidence: cited
+  path: ess/generated/jsonschema/.ess-output/state.json
+- confidence: cited
+  path: kpi/baseline/test.json
+- confidence: cited
+  path: ui/src/api/generated/.ess-output/state.json
+- confidence: cited
+  path: ui/src/api/generated/source.schema.json
+- confidence: cited
+  path: ui/src/api/generated/types-report.json
+- confidence: cited
+  path: ui/src/api/generated/types.ts
+- confidence: cited
+  path: ui/src/api/shapes.ts
+- confidence: cited
   path: website/docs/concepts/observe.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 5
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T17:30:24Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":5}}}
 - {from: "proposed", to: "active", at: "2026-12-01T17:30:24Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":5}}}
@@ -495,3 +553,16 @@ Documents:
   keys, which the size test checks; the times of the two deploying cases, measured near those of
   the 12 deploying cases of `control.rs` in earlier gate runs, not for this story.
 - Low: none.
+
+## Delivered
+
+Wave 58, unit U1, merged into wave/58 at d56e6fb02 (unit 4feefb786, adversary cases 360cc73e8 merged at 541e1ab03, round 2 a2910fe3f). The control process of `deploy` writes `spindle_outbox_envelopes`, `spindle_outbox_oldest_age_seconds`, `spindle_binding_unacknowledged_envelopes` and `spindle_timer_pending_ticks` at `GET /__spindle/metrics` for each running instance, labelled as a served run labels them with `placement` last, and lists them at `/__spindle/metrics/families`. A frame of `spindle-telemetry/1` gains the optional field `queues`, sent only where the launcher's variable `SPINDLE_TELEMETRY_READS` names `queues`; the process launcher and the QEMU guest's init set it. A binding is written only where `spindle_ingress::reportable_queues` lets the instance's component report it, an instance that no longer runs writes none, and `GET /api/stream` leaves the field out.
+
+The adversary found two defects. F1: every deployed component process built a queue snapshot on each 1 ms deliver. Round 2 builds one only where what waits changed (`queues::unchanged`), and a call waiting on its peers publishes at each poll on a change. F2: a first reading with an envelope aged 0 wrote the age series, which a served run does not; round 2 makes `oldest_age_us` optional and writes the age series only where it is present. Round 2 also makes the reading ignore a key it does not know (F4), runs the CLI case on the restart fixture so a default reading fails it (F3), and fixes the design document and the concepts page (F5, F6).
+
+Changed from the plan, during the wave:
+
+- `oldest_age_us` is optional in the frame (round 2, F2).
+- The reading and its inner gauges ignore unknown keys; the generated schema keeps `additionalProperties: false` (round 2, F4).
+- spindle-ingress depends on the ess-domain crate for `reportable_queues`.
+- The workspace test count rose from 2860 to 2903 in the unit.
