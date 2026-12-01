@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-01T14:49:53Z",
+  "actor": "human:operator",
+  "artifact": "story:postgres-lane-lease-case-headroom",
+  "kind": "story",
+  "revision": 6,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46667572490 (PR 155 Gate, PostgreSQL, macOS green on 6d220ff56bc295e7b38f8e1c9b3efb7168b3a577; merged bc387b6d97b515b47397246d9553132e884ec125)"
+  }
+}
