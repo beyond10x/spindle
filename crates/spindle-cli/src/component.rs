@@ -2,7 +2,7 @@
 //! its bindings carried over TCP to the processes that run the others, as the process launcher
 //! starts it. The set-up and the links are shared; `play` adds the rally match on top.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::net::{SocketAddr, TcpListener};
 use std::ops::ControlFlow;
@@ -724,7 +724,10 @@ fn ingress_variable() -> String {
 /// Where `linking` holds, it reads not ready from its first request until
 /// [`spindle_ingress::Listener::linked`]. Where `trusting` is given, each request proves its
 /// caller in its header beside its secret ([`spindle_ingress::Surface::proving_callers`]), as a
-/// front sends them (`story:front-ingress`, D2).
+/// front sends them (`story:front-ingress`, D2). The surface reaches the component alone
+/// ([`spindle_ingress::Surface::reaching`]); before the listener is taken, one `not served` line
+/// is printed on stderr for each view that reads an entity another component owns, which this
+/// host refuses by name (`story:cross-component-view-refused`, D3).
 fn ingress(
     host: &Host,
     component: &str,
@@ -750,18 +753,32 @@ fn ingress(
         .filter(|token| !token.is_empty())
         .with_context(|| format!("{variable} is set but {token_variable} is not"))?;
     let components = [component.to_owned()];
+    // This process runs the component alone: a view that reads another component's entity is
+    // refused by its host (`story:cross-component-view-refused`).
+    let reached = BTreeSet::from([component.to_owned()]);
+    let reaching = spindle_ingress::Surface::reaching(&reached);
     let surface = match trusting {
-        None => spindle_ingress::Surface::new(host.ir(), &components, None)
+        None => reaching
+            .fixing_callers(host.ir(), &components, None, &[])
             .map_err(|error| anyhow!("the ingress of {component}: {error}"))?,
-        Some(trusting) => spindle_ingress::Surface::proving_callers(
-            host.ir(),
-            &components,
-            None,
-            &trusting.header,
-            &trusting.secret,
-        )
-        .map_err(|error| anyhow!("the ingress of {component}: {error}"))?,
+        Some(trusting) => reaching
+            .proving_callers(
+                host.ir(),
+                &components,
+                None,
+                &trusting.header,
+                &trusting.secret,
+            )
+            .map_err(|error| anyhow!("the ingress of {component}: {error}"))?,
     };
+    for route in surface.unserved() {
+        if matches!(route.operation, ess_http::Operation::View(_))
+            && matches!(route.unserved(), Some(spindle_ingress::Unserved::Host(_)))
+            && let Some(line) = route.not_served()
+        {
+            eprintln!("b10x-spindle: {line}");
+        }
+    }
     let serving = || format!("serving the ingress of {component} on {address}");
     let listener = match (inherited_listener(ENV_INGRESS_FD, address)?, linking) {
         (Some(socket), false) => spindle_ingress::Listener::serve_guarded(socket, surface, &token),

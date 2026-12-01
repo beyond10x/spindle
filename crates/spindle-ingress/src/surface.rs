@@ -383,9 +383,11 @@ pub enum Unserved {
     /// before this was known: the host refuses it before anything is read or written, `501`
     /// naming the construct. For an outcome ([`Route::refused`]), one it does not take.
     Kernel(String),
-    /// The host's [`reads`](spindle_host::reads) refuses the view, as its text. A request for it
-    /// is answered as before this was known: the host refuses it before reading anything, `501`
-    /// naming the construct.
+    /// The host's [`reads`](spindle_host::reads) refuses the view, as its text, or, on a surface
+    /// made [`Surface::reaching`], [`reads_reaching`](spindle_host::reads_reaching): a view that
+    /// reads an entity owned by a component neither reached nor running the route, which runs in
+    /// another process. A request for it is answered as before this was known: the host refuses
+    /// it before reading anything, `501` naming the construct or the view.
     Host(String),
 }
 
@@ -1361,7 +1363,8 @@ pub(crate) fn health(reserved: Option<Reserved>) -> bool {
 }
 
 /// The constructors of a [`Surface`] whose commands run on a store reaching the stores of a set of
-/// components ([`Surface::reaching`]).
+/// components, and whose views are read by a host running them and each route's own component
+/// ([`Surface::reaching`]).
 #[derive(Debug, Clone, Copy)]
 pub struct Reaching<'r> {
     reached: &'r BTreeSet<String>,
@@ -1547,8 +1550,13 @@ impl Surface {
     /// ([`spindle_kernel::execute_reaching`]): a command reading an entity one of them owns (a
     /// value, a `when_related:` guard, a row set) is served, where a surface made otherwise
     /// reaches the store of the component running it alone and marks it [`Unserved::Kernel`]
-    /// ([`spindle_kernel::takes_reaching`]). Each constructor of [`Reaching`] is the one of
-    /// [`Surface`] of its name.
+    /// ([`spindle_kernel::takes_reaching`]). A view is read the same way: one that reads an entity
+    /// (its source, or one a reference names) owned by a component neither `reached` nor the
+    /// route's own names is marked [`Unserved::Host`] with the host's refusal
+    /// ([`spindle_host::reads_reaching`]), where a surface made otherwise reads every component's
+    /// store and marks none (`story:cross-component-view-refused`). An empty set reaches each
+    /// route's own component alone, as `run --front` builds its surface. Each constructor of
+    /// [`Reaching`] is the one of [`Surface`] of its name.
     #[must_use]
     pub fn reaching(reached: &BTreeSet<String>) -> Reaching<'_> {
         Reaching { reached }
@@ -2092,7 +2100,9 @@ fn uncarried(name: &str) -> bool {
 /// One route of `component`, owned: served, or kept and marked [`Unserved`] with what it uses
 /// that this ingress, the kernel or the host does not run. Where `proves`, each request proves its
 /// own caller ([`Route::proves`]). A command runs on a store reaching the stores `reached` names,
-/// or the running component's alone ([`refuse`]).
+/// or the running component's alone ([`refuse`]). A view is read by a host running the components
+/// `reached` names and `component` ([`spindle_host::reads_reaching`]), or, where none is named,
+/// by one running every component ([`spindle_host::reads`]).
 ///
 /// # Errors
 /// [`SurfaceError::Unsupported`] when the route's path is not a template ESS reads, so that no
@@ -2170,7 +2180,16 @@ fn route(
             }
         }
         (Ok(()), Operation::View(view)) => {
-            if let Err(refused) = spindle_host::reads(ir, view) {
+            // The route's own component runs where the route is served, so it is reached.
+            let read = match reached {
+                Some(reached) => {
+                    let mut reached = reached.clone();
+                    reached.insert(component.to_owned());
+                    spindle_host::reads_reaching(ir, view, &reached)
+                }
+                None => spindle_host::reads(ir, view),
+            };
+            if let Err(refused) = read {
                 route.unserved = Some(Unserved::Host(refused.to_string()));
             }
         }

@@ -133,6 +133,7 @@ mod served_world;
 mod spec_change;
 mod split_causes;
 mod split_restart;
+mod split_view;
 mod state_lock;
 mod state_move;
 mod stdin_bindings;

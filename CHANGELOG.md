@@ -24,6 +24,19 @@ are Spindle's releases.
   with `--front`. `spindle_ingress::Listener::bind_on`, `Exchange::path`, `Exchange::answered_as`
   and `Exchange::reply` serve it (`story:front-ingress`).
 
+### Changed
+
+- In a split run, a view that reads an entity owned by a component in another process, as its
+  source or through a reference (a related field or a filter path), is refused by name before any
+  row is read, whatever the stores hold: `unsupported: view <view> reads <entity>, owned by
+  component <component>, which runs in another process`. Its route answers `501` with that text
+  where it answered rows, an empty list or a `501` naming the wrong cause. `run --component` and
+  `admit --component` print one `not served` line for each such view; `run --front` prints them,
+  lists the view `"served": false` in `GET /api/served`, and passes the component's `501` on. One
+  process reads every view as before. `spindle_host::reads_reaching` makes the check, and a
+  surface made `Surface::reaching` marks such a view `Unserved::Host`
+  (`story:cross-component-view-refused`).
+
 ## [0.48.0] - 2026-12-01
 
 ### Added

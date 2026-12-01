@@ -1,0 +1,32 @@
+format: ess/34
+system: access
+version: v1
+summary: Resources a catalogue keeps, and grants a second component keeps, each component reached over the network, with views of the grants that read the catalogue's resources and one that reads only the grants.
+domains:
+  - access.resources
+  - access.grants
+components:
+  - component: catalogue
+    summary: Adds resources.
+    owns:
+      domains:
+        - access.resources
+    accepts:
+      commands:
+        - access.resources.AddResource
+    publishes:
+      events:
+        - access.resources.ResourceAdded
+    reached_by: network
+  - component: grants
+    summary: Issues grants, each on a resource or on none.
+    owns:
+      domains:
+        - access.grants
+    accepts:
+      commands:
+        - access.grants.IssueGrant
+    publishes:
+      events:
+        - access.grants.GrantIssued
+    reached_by: network

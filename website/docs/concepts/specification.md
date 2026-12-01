@@ -148,6 +148,20 @@ component. That row is loaded the same way, once per read by its identity, and t
 entity is not scanned. A row whose reference is empty or names no row is left out where the
 filter is unknown only for that reason, as ESS's interpreter leaves it out.
 
+A view whose source, or the row a reference names, belongs to a component that runs in another
+process is refused by name before any row is read, whatever the stores hold:
+
+```text
+unsupported: view <view> reads <entity>, owned by component <component>, which runs in another process
+```
+
+That is the case on `run --component` and `play --component`, which run one component. Its route
+answers `501` with that text. `run --component` and `admit --component` print one `not served` line for each
+such view, and `run --front` prints the same lines, lists the view as not served in
+`GET /api/served`, and passes the component's `501` on. Where every component runs in one process
+(`run` reading stdin, a served `run`, `admit` without `--component`), each view is read from each
+entity's owner's store as above.
+
 A filter is read where each leaf does one of these:
 
 - compares a field with a literal of its type: `archived == false`, `priority >= 3`. The ordered
