@@ -12,8 +12,14 @@ scope:
 - confidence: cited
   path: crates/spindle-host/tests/spindle-host/adversary_concurrent_reads.rs
 - confidence: cited
+  path: crates/spindle-host/tests/spindle-host/adversary_w59_u2.rs
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/main.rs
+- confidence: cited
   path: crates/spindle-host/tests/spindle-host/postgres.rs
-revision: 5
+- confidence: cited
+  path: kpi/baseline/test.json
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T20:33:26Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-12-01T20:33:26Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":7}}}
@@ -336,3 +342,16 @@ Each line is **cited** (read at 3f2f1d45) or **inferred**.
 - The PostgreSQL reading handle and every product crate.
 - Other lane cases that share a deadline with a setup of their own. If one exists, it gets a story
   of its own.
+
+## Delivered
+
+Wave 59, unit U2, merged into wave/59 at 0fc22547 (unit 247a702e, adversary cases 83c19836 merged at 982cad3a, round 2 f4fc9a41). Both PostgreSQL small-view cases write their 200 loans in one group before the host opens, check that the reader counts and lists them before the deadline, and require all 40 commands per mode; the loaded case runs at `LOADED` (13 ms a round trip) and at twice it. The comparison's bound (4 times plus 2 ms), `BLOCK`, `BLOCKS` and `MIN_COMMANDS` are unchanged, and no product crate changed.
+
+Measured locally, 3 runs per floor: on 3f2f1d45 the case passed at 13 ms and failed at 19 ms with 5 idle and 5 reading commands, the counts CI failed with on pull requests 145 and 160, and at 26 and 33 ms with 0 and 0; on the change all 12 runs passed with 40 and 40, the longest 6.5 s. A writer that loads every loan while a read runs fails 3 of 3 on both trees.
+
+The adversary found that the pre-written group hides a writer whose cost grows with each write landed (F1): it passed the changed guard 3 of 3 and failed the base's 3 of 3. Its case `after_a_reset_of_the_loans_a_writer_does_not_pay_for_a_read` measures on a reset outside the deadline and fails that writer. Its case `with_2000_loans_held_a_writer_does_not_pay_for_a_read` fails a writer that scans every loan after a read, which the bound lets through at 200 loans before and after this change (F2). Round 2 names both in the doc comments and corrects the comments on the group's cost (F3): its rows' versions are read one by one, outside the deadline.
+
+Changed from the plan, during the wave:
+
+- Three lane cases and one workspace case of the adversary stay; the lane runs 236 tests, the workspace 2919 with 265 skipped.
+- The count was 40 and 40 at round-trip floors up to 44 ms in the adversary's sweep, where the plan estimated about 40 ms.

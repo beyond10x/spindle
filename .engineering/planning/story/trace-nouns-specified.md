@@ -21,21 +21,41 @@ scope:
 - confidence: cited
   path: Taskfile.yml
 - confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w59_u1.rs
+- confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/main.rs
-- confidence: inferred
+- confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/trace_nouns.rs
 - confidence: cited
+  path: crates/spindle-kpi-api
+- confidence: cited
   path: crates/spindle-observe-api
+- confidence: cited
+  path: crates/spindle-observe-api/.ess-output/state.json
+- confidence: cited
+  path: crates/spindle-observe-api/source.schema.json
+- confidence: cited
+  path: crates/spindle-observe-api/types-report.json
+- confidence: cited
+  path: crates/spindle-observe-api/types.rs
 - confidence: cited
   path: docs/design/observe.md
 - confidence: cited
   path: ess/domains/observe.yaml
-- confidence: inferred
+- confidence: cited
   path: ess/fixtures/observe/requests/traced.json
 - confidence: cited
   path: ess/fixtures/observe/traces
 - confidence: cited
+  path: ess/fixtures/observe/traces/rally-open-match.json
+- confidence: cited
+  path: ess/generated
+- confidence: cited
   path: ess/generated/jsonschema
+- confidence: cited
+  path: kpi/baseline/test.json
+- confidence: cited
+  path: ui/src/api/adversary_w59_u1.test.ts
 - confidence: cited
   path: ui/src/api/generated
 - confidence: cited
@@ -44,7 +64,7 @@ scope:
   path: ui/src/api/types.test.ts
 - confidence: cited
   path: ui/src/api/types.ts
-revision: 10
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T19:37:36Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-12-01T19:37:37Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":7}}}
@@ -527,3 +547,16 @@ an entry or a test module. Any change to a `spindle.observe` type rewrites every
 - Medium: R1 to R21 are all `story:request-span-tree`'s trees need; a later story's refresh may
   add an optional field or a rule, which is additive for trace readers.
 - Low: none.
+
+## Delivered
+
+Wave 59, unit U1, merged into wave/59 at 3f2f1d45 (unit 473f3f493e, adversary cases c7a99f11c merged at 49e4e90d0, round 2 9e98df21c). `spindle.observe` declares `Trace` (format `spindle-trace/1`), `Span`, `TraceId`, `SpanId`, `SpanLevel`, `SpanResult` and the span labels; `RequestRecord` gains an optional `trace_id` and the request format stays `spindle-requests/1`. The generated JSON Schema, Rust and TypeScript types carry them, `OBSERVE_ROOTS` lists `Trace`, and `ess/fixtures/observe/traces/rally-open-match.json` and `ess/fixtures/observe/requests/traced.json` validate against them. `problems(trace, ir)` in the `trace_nouns` cases holds the rules R1 to R21 the schema cannot hold; each of the 27 mutants of the fixture gives the lines the story lists. The UI reads a trace through `traceShape`. `docs/design/observe.md` § 9 records traces as in scope and opt-in, § 10 names the nouns. No run writes a trace yet.
+
+The adversary found four defects, all fixed in round 2: a span without `kind` skipped R18 to R21 (F1); an ingress span's parent was not checked against R10 (F2); a duplicated span id resolved to the last holder and added R9 and R12 lines against spans placed correctly (F3); the `TraceId` and `SpanId` summaries said the schema holds the id length, which the generated schema does not (F4, reworded: the test rules hold it, ESS 0.99.2 cannot project the bound).
+
+Changed from the plan, during the wave:
+
+- `traced.json` uses rally's route `POST /table/commands/OpenMatch`, status 202, where the plan guessed another.
+- `task generate:observe` also rewrote the source digest lines of the four generated files of `spindle-kpi-api`.
+- R6 is checked before R1 and R2, and R11 only where the trace has one root.
+- The workspace test count rose from 2903 to 2918.

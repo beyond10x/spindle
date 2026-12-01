@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-01T22:07:52Z",
+  "actor": "human:operator",
+  "artifact": "story:trace-nouns-specified",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w59-nouns at 9e98df21c: the 7 trace_nouns cases red before (the test binary did not build without the nouns), the fixture check and the UI cases red before, all green after; the 27 mutants give the listed lines; the adversary's 8 Rust and 2 vitest cases green after round 2, its 5 red cases (F1 to F4) fixed there. (local gate on b6184a39: task check 2919 passed, check:postgres 236 passed, check:vm 102 passed, gate-scripts 194 cases)"
+  }
+}
