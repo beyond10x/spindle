@@ -11,6 +11,7 @@
 //! it ends ([`ports`]), as `processes.rs` does; elsewhere the port is picked and let go. Every
 //! ingress is a listener the case binds and hands over, so none is picked and let go.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::net::UnixListener;
@@ -86,9 +87,31 @@ const _: () = assert!(
     "run_component_ticks_rally starts three processes and has OpenMatch answered under one \
      deadline, waits TICKED_WITHIN for a tick and drops three instances, below the runner's kill"
 );
+const _: () = assert!(
+    START_WITHIN.as_secs() + 2 * DROP_GRACE.as_secs() < KILL.as_secs(),
+    "each_component_process_counts_only_its_commands, the_observe_listener_needs_the_token, \
+     the_observe_listener_routes_no_operation and \
+     a_component_without_an_ingress_counts_its_external_answers each start at most two processes \
+     and send every request under one deadline, and drop at most two instances, below the \
+     runner's kill"
+);
+const _: () = assert!(
+    START_WITHIN.as_secs() + 3 * DROP_GRACE.as_secs() < KILL.as_secs(),
+    "each_rally_process_answers_the_four_routes starts three processes, links them and sends 12 \
+     requests under one deadline, and drops three instances, below the runner's kill"
+);
+/// How many `Tick` commands `the_split_counts_add_up` sends after `OpenMatch`.
+const COUNTED_TICKS: usize = 4;
+const _: () = assert!(
+    START_WITHIN.as_secs() + 3 * DROP_GRACE.as_secs() < KILL.as_secs(),
+    "the_split_counts_add_up starts four processes, links them, sends ten commands and scrapes \
+     four times under one deadline, awaits no stop, drops three instances and kills the served \
+     run at once, below the runner's kill"
+);
 
 const RALLY: &str = "examples/rally/ess";
 const NOTES: &str = "crates/spindle-control/tests/fixtures/notes";
+const CASCADE: &str = "crates/spindle-cli/tests/fixtures/adversary-served-cascade";
 const LAPTOP: &str = "examples/environments/laptop.toml";
 const PROCESSES: &str = "examples/environments/laptop-processes.toml";
 const TOKEN: &str = "run-component-ingress-token";
@@ -114,13 +137,19 @@ fn relative_to_the_crate(dir: &Path) -> PathBuf {
 
 /// Every case of this file that lets a child bind a link listener at an address the case names,
 /// in order: on Linux the `n`-th listens on `127.53.45.<n>`.
-const CASES: [&str; 6] = [
+const CASES: [&str; 12] = [
     "rally_split_matches_one_process",
     "run_component_serves_on_the_inherited_listeners",
     "run_component_reads_not_ready_until_linked",
     "a_request_held_when_the_link_bound_runs_out_is_answered",
     "a_request_held_on_sigterm_while_linking_is_answered",
     "run_component_ticks_rally",
+    "each_component_process_counts_only_its_commands",
+    "the_observe_listener_needs_the_token",
+    "the_observe_listener_routes_no_operation",
+    "each_rally_process_answers_the_four_routes",
+    "the_split_counts_add_up",
+    "a_component_without_an_ingress_counts_its_external_answers",
 ];
 
 /// The loopback host the processes of `case` listen on: its own on Linux, `127.0.0.1` elsewhere.
@@ -178,16 +207,19 @@ fn bound() -> (TcpListener, SocketAddr) {
     (listener, address)
 }
 
-/// `run <spec> --environment laptop-processes.toml`, the command line `deploy` gives an instance.
-fn artifact(spec: &str) -> Artifact {
+/// `run <spec> --environment laptop-processes.toml`, the command line `deploy` gives an instance,
+/// with `flags` added.
+fn artifact<S: AsRef<str>>(spec: &str, flags: &[S]) -> Artifact {
+    let mut args = vec![
+        "run".to_owned(),
+        root().join(spec).display().to_string(),
+        "--environment".to_owned(),
+        root().join(PROCESSES).display().to_string(),
+    ];
+    args.extend(flags.iter().map(|flag| flag.as_ref().to_owned()));
     Artifact::HostBinary {
         path: PathBuf::from(env!("CARGO_BIN_EXE_b10x-spindle")),
-        args: vec![
-            "run".to_owned(),
-            root().join(spec).display().to_string(),
-            "--environment".to_owned(),
-            root().join(PROCESSES).display().to_string(),
-        ],
+        args,
     }
 }
 
@@ -201,7 +233,7 @@ fn plan(
         instance_id: format!("{component}-0"),
         component: component.to_owned(),
         settings: Vec::new(),
-        artifact: artifact(spec),
+        artifact: artifact::<&str>(spec, &[]),
         request: Resources::default(),
         listen,
         peers: peers
@@ -371,11 +403,13 @@ fn finished(mut command: Command, within: Duration) -> (Option<i32>, String, Str
     (status.code(), stdout, stderr)
 }
 
-/// The served `run` of rally on `laptop.toml`, every component in one process, and the address
-/// it prints once listening, which must come within `within`.
-fn served_rally(within: Duration) -> (Guard, SocketAddr) {
+/// The served `run` of rally on `laptop.toml` with `flags`, every component in one process, and
+/// the address it prints once listening, which must come within `within`.
+fn served_rally(within: Duration, flags: &[&str]) -> (Guard, SocketAddr) {
+    let mut arguments = vec!["run", RALLY, "--environment", LAPTOP];
+    arguments.extend_from_slice(flags);
     let mut child = Guard(
-        spindle(&["run", RALLY, "--environment", LAPTOP], &[])
+        spindle(&arguments, &[])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -442,7 +476,7 @@ fn rally_split_matches_one_process() {
                 .expect("the player starts")
         })
         .collect::<Vec<_>>();
-    let (_served, served) = served_rally(left());
+    let (_served, served) = served_rally(left(), &[]);
 
     let open = json!({"match_id": "m1", "target_score": 2});
     let tick = json!({"match_id": "m1"});
@@ -1017,7 +1051,9 @@ fn a_networked_component_without_an_ingress_is_named() {
 /// (`story:run-component-answers-external-causes`); so is `--state`, which keeps the component's
 /// state across runs (`story:committed-events-survive-restart`, `split_restart.rs`), and so are
 /// `--trusted-caller-header` and `--trusted-caller-secret`, by which a component trusts the caller
-/// a front sends it (`story:front-ingress`, D2, `front.rs`).
+/// a front sends it (`story:front-ingress`, D2, `front.rs`), and `--observe`, `--observe-requests`
+/// and `--observe-series`, by which a component process answers the reserved routes
+/// (`story:component-process-observe`, `component_observe.rs`).
 const REFUSED_WITH_COMPONENT: &[&[&str]] = &[
     &["--port", "0"],
     &["--scenario", "scenario.yaml"],
@@ -1036,9 +1072,6 @@ const REFUSED_WITH_COMPONENT: &[&[&str]] = &[
     &["--fixed-actor", "notes.Writer"],
     &["--fixed-caller", "{}", "--fixed-actor", "notes.Writer"],
     &["--caller-token", "token.toml"],
-    &["--observe"],
-    &["--observe-requests", "5", "--observe"],
-    &["--observe-series", "aggregated", "--observe"],
     &["--seed", "seed.json"],
     &["--drain", "1"],
     &["--max-connections", "4"],
@@ -1343,5 +1376,488 @@ fn a_component_reads_its_settle_bound_from_the_setting() {
     assert!(
         stderr.contains(VARIABLE) && stderr.contains("at least 1"),
         "{VARIABLE}=0 is refused naming it: {stderr}"
+    );
+}
+
+/// The samples of `spindle_commands_total` in the scrape `body`, by command and outcome.
+fn commands_total(body: &str) -> BTreeMap<(String, String), u64> {
+    body.lines()
+        .filter_map(|line| line.strip_prefix("spindle_commands_total{"))
+        .map(|line| {
+            let (labels, value) = line
+                .split_once("} ")
+                .unwrap_or_else(|| panic!("a sample: {line}"));
+            let label = |name: &str| {
+                labels
+                    .split(',')
+                    .find_map(|pair| pair.strip_prefix(&format!("{name}=\"")))
+                    .and_then(|value| value.strip_suffix('"'))
+                    .unwrap_or_else(|| panic!("{name} in {labels}"))
+                    .to_owned()
+            };
+            (
+                (label("command"), label("outcome")),
+                value
+                    .trim()
+                    .parse()
+                    .unwrap_or_else(|_| panic!("a count: {line}")),
+            )
+        })
+        .collect()
+}
+
+/// `GET path` at the guarded listener `address`, with the token and its own `Host`.
+fn scraped(address: SocketAddr, path: &str, within: Duration) -> (u16, String) {
+    call(address, &("GET".to_owned(), path.to_owned()), None, within)
+}
+
+/// One request written as given on its own connection to `address`: `method path` with
+/// `Host: <host>`, and the token where `token`; the status and body answered within `within`.
+fn guarded(
+    address: SocketAddr,
+    (method, path): (&str, &str),
+    host: &str,
+    token: bool,
+    within: Duration,
+) -> (u16, String) {
+    let mut stream = TcpStream::connect(address).expect("the listener takes a connection");
+    let authorization = if token {
+        format!("Authorization: Bearer {TOKEN}\r\n")
+    } else {
+        String::new()
+    };
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\n{authorization}Connection: close\r\n\
+         Content-Length: 0\r\n\r\n"
+    )
+    .expect("the request is written");
+    answer(stream, within)
+}
+
+/// The settings of an instance with no ingress that observes on `--observe-listen`: the token.
+fn token_setting() -> Vec<(String, String)> {
+    vec![("ingress_token".to_owned(), TOKEN.to_owned())]
+}
+
+/// The flags of an instance observed on `--observe-listen` at `address`.
+fn observed_at(address: SocketAddr) -> Vec<String> {
+    vec![
+        "--observe".to_owned(),
+        "--observe-listen".to_owned(),
+        address.to_string(),
+    ]
+}
+
+/// story:component-process-observe: `notes` split, `pad` observed on its ingress and `shelf` on
+/// `--observe-listen`, launched as `a_second_specification_runs_split` launches them, and sent one
+/// `WriteNote`. Each process's `spindle_commands_total` holds exactly its own command, at 1.
+#[test]
+fn each_component_process_counts_only_its_commands() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let ports = ports("each_component_process_counts_only_its_commands", 1);
+    let shelf_observed = ports.addresses[0];
+    let deadline = Instant::now() + START_WITHIN;
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let (pad_link, pad_address) = bound();
+    let (ingress, ingress_address) = bound();
+    let (shelf_link, shelf_address) = bound();
+    let mut launcher = ProcessLauncher::new(dir.path().join("consoles"));
+    let mut pad_plan = plan(NOTES, "pad", pad_address, &[("shelf", shelf_address)]);
+    pad_plan.artifact = artifact(NOTES, &["--observe"]);
+    pad_plan.settings = ingress_settings(ingress_address);
+    launcher.hand(&pad_plan.instance_id, pad_link, Some(ingress));
+    let pad = launcher.launch(&pad_plan).expect("the pad starts");
+    let mut shelf_plan = plan(NOTES, "shelf", shelf_address, &[("pad", pad_address)]);
+    shelf_plan.artifact = artifact(NOTES, &observed_at(shelf_observed));
+    shelf_plan.settings = token_setting();
+    launcher.hand(&shelf_plan.instance_id, shelf_link, None);
+    let shelf = launcher.launch(&shelf_plan).expect("the shelf starts");
+
+    let input = json!({"note_id": "n1", "text": "observed"});
+    let write = route(NOTES, "pad", "notes.pad.WriteNote", &input);
+    let written = call(ingress_address, &write, Some(&input), left());
+    let texts = || {
+        format!(
+            "pad:\n{}\nshelf:\n{}",
+            console(pad.as_ref()),
+            console(shelf.as_ref())
+        )
+    };
+    assert!(
+        (200..300).contains(&written.0),
+        "WriteNote: {written:?}\n{}",
+        texts()
+    );
+    for (address, command, outcome) in [
+        (ingress_address, "notes.pad.WriteNote", "written"),
+        (shelf_observed, "notes.shelf.ShelveNote", "shelved"),
+    ] {
+        let (status, body) = scraped(address, "/__spindle/metrics", left());
+        assert_eq!(status, 200, "{body}\n{}", texts());
+        assert_eq!(
+            commands_total(&body),
+            BTreeMap::from([((command.to_owned(), outcome.to_owned()), 1)]),
+            "the process at {address} counts only {command}:\n{body}"
+        );
+    }
+}
+
+/// story:component-process-observe (D3): `shelf` alone, observed on `--observe-listen`, waits for
+/// `pad`'s link; meanwhile its listener's guard answers: a scrape without the token `401`, and
+/// one with the token and a foreign `Host` `403`.
+#[test]
+fn the_observe_listener_needs_the_token() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let ports = ports("the_observe_listener_needs_the_token", 1);
+    let observed = ports.addresses[0];
+    let deadline = Instant::now() + START_WITHIN;
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let (shelf_link, shelf_address) = bound();
+    let mut launcher = ProcessLauncher::new(dir.path().join("consoles"));
+    let mut shelf_plan = plan(NOTES, "shelf", shelf_address, &[]);
+    shelf_plan.artifact = artifact(NOTES, &observed_at(observed));
+    shelf_plan.settings = token_setting();
+    launcher.hand(&shelf_plan.instance_id, shelf_link, None);
+    let shelf = launcher.launch(&shelf_plan).expect("the shelf starts");
+
+    let own = format!("127.0.0.1:{}", observed.port());
+    let tokenless = loop {
+        // The child binds the address itself: until it does, the case's connection is refused.
+        match TcpStream::connect(observed) {
+            Ok(stream) => {
+                drop(stream);
+                break guarded(observed, ("GET", "/__spindle/metrics"), &own, false, left());
+            }
+            Err(error) => {
+                assert!(
+                    !left().is_zero(),
+                    "shelf never listened at {observed} ({error}):\n{}",
+                    console(shelf.as_ref())
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    };
+    assert_eq!(
+        tokenless.0,
+        401,
+        "{tokenless:?}\n{}",
+        console(shelf.as_ref())
+    );
+    let foreign = format!("elsewhere.invalid:{}", observed.port());
+    let elsewhere = guarded(
+        observed,
+        ("GET", "/__spindle/metrics"),
+        &foreign,
+        true,
+        left(),
+    );
+    assert_eq!(elsewhere.0, 403, "{elsewhere:?}");
+}
+
+/// story:component-process-observe (D2): the `--observe-listen` listener routes no command and no
+/// view: with the token, `ShelveNote`'s and `WriteNote`'s derived routes and `GET /api/model`
+/// answer `404`, while `shelf` still waits for its link.
+#[test]
+fn the_observe_listener_routes_no_operation() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let ports = ports("the_observe_listener_routes_no_operation", 1);
+    let observed = ports.addresses[0];
+    let deadline = Instant::now() + START_WITHIN;
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let (shelf_link, shelf_address) = bound();
+    let mut launcher = ProcessLauncher::new(dir.path().join("consoles"));
+    let mut shelf_plan = plan(NOTES, "shelf", shelf_address, &[]);
+    shelf_plan.artifact = artifact(NOTES, &observed_at(observed));
+    shelf_plan.settings = token_setting();
+    launcher.hand(&shelf_plan.instance_id, shelf_link, None);
+    let shelf = launcher.launch(&shelf_plan).expect("the shelf starts");
+
+    while TcpStream::connect(observed).is_err() {
+        assert!(
+            !left().is_zero(),
+            "shelf never listened at {observed}:\n{}",
+            console(shelf.as_ref())
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let note = json!({"note_id": "n1", "text": "nowhere"});
+    for (sent, body) in [
+        (
+            route(NOTES, "shelf", "notes.shelf.ShelveNote", &note),
+            Some(&note),
+        ),
+        (
+            route(NOTES, "pad", "notes.pad.WriteNote", &note),
+            Some(&note),
+        ),
+        (("GET".to_owned(), "/api/model".to_owned()), None),
+    ] {
+        let (status, answered) = call(observed, &sent, body, left());
+        assert_eq!(
+            status,
+            404,
+            "{sent:?} on the observe listener: {answered}\n{}",
+            console(shelf.as_ref())
+        );
+    }
+}
+
+/// The `command` nodes of the topology `body`, sorted.
+fn command_nodes(body: &str) -> Vec<String> {
+    let topology: Value =
+        serde_json::from_str(body).unwrap_or_else(|error| panic!("{error}: {body}"));
+    assert_eq!(topology["format"], "spindle-topology/1", "{topology}");
+    let mut commands = topology["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .filter(|node| node["kind"] == "command")
+        .map(|node| node["name"].as_str().expect("a name").to_owned())
+        .collect::<Vec<_>>();
+    commands.sort();
+    commands
+}
+
+/// Rally as three `run --component` processes, launched as `rally_split_matches_one_process`
+/// launches them, the table observed on its ingress and each player on `--observe-listen` at an
+/// address of `case`: the launcher, the instances and the address each is scraped at, the table
+/// first.
+fn observed_rally(
+    case: &str,
+    dir: &Path,
+) -> (
+    ProcessLauncher,
+    Vec<Box<dyn spindle_target::Running>>,
+    Vec<SocketAddr>,
+    Ports,
+) {
+    let ports = ports(case, 4);
+    let [west, east, west_observed, east_observed] = ports.addresses[..] else {
+        panic!("four addresses");
+    };
+    let (link, link_address) = bound();
+    let (ingress, ingress_address) = bound();
+    let mut launcher = ProcessLauncher::new(dir.join("consoles"));
+    let mut table_plan = plan(
+        RALLY,
+        "rally-table",
+        link_address,
+        &[("rally-player-west", west), ("rally-player-east", east)],
+    );
+    table_plan.artifact = artifact(RALLY, &["--observe"]);
+    table_plan.settings = ingress_settings(ingress_address);
+    launcher.hand(&table_plan.instance_id, link, Some(ingress));
+    let mut instances = vec![launcher.launch(&table_plan).expect("the table starts")];
+    for (player, address, observed) in [
+        ("rally-player-west", west, west_observed),
+        ("rally-player-east", east, east_observed),
+    ] {
+        let mut player_plan = plan(RALLY, player, address, &[("rally-table", link_address)]);
+        player_plan.artifact = artifact(RALLY, &observed_at(observed));
+        player_plan.settings = token_setting();
+        instances.push(launcher.launch(&player_plan).expect("the player starts"));
+    }
+    (
+        launcher,
+        instances,
+        vec![ingress_address, west_observed, east_observed],
+        ports,
+    )
+}
+
+/// The consoles of `instances`, for a failing assertion's message.
+fn consoles(instances: &[Box<dyn spindle_target::Running>]) -> String {
+    instances
+        .iter()
+        .map(|instance| {
+            format!(
+                "{}:\n{}",
+                instance.instance_id(),
+                console(instance.as_ref())
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// story:component-process-observe: rally split into three processes, the table observed on its
+/// ingress and each player on `--observe-listen`; once linked, each answers the four routes `200`,
+/// and its topology holds the commands of its own domain and none of another.
+#[test]
+fn each_rally_process_answers_the_four_routes() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let deadline = Instant::now() + START_WITHIN;
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let (_launcher, instances, addresses, _ports) =
+        observed_rally("each_rally_process_answers_the_four_routes", dir.path());
+
+    let owned: [&[&str]; 3] = [
+        &[
+            "rally.table.MovePaddle",
+            "rally.table.OpenMatch",
+            "rally.table.Tick",
+        ],
+        &["rally.west.ObserveBall"],
+        &["rally.east.ObserveBall"],
+    ];
+    for (address, owned) in addresses.iter().zip(owned) {
+        let (status, metrics) = scraped(*address, "/__spindle/metrics", left());
+        assert!(
+            status == 200 && metrics.contains("spindle_metrics_series_mode"),
+            "{address}: {status} {metrics}\n{}",
+            consoles(&instances)
+        );
+        let (status, families) = scraped(*address, "/__spindle/metrics/families", left());
+        let families: Value = serde_json::from_str(&families)
+            .unwrap_or_else(|error| panic!("{address}: {status} {error}: {families}"));
+        assert!(
+            status == 200
+                && families["families"]
+                    .as_array()
+                    .is_some_and(|f| !f.is_empty()),
+            "{address}: {status} {families}"
+        );
+        let (status, requests) = scraped(*address, "/__spindle/requests", left());
+        let requests: Value = serde_json::from_str(&requests)
+            .unwrap_or_else(|error| panic!("{address}: {status} {error}: {requests}"));
+        assert_eq!(
+            (status, &requests["format"]),
+            (200, &json!("spindle-requests/1")),
+            "{address}: {requests}"
+        );
+        let (status, topology) = scraped(*address, "/__spindle/topology", left());
+        assert_eq!(status, 200, "{address}: {topology}");
+        assert_eq!(
+            command_nodes(&topology),
+            owned
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>(),
+            "{address}: the topology holds its own commands only: {topology}"
+        );
+    }
+}
+
+/// story:component-process-observe: rally split into three observed processes and rally served
+/// in one with `--observe` are sent the same `OpenMatch` and [`COUNTED_TICKS`] `Tick` commands,
+/// each answered before the next. The `(command, outcome)` series of `spindle_commands_total`
+/// over the three split scrapes are those of the one process, each summing to its sample there,
+/// and each split process holds at least one.
+#[test]
+fn the_split_counts_add_up() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let deadline = Instant::now() + START_WITHIN;
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let (_launcher, instances, addresses, _ports) =
+        observed_rally("the_split_counts_add_up", dir.path());
+    let (_served, served) = served_rally(left(), &["--observe"]);
+
+    let open = json!({"match_id": "m1", "target_score": 2});
+    let tick = json!({"match_id": "m1"});
+    let commands = std::iter::once(("rally.table.OpenMatch", open)).chain(std::iter::repeat_n(
+        ("rally.table.Tick", tick),
+        COUNTED_TICKS,
+    ));
+    for (index, (command, input)) in commands.enumerate() {
+        let sent = route(RALLY, "rally-table", command, &input);
+        let one = call(served, &sent, Some(&input), left());
+        let split = call(addresses[0], &sent, Some(&input), left());
+        assert!(
+            (200..300).contains(&one.0) && split.0 == one.0,
+            "command {index}, {command}: the split run answered {split:?}, the one process \
+             {one:?}\n{}",
+            consoles(&instances)
+        );
+    }
+
+    let mut summed = BTreeMap::<(String, String), u64>::new();
+    for address in &addresses {
+        let (status, body) = scraped(*address, "/__spindle/metrics", left());
+        assert_eq!(status, 200, "{address}: {body}");
+        let counted = commands_total(&body);
+        assert!(
+            !counted.is_empty(),
+            "the process at {address} counts a command:\n{body}"
+        );
+        for (series, count) in counted {
+            *summed.entry(series).or_default() += count;
+        }
+    }
+    let (status, body) = scraped(served, "/__spindle/metrics", left());
+    assert_eq!(status, 200, "the served run: {body}");
+    assert_eq!(
+        summed,
+        commands_total(&body),
+        "the split processes' spindle_commands_total, summed, is the one process's"
+    );
+}
+
+/// story:component-process-observe (D6): `adversary-served-cascade` split, `desk` on its ingress
+/// and `audit`, reached in process only, answering by default and observed on `--observe-listen`.
+/// One `Take` to `desk` has `audit-taken` invoke `Audit`, whose outcome `rejected` asks its cause:
+/// `audit` counts that answer on its observe listener's recorder, in its metrics and its topology's
+/// `asks` edge.
+#[test]
+fn a_component_without_an_ingress_counts_its_external_answers() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let ports = ports(
+        "a_component_without_an_ingress_counts_its_external_answers",
+        2,
+    );
+    let [audit_address, observed] = ports.addresses[..] else {
+        panic!("two addresses");
+    };
+    let deadline = Instant::now() + START_WITHIN;
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let (desk_link, desk_address) = bound();
+    let (ingress, ingress_address) = bound();
+    let mut launcher = ProcessLauncher::new(dir.path().join("consoles"));
+    let mut desk_plan = plan(CASCADE, "desk", desk_address, &[("audit", audit_address)]);
+    desk_plan.settings = ingress_settings(ingress_address);
+    launcher.hand(&desk_plan.instance_id, desk_link, Some(ingress));
+    let desk = launcher.launch(&desk_plan).expect("the desk starts");
+    let mut audit_plan = plan(CASCADE, "audit", audit_address, &[]);
+    let mut flags = vec!["--answer-default".to_owned()];
+    flags.extend(observed_at(observed));
+    audit_plan.artifact = artifact(CASCADE, &flags);
+    audit_plan.settings = token_setting();
+    let audit = launcher.launch(&audit_plan).expect("the audit starts");
+    let texts = || {
+        format!(
+            "desk:\n{}\naudit:\n{}",
+            console(desk.as_ref()),
+            console(audit.as_ref())
+        )
+    };
+
+    let input = json!({"request_id": "r1"});
+    let take = route(CASCADE, "desk", "relay.desk.Take", &input);
+    let taken = call(ingress_address, &take, Some(&input), left());
+    assert!(
+        (200..300).contains(&taken.0),
+        "Take: {taken:?}\n{}",
+        texts()
+    );
+    let (status, metrics) = scraped(observed, "/__spindle/metrics", left());
+    let counted = r#"spindle_external_causes_total{command="relay.audit.Audit",outcome="rejected",source="default"} 1"#;
+    assert!(
+        status == 200 && metrics.lines().any(|line| line == counted),
+        "{counted} among {status} {metrics}\n{}",
+        texts()
+    );
+    let (status, topology) = scraped(observed, "/__spindle/topology", left());
+    let topology: Value = serde_json::from_str(&topology)
+        .unwrap_or_else(|error| panic!("{status} {error}: {topology}"));
+    let asks = topology["edges"]
+        .as_array()
+        .expect("edges")
+        .iter()
+        .filter(|edge| edge["kind"] == "asks" && edge["from"] == "command:relay.audit.Audit")
+        .collect::<Vec<_>>();
+    assert!(
+        asks.len() == 1 && asks[0]["traffic"]["count"] == 1,
+        "one asks edge from Audit counting 1: {topology}"
     );
 }

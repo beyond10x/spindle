@@ -477,7 +477,8 @@ impl Remote {
 
 impl Host {
     /// Admits the one component `component` of `ir` against `environment`, with what it needs
-    /// when it runs on its own, and opens its store as [`Host::new`] does.
+    /// when it runs on its own, and opens its store as [`Host::new`] does. It keeps how long that
+    /// admission took, its one entry of [`crate::Reader::admission_durations`].
     ///
     /// Its event bindings are carried over `tcp` links (see the module documentation): nothing
     /// is linked yet. [`Host::peers`] names the components its events lead to and
@@ -563,13 +564,18 @@ impl Host {
         decider: Option<Box<dyn Decider + Send>>,
         stores: Stores,
     ) -> Result<Self, HostError> {
+        // The component's admission is timed from before its requirements are derived to after
+        // they are matched, as a served run times each of its components
+        // (`story:component-process-observe`, D8).
+        let started = Instant::now();
         let requirements = spindle_capability::derive(&ir, Some(component)).ok_or_else(|| {
             HostError::Unsupported(format!("{} declares no component {component}", ir.system()))
         })?;
-        let placements = match spindle_capability::admit(&requirements, environment) {
-            Admission::Admitted { bindings } => {
-                Placements::from([(component.to_owned(), bindings)])
-            }
+        let (placements, took) = match spindle_capability::admit(&requirements, environment) {
+            Admission::Admitted { bindings } => (
+                Placements::from([(component.to_owned(), bindings)]),
+                started.elapsed(),
+            ),
             Admission::Refused { missing } => {
                 return Err(HostError::Refused(Refusal {
                     environment: environment.name.clone(),
@@ -587,7 +593,7 @@ impl Host {
                 decider,
                 retries: Retries::Retried,
                 stores,
-                durations: BTreeMap::new(),
+                durations: BTreeMap::from([(component.to_owned(), took)]),
             },
         )?;
         let expected = Router::from_shared(&host.ir)?

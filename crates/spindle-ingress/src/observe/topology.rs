@@ -22,8 +22,14 @@
 //! host's counters, a `carries` edge the envelopes its binding sent, and an `invokes` edge the
 //! envelopes its binding delivered or, for a periodic binding, the ticks its timer fired. A
 //! `contains` edge carries nothing. Reading it counts nothing.
+//!
+//! A host that runs part of the specification, one component of a split run, answers its own
+//! part (`story:component-process-observe`, D4): a domain owned by a component the host does not
+//! place is left out, with its commands, views, events and external causes; a binding is kept
+//! where the event it carries or the command it invokes is kept; and an edge with either end left
+//! out is left out. With every component placed, or none declared, nothing is left out.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ess_compiler::ir::{ResolvedCondition, ResolvedOutcome};
 use serde_json::{Map, Value, json};
@@ -115,6 +121,12 @@ pub(crate) fn topology(recorder: &Recorder, host: &Reader) -> Value {
     let counted = Counted::of(host);
     let emitted = host.emitted();
     let specification = ir.system().to_string();
+    let elsewhere = run_elsewhere(host);
+    let domains = ir
+        .domains()
+        .keys()
+        .filter(|domain| !elsewhere.contains(&domain.to_string()))
+        .collect::<Vec<_>>();
     let mut graph = Graph::default();
 
     graph.node(INGRESS, "ingress", INGRESS, None);
@@ -125,10 +137,10 @@ pub(crate) fn topology(recorder: &Recorder, host: &Reader) -> Value {
         &specification,
         Some(&specification),
     );
-    for domain in ir.domains().keys() {
+    for domain in &domains {
         graph.edge(&system, &format!("domain:{domain}"), "contains", None);
     }
-    for domain in ir.domains().keys() {
+    for domain in domains {
         let id = format!("domain:{domain}");
         graph.node(&id, "domain", &domain.to_string(), Some(&specification));
         let declared = ir
@@ -172,6 +184,9 @@ pub(crate) fn topology(recorder: &Recorder, host: &Reader) -> Value {
 
     for (name, command) in ir.commands() {
         let command_name = name.to_string();
+        if !graph.has(&format!("command:{name}")) {
+            continue;
+        }
         for outcome in command.outcomes.iter().filter(|outcome| external(outcome)) {
             graph.edge(
                 &format!("command:{name}"),
@@ -191,6 +206,9 @@ pub(crate) fn topology(recorder: &Recorder, host: &Reader) -> Value {
             }
         }
         for event in events {
+            if !graph.has(&format!("command:{name}")) || !graph.has(&format!("event:{event}")) {
+                continue;
+            }
             let count = emitted
                 .get(&(name.to_string(), event.clone()))
                 .copied()
@@ -204,7 +222,20 @@ pub(crate) fn topology(recorder: &Recorder, host: &Reader) -> Value {
         }
     }
 
-    for (name, binding) in ir.bindings() {
+    // A binding is kept where the event it carries or the command it invokes is; an edge to a
+    // node left out is left out with it.
+    let bindings = ir
+        .bindings()
+        .iter()
+        .filter(|(_, binding)| {
+            binding
+                .cause
+                .event()
+                .is_some_and(|event| graph.has(&format!("event:{event}")))
+                || graph.has(&format!("command:{}", binding.command))
+        })
+        .collect::<Vec<_>>();
+    for (name, binding) in bindings.iter().copied() {
         let id = format!("binding:{name}");
         graph.node(&id, "binding", &name.to_string(), Some(&specification));
         let carried = |carried| {
@@ -214,7 +245,11 @@ pub(crate) fn topology(recorder: &Recorder, host: &Reader) -> Value {
                 .copied()
                 .unwrap_or_default()
         };
-        if let Some(event) = binding.cause.event() {
+        if let Some(event) = binding
+            .cause
+            .event()
+            .filter(|event| graph.has(&format!("event:{event}")))
+        {
             graph.edge(
                 &format!("event:{event}"),
                 &id,
@@ -223,7 +258,10 @@ pub(crate) fn topology(recorder: &Recorder, host: &Reader) -> Value {
             );
         }
     }
-    for (name, binding) in ir.bindings() {
+    for (name, binding) in bindings {
+        if !graph.has(&format!("command:{}", binding.command)) {
+            continue;
+        }
         let invoked = if binding.cause.event().is_some() {
             counted
                 .carried
@@ -246,6 +284,7 @@ pub(crate) fn topology(recorder: &Recorder, host: &Reader) -> Value {
     }
 
     let mut routes = recorder.routes();
+    routes.retain(|route| graph.has(&route.node()));
     routes.sort_by_key(|route| graph.position(&route.node()));
     let mut routing = Graph::default();
     for route in &routes {
@@ -273,15 +312,39 @@ fn external(outcome: &ResolvedOutcome) -> bool {
     )
 }
 
-/// The nodes and edges, in the order they are added.
+/// The domains owned by a component the host does not place, which another process runs: none
+/// where every declared component is placed, or where none is declared.
+fn run_elsewhere(host: &Reader) -> BTreeSet<String> {
+    let placed = host.placements();
+    host.ir()
+        .components()
+        .values()
+        .filter(|component| !placed.contains_key(component.name.as_str()))
+        .flat_map(|component| {
+            component
+                .owns
+                .iter()
+                .map(|domain| domain.name().to_string())
+        })
+        .collect()
+}
+
+/// The nodes and edges, in the order they are added, and the id of each node.
 #[derive(Debug, Default)]
 struct Graph {
     nodes: Vec<Value>,
     edges: Vec<Value>,
+    ids: BTreeSet<String>,
 }
 
 impl Graph {
+    /// Whether the node `id` was added.
+    fn has(&self, id: &str) -> bool {
+        self.ids.contains(id)
+    }
+
     fn node(&mut self, id: &str, kind: &str, name: &str, specification: Option<&str>) {
+        self.ids.insert(id.to_owned());
         let mut node = Map::new();
         node.insert("id".to_owned(), json!(id));
         node.insert("kind".to_owned(), json!(kind));

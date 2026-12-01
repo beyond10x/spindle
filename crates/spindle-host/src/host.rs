@@ -521,7 +521,7 @@ struct Opening {
     retries: Retries,
     stores: Stores,
     /// How long each component's admission took, by component; empty where the opening timed
-    /// none ([`Reader::admission_durations`]).
+    /// none, and one entry where a component host timed its own ([`Reader::admission_durations`]).
     durations: BTreeMap<String, Duration>,
 }
 
@@ -968,7 +968,8 @@ pub struct Host {
     started: SystemTime,
     placements: Arc<Placements>,
     /// How long each component's admission took when the host opened, by component: kept by
-    /// [`Host::with_stores`] only ([`Reader::admission_durations`]).
+    /// [`Host::with_stores`] for each component, and by a component host
+    /// ([`Host::component`]) for its own ([`Reader::admission_durations`]).
     durations: Arc<BTreeMap<String, Duration>>,
     components: BTreeMap<String, Component>,
     receivers: Vec<Receiver>,

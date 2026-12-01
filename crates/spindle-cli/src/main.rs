@@ -288,6 +288,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
             state,
             trusted_caller_header,
             proxy_secret,
+            observe,
+            observe_requests,
+            observe_series,
             ..
         } if split.flags.component.is_some() => component::run(
             &component::Linking {
@@ -306,6 +309,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     trusted_caller_header.as_deref(),
                     proxy_secret.trusted_caller_secret.as_deref(),
                 )?,
+                observe: observe.then(|| component::Observing {
+                    capacity: usize::from(observe_requests),
+                    series: observe_series,
+                    listen: split.flags.observe_listen,
+                }),
             },
             ticks::starts_bindings(ticks::Mode::of(
                 true,
@@ -433,6 +441,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 settle_within: component::settle_within()?,
                 causes: component::Causes::Refused,
                 trusting: None,
+                observe: None,
             },
             target_score,
             match_id: &match_id,

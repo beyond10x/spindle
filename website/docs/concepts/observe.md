@@ -47,6 +47,23 @@ it; the route answers `GET` only.
 [`--observe-requests`](../reference/cli.md#run--observe-requests) sets how many request records it
 keeps, from 1 to 10000.
 
+Each process of a split run answers the same four routes for the component it runs:
+`b10x-spindle run --component <name> --observe`, with `--observe-requests` and `--observe-series`
+meaning what they mean on a served run. A component reached over the network answers them on its
+ingress, behind the ingress's guard: the token of the setting `ingress_token` and a `Host` of
+`127.0.0.1:<port>` or `localhost:<port>`, and the proxy's secret where the ingress trusts a front's
+caller. A component reached in process only has no ingress, so it answers them on
+[`--observe-listen <ADDR>`](../reference/cli.md#run--observe-listen), a loopback address guarded
+the same way, by the same setting; that listener routes no command and no view.
+
+Each family counts what this process ran: its own component's commands, bindings, stores and
+requests, and the external causes it answered. So `spindle_commands_total` summed over the
+processes of a split run is what one process reports after the same commands. The topology holds
+the domains the component owns, with their commands, views, events and external causes, and the
+bindings that carry one of its events or invoke one of its commands; no node of another
+component's domain. A scrape waits until every link is up, and is answered on the thread that runs
+the component's commands, so it waits behind a command or an external call.
+
 A scrape writes a series only once something was counted in it, and keeps writing it after that.
 So a model of hundreds of commands that has run none writes two series, `spindle_resets_total`
 and `spindle_metrics_series_mode`, and one `spindle_admission_duration_seconds` series per
@@ -69,7 +86,7 @@ component:
 | `spindle_bound_refusals_total` | the first refused bound command a request record listed with that binding, command and refusal |
 | `spindle_metrics_scrape_duration_seconds` | the second scrape; it reports how long the scrape before it took |
 | `spindle_resets_total`, `spindle_metrics_series_mode` | the first scrape |
-| `spindle_admission_duration_seconds` | the first scrape, one gauge per component admitted, labelled `component`: how long that component's admission took when the run started, in whole microseconds rounded up. It does not move after the start |
+| `spindle_admission_duration_seconds` | the first scrape, one gauge per component admitted, labelled `component`: how long that component's admission took when the run started, in whole microseconds rounded up; a component process (`run --component`) writes one, its own component's. It does not move after the start |
 | `spindle_seed_commands_total` | the first scrape of a run given a [seed](environment-and-admission.md#a-seed-submitted-at-start), each of `sent`, `applied`, `already_there` and `refused`; a run without one never writes it |
 
 `spindle_http_request_duration_seconds` is labelled by `method` and `route`, the route template,

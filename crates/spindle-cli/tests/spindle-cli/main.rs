@@ -82,6 +82,7 @@ mod caller_token;
 mod clock_and_mint;
 mod cloudspec_environment;
 mod cloudspec_events;
+mod component_observe;
 mod concurrent_reads;
 mod conform;
 mod console;
