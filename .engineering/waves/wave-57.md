@@ -1,6 +1,6 @@
 # Wave 57
 
-**In progress.** Planned by the coordinator on 2026-12-01. U1 is the next story of
+**Delivered.** Planned by the coordinator on 2026-12-01. U1 is the next story of
 `epic:runtime-observability-depth` now that `epic:split-run` is delivered: every component
 process of a split run answers `/__spindle/metrics`, `/__spindle/metrics/families`,
 `/__spindle/requests` and `/__spindle/topology` for its own component, on its ingress or on an
