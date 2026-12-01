@@ -289,7 +289,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
     "contract_digest": "slice-sha256/2:f1726765c5280a9972e5a3c47bda76c13fa7b55d1b1fc35773ea0f93fe91986b",
-    "source_digest": "bee077d4730a5cdbb869186d06a543bd665e452c804ccfed462ce59b7e15ab23",
+    "source_digest": "acfa84ec78456f77ac891e517e930151823745c5c6220eb2cf042860b1090e8a",
     "specification_version": "v1",
     "system": "spindle"
   }

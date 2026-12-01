@@ -186,6 +186,14 @@ source, events emitted, envelopes sent, commands invoked.
 
 `POST /api/reset` empties the stores and keeps every count and the request log.
 
+With `--observe-traces` as well, each request the log records keeps one span tree, a
+`spindle-trace/1`, and its record names it as `trace_id`. `GET /__spindle/traces/{trace_id}`
+answers it while the record is in the ring. Its root is the request, from its head read to its
+answer. Under it are the command the request ran, each store read and append, view read and
+external cause, and each event binding the run delivered in this process, with one command span
+per attempt. A trace keeps its first 256 spans and counts the rest in `dropped_spans`. Without the
+flag no record carries `trace_id` and the route answers `404`; `run --component` refuses it.
+
 `GET /__spindle/ui` answers a panel of them: one HTML page with its script and style inline. Any
 page may frame it, and it reads `./requests` and `./topology` beside itself. It draws the topology
 top-down as SVG. The page is `ui/dist-panel/panel.html`, built by `pnpm build:panel` and embedded.

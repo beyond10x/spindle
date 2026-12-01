@@ -312,7 +312,7 @@ counters under the board before any of the transport exists.
 - Sample period: 1 s fits rally (one tick per second). A busy service may want 250 ms. Traces
   per request are in scope and opt-in, in this order: the nouns (`story:trace-nouns-specified`,
   § 10), one span tree per request with its trace id in the request log
-  (`story:request-span-tree`), export over OTLP (`story:otlp-trace-export`), and a trace that
+  (`story:request-span-tree`, done: `run --observe --observe-traces`, § 10), export over OTLP (`story:otlp-trace-export`), and a trace that
   follows an event from one component process to another (`story:trace-crosses-processes`).
 - Whether `spindle.observe` is the right home for the API nouns or whether they belong in
   `spindle.placement` as views. Answered for the nouns of § 10: they live in `spindle.observe`.
@@ -343,6 +343,7 @@ host times its own admission. The front's reserved routes stay out.
 | `GET /__spindle/metrics/families` | every family `GET /__spindle/metrics` exposes, in its order, the same in both series modes; the query is ignored | JSON | `MetricFamilies` |
 | `GET /__spindle/ui` | the observe panel: one HTML page, script and style inline, framable by any page; its `Content-Security-Policy` allows inline script and style and `connect-src 'self'` only; it reads `./requests` beside itself; `503` from a binary built without `ui/dist-panel/panel.html` | `text/html` | none: it renders `RequestLog` |
 | `GET /__spindle/topology` | the graph of the served specifications, with live numbers per edge | `spindle-topology/1` | `Topology` (`TopologyNode`, `NodeKind`, `TopologyEdge`, `EdgeKind`, `EdgeTraffic`, `StatusCount`, `SourceCount`) |
+| `GET /__spindle/traces/{trace_id}` | with `--observe-traces`, the span tree of the request whose record names `trace_id`, while the record is in the ring; `404` for any other id, and for every id and method without the flag | `spindle-trace/1` | `Trace` (`Span`, `SpanLevel`, `SpanResult`, `StoreAccess`, `TraceId`, `SpanId`) |
 
 - **The class follows who answered, not the status.** A declared outcome of a command, or a
   view's rows, is `served`, whatever status the binding gives it: `410 already-done`, and also a
@@ -492,10 +493,10 @@ host times its own admission. The front's reserved routes stay out.
 - **Formats are enforced.** `format` is a one-value enum in each answer (`spindle-requests/1`,
   `spindle-topology/1`), so the schema refuses any other; a status class is one of `2xx`, `3xx`,
   `4xx`, `5xx`; a request log's `capacity` is 1 to 10 000.
-- **A trace is specified, not served yet** (`story:trace-nouns-specified`).
-  `spindle.observe.Trace`, format `spindle-trace/1`, is the answer `GET
-  /__spindle/traces/{trace_id}` will give once `story:request-span-tree` adds the route and the
-  flag that turns tracing on: a `trace_id` and the spans as a flat list, each naming its parent by
+- **A trace is kept per request, on request** (`story:trace-nouns-specified`,
+  `story:request-span-tree`). `spindle.observe.Trace`, format `spindle-trace/1`, is the answer of
+  `GET /__spindle/traces/{trace_id}` on a run given `--observe --observe-traces`: a `trace_id` and
+  the spans as a flat list, each naming its parent by
   id, ordered by `start_us`, parent before child where two start together; a process that holds
   part of a trace answers that part with no change of type. Ids are W3C Trace Context's,
   `TraceId` 32 and `SpanId` 16 lowercase hexadecimal digits, not all 0, so an OTLP exporter and a
@@ -509,6 +510,35 @@ host times its own admission. The front's reserved routes stay out.
   event is delivered after the command that published it committed. `RequestRecord.trace_id` is
   optional and the request log stays `spindle-requests/1`: a run that does not trace writes the
   same records as before.
+
+  How a served run builds one (`story:request-span-tree`, D1 to D8):
+
+  - Every request the ring records has a trace, kept as long as its record: `--observe-requests`
+    bounds the traces too. A console request and an unrouted one are their ingress span alone.
+    A trace keeps its first 256 spans, the ingress span among them; a parent opens before its
+    children, so the spans kept form one tree, and `dropped_spans` counts the rest.
+  - The ingress span is the record's own measurement: `start_us` is its `at` in whole
+    microseconds, `duration_us` its `duration_us`. Every other span is timed on the monotonic
+    clock from the instant the listener read the head, `start_us = at_us + floor(start - head)`,
+    and nests as its instants do.
+  - The thread that answers the request collects its spans (`spindle_telemetry::spans`): the
+    host's thread for a command, a reset or a host-side read, the read thread for a view read
+    beside it. A thread no request armed pays one thread-local read per sample and allocates
+    nothing.
+  - The host opens the `command` span around its whole call of the kernel, the interval of the
+    `spindle_command_duration_seconds` sample, store time included, and the `binding` span of
+    each envelope it delivers in the process, from the flush that sent it to its command having
+    run, under the command span that staged it, holding one command span per attempt. The
+    counters hand over each store and view sample that landed a histogram sample, the run's
+    decider each external answer, each under the innermost span open; a store call with no
+    command open, as a reset's scans, makes none.
+  - Each arming of a thread takes the next value of one process-wide counter. An envelope a
+    request left in flight (the host stops settling at the first delivery that fails in it) and
+    a later request delivers opens no span there, nor does anything it runs: its parent belongs
+    to another arming.
+  - The trace id is the 32 hexadecimal digits of a version 4 UUID; span ids are a random base
+    per trace plus each span's index. Tracing is refused with `--component` until an envelope
+    carries trace context (`story:trace-crosses-processes`).
 
 The nouns are projected and checked as the deploy API's are (§ 5): `OBSERVE_ROOTS` in
 `Taskfile.yml` names `RequestLog`, `MetricFamilies` and `Topology`, `task generate:observe`

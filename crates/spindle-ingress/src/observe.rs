@@ -31,6 +31,7 @@ use ess_gen::http::NOT_GRANTED;
 use serde_json::{Map, Value, json};
 use spindle_host::{Cause, Failed, RefusedCommand};
 use spindle_telemetry::DURATION_BOUNDS_US;
+use spindle_telemetry::spans::Taken;
 
 use crate::answer::{Answer, NO_INPUT_FIELD};
 use crate::router::Response;
@@ -38,6 +39,8 @@ use crate::surface::NO_FIELD_NAMED;
 
 pub(crate) mod metrics;
 pub(crate) mod topology;
+#[cfg(feature = "listener")]
+pub(crate) mod traces;
 
 /// The first path segment every route of spindle's own is under, and no specification route is.
 pub const RESERVED_SEGMENT: &str = "__spindle";
@@ -120,6 +123,10 @@ pub enum Reserved {
     Ui,
     /// `/__spindle/topology`: the topology, a `spindle.observe.Topology` ([`topology`]).
     Topology,
+    /// `/__spindle/traces/{trace_id}`: the trace of a request the request log still holds, a
+    /// `spindle.observe.Trace`, on a recorder that traces ([`crate::Surface::tracing`]); `404`
+    /// on one that does not, whatever the method.
+    Trace,
     /// Any other path under the prefix: `404`.
     Other,
 }
@@ -148,6 +155,7 @@ impl Reserved {
             ["metrics"] => Self::Metrics,
             ["metrics", "families"] => Self::Families,
             ["topology"] => Self::Topology,
+            ["traces", _] => Self::Trace,
             ["seed"] => Self::Seed,
             ["ready"] => Self::Ready,
             ["live"] => Self::Live,
@@ -478,6 +486,9 @@ pub(crate) struct Answered {
     pub(crate) externals: Vec<ExternalAnswer>,
     pub(crate) unmet: Vec<UnmetInput>,
     pub(crate) refused_bound: Vec<RefusedBound>,
+    /// The spans the thread that answered it collected, where the recorder traces
+    /// ([`spindle_telemetry::spans`]).
+    pub(crate) spans: Option<Taken>,
 }
 
 impl Answered {
@@ -490,6 +501,7 @@ impl Answered {
             externals: Vec::new(),
             unmet: Vec::new(),
             refused_bound: Vec::new(),
+            spans: None,
         }
     }
 
@@ -502,6 +514,7 @@ impl Answered {
             externals: Vec::new(),
             unmet: Vec::new(),
             refused_bound: Vec::new(),
+            spans: None,
         }
     }
 
@@ -577,6 +590,8 @@ struct Record {
     externals: Vec<ExternalAnswer>,
     unmet: Vec<UnmetInput>,
     refused_bound: Vec<RefusedBound>,
+    /// The id of its trace, kept as long as the record, where the recorder traces.
+    trace_id: Option<String>,
 }
 
 impl Record {
@@ -628,6 +643,9 @@ impl Record {
             "refused_bound".to_owned(),
             Value::Array(self.refused_bound.iter().map(RefusedBound::json).collect()),
         );
+        if let Some(trace_id) = &self.trace_id {
+            record.insert("trace_id".to_owned(), json!(trace_id));
+        }
         Value::Object(record)
     }
 }
@@ -671,6 +689,10 @@ struct Ring {
     /// How a scrape writes the labels whose values come from the specification; the counts
     /// above keep every label, as the topology reads them.
     series: metrics::SeriesMode,
+    /// The trace of each record the ring holds, by its id, where the run traces
+    /// ([`Recorder::tracing`]); `None` where it does not.
+    #[cfg(feature = "listener")]
+    tracing: Option<traces::Tracing>,
 }
 
 /// The labels a request is counted by: method, route template, operation, kind, class and status
@@ -750,7 +772,55 @@ impl Recorder {
             answers: Vec::new(),
             routes: Vec::new(),
             series: metrics::SeriesMode::PerCommand,
+            #[cfg(feature = "listener")]
+            tracing: None,
         })))
+    }
+
+    /// This recorder keeping, for each request it records, the request's trace, read with the
+    /// model `ir`: its spans, collected on the thread that answered it, under the record as its
+    /// root, kept as long as the record (`story:request-span-tree`).
+    #[cfg(feature = "listener")]
+    #[must_use]
+    pub(crate) fn tracing(self, ir: &ess_compiler::EssIr) -> Self {
+        self.ring(|ring| {
+            ring.tracing = Some(traces::Tracing {
+                model: traces::Model::of(ir),
+                traces: BTreeMap::new(),
+            });
+        });
+        self
+    }
+
+    /// Whether it keeps each request's trace ([`Recorder::tracing`]): whether a thread answering
+    /// a request collects its spans.
+    pub(crate) fn traces(&self) -> bool {
+        #[cfg(feature = "listener")]
+        {
+            self.ring(|ring| ring.tracing.is_some())
+        }
+        #[cfg(not(feature = "listener"))]
+        {
+            false
+        }
+    }
+
+    /// The trace `trace_id` names, while its record is in the ring; `None` otherwise, and on a
+    /// recorder that does not trace.
+    pub(crate) fn trace(&self, trace_id: &str) -> Option<Value> {
+        #[cfg(feature = "listener")]
+        {
+            self.ring(|ring| {
+                ring.tracing
+                    .as_ref()
+                    .and_then(|tracing| tracing.traces.get(trace_id).cloned())
+            })
+        }
+        #[cfg(not(feature = "listener"))]
+        {
+            let _ = trace_id;
+            None
+        }
     }
 
     /// This recorder written by a scrape as `series` says ([`metrics::SeriesMode`]); what it
@@ -804,17 +874,25 @@ impl Recorder {
     /// answered with `response` after `duration`, for what `note` says. Its class is read from
     /// the answer ([`Class::of`]); its reason is the answer's `refused` text with every value in
     /// it elided and cut to [`REASON_MOST`] bytes ([`reason`]), for every class but
-    /// [`Class::Served`]. The oldest record is dropped beyond the capacity; the request stays
-    /// counted by its labels and its duration by its [`Timing`].
+    /// [`Class::Served`]. The oldest record is dropped beyond the capacity, its trace with it; the
+    /// request stays counted by its labels and its duration by its [`Timing`].
+    ///
+    /// Where the recorder traces ([`Recorder::tracing`]), the record names its trace, the spans
+    /// `note` carries under the record as their root, timed from `head`, the instant the head was
+    /// read on the monotonic clock ([`traces`]).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn record(
         &self,
         at: SystemTime,
+        head: spindle_telemetry::Instant,
         duration: Duration,
         method: &str,
         target: Target<'_>,
         response: &Response,
         note: Note,
     ) {
+        #[cfg(not(feature = "listener"))]
+        let _ = head;
         let Target { path, query } = target;
         let kept = kept_path(path, note.route.as_deref());
         let query = (note.kind == Some("console") && !query.is_empty())
@@ -859,6 +937,28 @@ impl Recorder {
             for refused in &note.answered.refused_bound {
                 *ring.refusals.entry(refused.series()).or_default() += 1;
             }
+            #[cfg(feature = "listener")]
+            let trace_id = ring.tracing.as_mut().map(|tracing| {
+                let root = traces::Root {
+                    at,
+                    head,
+                    duration,
+                    kind: note.kind,
+                    name: note.operation.as_deref().filter(|_| note.domain.is_some()),
+                    domain: note.domain.as_deref(),
+                    result: match class {
+                        Class::Served => "ok",
+                        Class::Refused | Class::NotGranted | Class::Unrouted => "refused",
+                        Class::NotServed | Class::Failed => "failed",
+                    },
+                };
+                let (trace_id, trace) =
+                    traces::trace(&tracing.model, &root, note.answered.spans.as_ref());
+                tracing.traces.insert(trace_id.clone(), trace);
+                trace_id
+            });
+            #[cfg(not(feature = "listener"))]
+            let trace_id = None;
             let record = Record {
                 sequence: ring.recorded,
                 at,
@@ -879,11 +979,19 @@ impl Recorder {
                 externals: note.answered.externals,
                 unmet: note.answered.unmet,
                 refused_bound: note.answered.refused_bound,
+                trace_id,
             };
             ring.recorded += 1;
             ring.totals[class.index()] += 1;
-            if ring.records.len() == ring.capacity {
-                ring.records.pop_back();
+            if ring.records.len() == ring.capacity
+                && let Some(dropped) = ring.records.pop_back()
+            {
+                #[cfg(feature = "listener")]
+                if let (Some(tracing), Some(trace_id)) = (ring.tracing.as_mut(), dropped.trace_id) {
+                    tracing.traces.remove(&trace_id);
+                }
+                #[cfg(not(feature = "listener"))]
+                let _ = dropped;
             }
             ring.records.push_front(record);
         });
@@ -1378,7 +1486,9 @@ fn starts_word(kept: &str) -> bool {
 /// `GET /__spindle/ui` answers the panel's page `panel`, `503` naming it without one;
 /// `GET /__spindle/metrics` and `GET /__spindle/topology` read the host's counters and kept rows,
 /// beside its thread through its reader ([`read_hosted`]) or on it ([`hosted`]), so they answer
-/// `None` here, and any other method `405`.
+/// `None` here, and any other method `405`; on a recorder that traces,
+/// `GET /__spindle/traces/{trace_id}` answers the trace of a record the ring holds, `404` for an
+/// id it does not, and any other method `405`, and on one that does not, every method `404`.
 /// Every other reserved path answers `404`. A query pair other than a known `class` is refused
 /// `400`.
 ///
@@ -1449,6 +1559,21 @@ pub(crate) fn reserved(
         },
         Reserved::Metrics | Reserved::Topology => return None,
         Reserved::Ui => self::panel(panel, method, path).unwrap_or_else(not_found),
+        // Only a run that traces answers the route; one that does not answers it as any other
+        // path under the prefix, whatever the method.
+        Reserved::Trace if !recorder.traces() => not_found(),
+        Reserved::Trace if method != "GET" => only_get(),
+        Reserved::Trace => match path.rsplit('/').next().and_then(|id| recorder.trace(id)) {
+            Some(trace) => Response {
+                status: 200,
+                allow: None,
+                panel: false,
+                metrics: false,
+                headers: Vec::new(),
+                body: trace.to_string(),
+            },
+            None => not_found(),
+        },
         Reserved::Requests
         | Reserved::Seed
         | Reserved::Ready
@@ -1704,6 +1829,7 @@ mod tests {
         for status in [404, 405, 404] {
             recorder.record(
                 UNIX_EPOCH,
+                spindle_telemetry::Instant::now(),
                 Duration::from_micros(7),
                 "GET",
                 Target {
@@ -1977,6 +2103,7 @@ mod tests {
         let recorder = Recorder::new(4);
         recorder.record(
             UNIX_EPOCH,
+            spindle_telemetry::Instant::now(),
             Duration::from_micros(7),
             "POST",
             Target {

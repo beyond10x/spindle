@@ -484,7 +484,8 @@ pub enum Command {
         /// `--tls-key`, `--tls-client-ca`, `--fixed-actor`, `--fixed-caller`,
         /// `--trusted-caller-header`, `--trusted-caller-secret`, `--trusted-caller-secret-header`,
         /// `--caller-token`, `--observe`,
-        /// `--observe-requests`, `--observe-series`, `--seed`, `--drain` or `--log-format json`),
+        /// `--observe-requests`, `--observe-series`, `--observe-traces`, `--seed`, `--drain` or
+        /// `--log-format json`),
         /// exits 2 before anything is loaded. Where no component requires `ingress.network`, `run`
         /// reads stdin with or without it.
         #[arg(
@@ -506,6 +507,7 @@ pub enum Command {
                 "observe",
                 "observe_requests",
                 "observe_series",
+                "observe_traces",
                 "seed",
                 "drain",
             ]
@@ -707,6 +709,19 @@ pub enum Command {
             conflicts_with = "scenario"
         )]
         observe_series: SeriesMode,
+        /// Keep one span tree per request `--observe` records, a `spindle-trace/1`
+        /// (`spindle.observe.Trace`): its root the request, from its head read to its answer,
+        /// and under it each command the request ran, each store read and append, view read,
+        /// external cause and event binding delivery in this process, each timed on the
+        /// monotonic clock. Each record names its `trace_id`, and
+        /// `GET /__spindle/traces/{trace_id}` answers the trace while the record is in the ring,
+        /// `404` once `--observe-requests` dropped it, any other method `405`. A trace keeps its
+        /// first 256 spans and names how many it dropped in `dropped_spans`. Without it no span is
+        /// collected, no record carries `trace_id`, and the route answers `404`. Only where `run`
+        /// serves HTTP with `--observe`, else exits 2 before anything is loaded; not with
+        /// `--component`.
+        #[arg(long, requires = "observe", conflicts_with = "scenario")]
+        observe_traces: bool,
         /// A seed file to submit at every start: one JSON array of entries `{"command", "input",
         /// "actor", "caller", "request_id"}`, in place of the environment document's `[seed]
         /// file`. It is read and checked before listening: a file that does not parse, or an
@@ -1368,7 +1383,8 @@ pub struct RunComponent {
     /// served run reads but `--console`, `--trusted-caller-header`, `--trusted-caller-secret`,
     /// `--observe`, `--observe-requests` and `--observe-series`, exits 2 before anything is
     /// loaded, `--trusted-caller-secret-header` among them, since a front sends its secret in
-    /// `Spindle-Proxy-Secret` only; `--decisions` and `--answer-default` answer its external
+    /// `Spindle-Proxy-Secret` only, and `--observe-traces`, since a component process sees its
+    /// deliveries outside any request; `--decisions` and `--answer-default` answer its external
     /// causes as they answer a served run's, `--state` keeps its state across runs,
     /// `--trusted-caller-header` and `--trusted-caller-secret` have its ingress trust the caller a
     /// front sends it, and `--observe`, `--observe-requests` and `--observe-series` have it answer
@@ -1398,6 +1414,7 @@ pub struct RunComponent {
             "max_head_bytes",
             "request_timeout",
             "log_format",
+            "observe_traces",
         ]
     )]
     pub component: Option<String>,
@@ -1432,8 +1449,8 @@ pub struct RunComponent {
     /// forward each request to the process of the component whose surface carries it (see
     /// above). Given with `--component`, `--state`, `--scenario`, `--stdin`, `--seed`,
     /// `--decisions`, `--answer-default`, `--clock`, `--mint-seed`, `--drop-retries`, `--http`,
-    /// `--observe`, `--observe-requests` or `--observe-series`, each of which needs a host in
-    /// this process, exits 2 before anything is loaded.
+    /// `--observe`, `--observe-requests`, `--observe-series` or `--observe-traces`, each of which
+    /// needs a host in this process, exits 2 before anything is loaded.
     #[arg(
         long,
         conflicts_with_all = [
@@ -1451,6 +1468,7 @@ pub struct RunComponent {
             "observe",
             "observe_requests",
             "observe_series",
+            "observe_traces",
         ]
     )]
     pub front: bool,

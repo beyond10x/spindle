@@ -370,17 +370,25 @@ impl Telemetry for Counters {
             // every entity the IR declares, and an entity no component owns is kept in the store
             // of the component that writes it. Such a call has no histogram; its time is store
             // time all the same, and it is no bug, so it is not counted uncatalogued.
+            // A sample that landed is one span of the request the thread answers, where it is
+            // armed ([`crate::spans`]).
             Record::Stored {
-                name, op, elapsed, ..
+                name,
+                op,
+                started,
+                elapsed,
             } => {
                 self.store_time(elapsed);
-                let _ = self.observe(
+                let landed = self.observe(
                     self.index
                         .stored
                         .get(name)
                         .and_then(|positions| positions[op.index()]),
                     elapsed,
                 );
+                if landed {
+                    crate::spans::stored(op, name, &self.catalogue.component, started, elapsed);
+                }
                 true
             }
             Record::StoreTime { elapsed, .. } => {
@@ -402,14 +410,22 @@ impl Telemetry for Counters {
                 view,
                 read,
                 rows,
+                started,
                 elapsed,
-                ..
             } => match self.index.views.get(view) {
                 None => false,
                 Some(index) => {
                     let counted = self.add(index.reads[read.index()], 1);
                     if counted {
-                        let _ = self.observe(index.duration, elapsed);
+                        if self.observe(index.duration, elapsed) {
+                            crate::spans::viewed(
+                                view,
+                                &self.catalogue.component,
+                                read,
+                                started,
+                                elapsed,
+                            );
+                        }
                         if read == ViewRead::Answered {
                             let _ = self.add(index.rows, rows);
                         }

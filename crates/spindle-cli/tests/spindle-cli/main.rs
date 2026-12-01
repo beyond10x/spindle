@@ -125,6 +125,7 @@ mod processes;
 mod rally_page;
 mod rejected_line;
 mod replay;
+mod request_spans;
 mod response_source;
 mod responses;
 mod route_precedence;

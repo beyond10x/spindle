@@ -188,6 +188,32 @@ landed. `spindle_bound_refusals_total{binding, command, refusal}`
 counts the entries, `refusal` being the outcome or the kind. A command a timer fired, and one
 refused in another process of a run split over processes, is in no record.
 
+### A request's trace
+
+With `--observe-traces` beside `--observe`, every request the log records keeps one span tree, a
+`spindle.observe.Trace` in the format `spindle-trace/1`. Its record names it as `trace_id`, 32
+hexadecimal digits, and `GET /__spindle/traces/<trace_id>` answers it while the record is in the
+ring. Once `--observe-requests` drops the record, the route answers `404`. Any method but `GET`
+answers `405`.
+
+| Span | One per | Under |
+|---|---|---|
+| `ingress` | request: the record's own `at` and `duration_us` | nothing: the root |
+| `command` | command the host ran for the request, from its call of the kernel to its return, store time included: the interval of the `spindle_command_duration_seconds` sample | the root, or the binding that invoked it |
+| `store` | load, scan or write that landed a `spindle_store_read_duration_seconds` or `spindle_store_append_duration_seconds` sample | its command |
+| `view` | view read of a view request | the root |
+| `binding` | envelope delivered in this process, from the flush that sent it to its command having run, holding one command span per attempt | the command whose run sent it |
+| `external` | external cause a command asked, with `source` | its command |
+
+Every span is timed on the monotonic clock from the instant the request's head was read, so a
+span lies within its parent. A binding span starts once its parent ended, as an event is delivered
+after the command that published it committed. A console request, a reset among them, and an
+unrouted one are their ingress span alone. A trace keeps its first 256 spans, its root among them,
+and `dropped_spans` counts the rest. A thread that answers no traced request collects nothing.
+
+Without the flag no span is collected, no record carries `trace_id`, and the route answers `404`.
+`run --component` and `run --front` refuse the flag.
+
 ## A served run's seed, readiness and liveness
 
 Every served `run` answers three routes of its own, and two aliases of them, with or without

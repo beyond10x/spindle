@@ -6,7 +6,7 @@ summary: >-
   each component, and the samples each instance sends; and what a served run answers under its
   reserved prefix `/__spindle/` when it observes its ingress: the requests it answered, how each
   was classed, the metric families it exposes, and the topology of what it serves with live
-  numbers per edge; and the trace of one request, its spans, specified before a run writes one.
+  numbers per edge; and, where the run traces, the trace of one request, its spans.
   Every noun here is an answer, read only; no command changes it.
 
 naming:
@@ -504,9 +504,10 @@ types:
       - name: trace_id
         type: Optional<spindle.observe.TraceId>
         summary: >-
-          The trace of the request, `spindle.observe.Trace`, written only by a run that traces;
-          absent from every record a run without tracing writes, which is every run until a flag
-          turns tracing on.
+          The trace of the request, `spindle.observe.Trace`, written only by a run that traces
+          (`run --observe --observe-traces`) and answered at `GET /__spindle/traces/{trace_id}`
+          while this record is in the ring; absent from every record a run without tracing
+          writes.
     invariants:
       - sequence >= 0
       - status >= 100
@@ -701,12 +702,13 @@ types:
     kind: struct
     naming:
       summary: >-
-        The trace of one request, the answer `GET /__spindle/traces/{trace_id}` will give once a
-        run traces (`story:request-span-tree`): its spans as a flat list, each naming its parent
-        by id, ordered by `start_us` and, where two start together, parent before child. In the
-        process that answered the request exactly one span, the ingress span, has no parent and
-        every span lies within it. A process that holds only part of a trace answers that part,
-        whose root is a `binding` span whose parent another process holds.
+        The trace of one request, the answer of `GET /__spindle/traces/{trace_id}` on a run that
+        traces (`run --observe --observe-traces`, `story:request-span-tree`): its spans as a flat
+        list, each naming its parent by id, ordered by `start_us` and, where two start together,
+        parent before child. In the process that answered the request exactly one span, the
+        ingress span, has no parent and every span lies within it. A process that holds only
+        part of a trace answers that part, whose root is a `binding` span whose parent another
+        process holds.
     fields:
       - name: format
         type: spindle.observe.TraceFormat
@@ -714,6 +716,15 @@ types:
         type: spindle.observe.TraceId
       - name: spans
         type: List<spindle.observe.Span>
+      - name: dropped_spans
+        type: Optional<Integer>
+        summary: >-
+          How many spans the trace did not keep: a trace keeps its first 256 spans, the ingress
+          span among them, each parent opened before its children, so the spans kept still form
+          one tree; each span opened past them, and each opened under one not kept, is counted
+          here. Absent where every span was kept.
+    invariants:
+      - dropped_spans >= 1
 
   - name: spindle.observe.MetricKind
     kind: enum
