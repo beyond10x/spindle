@@ -936,6 +936,22 @@
       "x-ess-kind": "enum",
       "x-ess-name": "spindle.observe.MetricLabel"
     },
+    "spindle.observe.MetricLabelKind": {
+      "description": "The values of the `kind` label of `spindle.observe.MetricLabel`: what its `name` names. `console`: a request to the console, which names nothing of the model; the `kind` label of `spindle_http_requests_total` and of `spindle_http_request_duration_seconds` writes it beside `command` and `view`.",
+      "enum": [
+        "entity",
+        "command",
+        "view",
+        "event",
+        "external",
+        "binding",
+        "console"
+      ],
+      "title": "MetricLabelKind",
+      "type": "string",
+      "x-ess-kind": "enum",
+      "x-ess-name": "spindle.observe.MetricLabelKind"
+    },
     "spindle.observe.MetricLevel": {
       "description": "Where in a served run a metric family measures. `ingress`: the listener and its router, and the observe routes. `admission`: what the ingress decides before the model runs, and the admission of each component against the environment when the run starts. `command`: the kernel executing a command. `store`: a component's store and the rows and events it holds. `view`: a view read. `binding`: an event binding and the commands it invokes. `external`: an external cause a command asks about. `timer`: a periodic binding. `queue`: a queue an envelope waits in. `deployment`: the placed components of a run.",
       "enum": [
@@ -1347,6 +1363,10 @@
           "minimum": 100,
           "type": "integer"
         },
+        "trace_id": {
+          "$ref": "#/$defs/spindle.observe.TraceId",
+          "description": "The trace of the request, `spindle.observe.Trace`, written only by a run that traces; absent from every record a run without tracing writes, which is every run until a flag turns tracing on."
+        },
         "unmet": {
           "description": "Every event binding whose input was unmet while the request was answered, in the order the runtime reported them: bindings of the events the routed command published and of the events every command an event binding invoked on the way published. Empty when every binding's input was met. The list is complete when everything the request led to has run, and when it stopped because bindings kept triggering each other. When the routed command was kept and carrying its events on then failed, because the link to another component failed, a component's state could not be read or written, or another component stopped answering, the bindings found unmet before that failure are not listed.",
           "items": {
@@ -1690,6 +1710,111 @@
       "x-ess-kind": "struct",
       "x-ess-name": "spindle.observe.SourceCount"
     },
+    "spindle.observe.Span": {
+      "additionalProperties": false,
+      "description": "One step of a trace: one observation at its level, named with the label vocabulary of `spindle.observe.MetricLabel` and the values the duration family at its level gives its series. Its parent is the span that caused it: a `command` span's the ingress span or the `binding` span that invoked it; a `store` and an `external` span's its command; a `binding` span's the command span whose event it carries; a `view` span's the ingress span. A span lies within its parent, but a `binding` span, which starts no earlier than its parent and may end after it, because an event is delivered after the command that published it committed. No span holds an entity identity, an actor, a path value, an input or a payload.",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/spindle.observe.StoreAccess",
+          "description": "Present exactly at `store`."
+        },
+        "component": {
+          "description": "The component the step ran in, which owns that domain; of a binding, the receiving one.",
+          "type": "string"
+        },
+        "domain": {
+          "description": "The domain of what `name` names; of a binding, the invoked command's.",
+          "type": "string"
+        },
+        "duration_us": {
+          "description": "How long the step took, in microseconds.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "$ref": "#/$defs/spindle.observe.MetricLabelKind",
+          "description": "What `name` names: at `ingress` `command`, `view` or `console`, or absent for an unrouted request; at `command` `command`; at `store` `entity` or `event`; at `view` `view`; at `binding` `binding`; at `external` `external`."
+        },
+        "level": {
+          "$ref": "#/$defs/spindle.observe.SpanLevel"
+        },
+        "name": {
+          "description": "The qualified name of the entity, event, command or view, the binding by its id, the external cause as `<command>/<outcome>`; absent for a console request and an unrouted one.",
+          "type": "string"
+        },
+        "parent_span_id": {
+          "$ref": "#/$defs/spindle.observe.SpanId",
+          "description": "The span that caused this one; absent only for the root, the ingress span."
+        },
+        "result": {
+          "$ref": "#/$defs/spindle.observe.SpanResult"
+        },
+        "source": {
+          "$ref": "#/$defs/spindle.observe.AnswerSource",
+          "description": "What answered the external cause; present exactly at `external`."
+        },
+        "span_id": {
+          "$ref": "#/$defs/spindle.observe.SpanId"
+        },
+        "start_us": {
+          "description": "When the step started, in microseconds since the Unix epoch, the host clock's civil time.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "span_id",
+        "level",
+        "start_us",
+        "duration_us",
+        "result"
+      ],
+      "title": "Span",
+      "type": "object",
+      "x-ess-invariants": [
+        "start_us >= 0",
+        "duration_us >= 0"
+      ],
+      "x-ess-kind": "struct",
+      "x-ess-name": "spindle.observe.Span"
+    },
+    "spindle.observe.SpanId": {
+      "description": "A span's id in the W3C Trace Context form: 16 lowercase hexadecimal digits, not all 0. The schema holds the length; the digits and the rule against all 0 are held as `TraceId`'s are.",
+      "title": "SpanId",
+      "type": "string",
+      "x-ess-invariants": [
+        "value.utf8_bytes == 16"
+      ],
+      "x-ess-kind": "newtype",
+      "x-ess-name": "spindle.observe.SpanId"
+    },
+    "spindle.observe.SpanLevel": {
+      "description": "The level a span times, each word a `spindle.observe.MetricLevel` with a `histogram` family in `seconds`: a span is one observation at the level whose duration family times it, so a family's percentile and the spans at its level are read by the same word. `ingress`: a request, from its head read to its answer. `command`: the kernel executing a command. `store`: one read or one append of a component's store. `view`: a view read. `binding`: an event binding delivering an event to the command it invokes. `external`: an external cause a command asks about.",
+      "enum": [
+        "ingress",
+        "command",
+        "store",
+        "view",
+        "binding",
+        "external"
+      ],
+      "title": "SpanLevel",
+      "type": "string",
+      "x-ess-kind": "enum",
+      "x-ess-name": "spindle.observe.SpanLevel"
+    },
+    "spindle.observe.SpanResult": {
+      "description": "How the step a span times ended. `ok`: it did what it was asked. `refused`: the model refused it: a refusing outcome, a request classed `refused` or `not-granted`, a view read refused once found. `failed`: the runtime did: a kernel rejection, a store failure, an external cause nothing answered, a `5xx` Spindle answered.",
+      "enum": [
+        "ok",
+        "refused",
+        "failed"
+      ],
+      "title": "SpanResult",
+      "type": "string",
+      "x-ess-kind": "enum",
+      "x-ess-name": "spindle.observe.SpanResult"
+    },
     "spindle.observe.StateChange": {
       "additionalProperties": false,
       "description": "One `state` message of `GET /api/stream`, an instance moving from one state to another.",
@@ -1755,6 +1880,17 @@
       ],
       "x-ess-kind": "struct",
       "x-ess-name": "spindle.observe.StatusCount"
+    },
+    "spindle.observe.StoreAccess": {
+      "description": "What a span at `store` did, one per store duration family: `read` an entity's rows, `append` rows or events.",
+      "enum": [
+        "read",
+        "append"
+      ],
+      "title": "StoreAccess",
+      "type": "string",
+      "x-ess-kind": "enum",
+      "x-ess-name": "spindle.observe.StoreAccess"
     },
     "spindle.observe.Topology": {
       "additionalProperties": false,
@@ -1869,6 +2005,53 @@
       "type": "object",
       "x-ess-kind": "struct",
       "x-ess-name": "spindle.observe.TopologyNode"
+    },
+    "spindle.observe.Trace": {
+      "additionalProperties": false,
+      "description": "The trace of one request, the answer `GET /__spindle/traces/{trace_id}` will give once a run traces (`story:request-span-tree`): its spans as a flat list, each naming its parent by id, ordered by `start_us` and, where two start together, parent before child. In the process that answered the request exactly one span, the ingress span, has no parent and every span lies within it. A process that holds only part of a trace answers that part, whose root is a `binding` span whose parent another process holds.",
+      "properties": {
+        "format": {
+          "$ref": "#/$defs/spindle.observe.TraceFormat"
+        },
+        "spans": {
+          "items": {
+            "$ref": "#/$defs/spindle.observe.Span"
+          },
+          "type": "array"
+        },
+        "trace_id": {
+          "$ref": "#/$defs/spindle.observe.TraceId"
+        }
+      },
+      "required": [
+        "format",
+        "trace_id",
+        "spans"
+      ],
+      "title": "Trace",
+      "type": "object",
+      "x-ess-kind": "struct",
+      "x-ess-name": "spindle.observe.Trace"
+    },
+    "spindle.observe.TraceFormat": {
+      "description": "The format of a trace, `spindle-trace/1`; a reader refuses any other, and the schema refuses any other value.",
+      "enum": [
+        "spindle-trace/1"
+      ],
+      "title": "TraceFormat",
+      "type": "string",
+      "x-ess-kind": "enum",
+      "x-ess-name": "spindle.observe.TraceFormat"
+    },
+    "spindle.observe.TraceId": {
+      "description": "A trace's id in the W3C Trace Context form: 32 lowercase hexadecimal digits, not all 0, as OTLP/JSON and a `traceparent` header write it. The schema holds the length; the digits and the rule against all 0 are held by the rules a trace is checked against (`crates/spindle-cli/tests/spindle-cli/trace_nouns.rs`).",
+      "title": "TraceId",
+      "type": "string",
+      "x-ess-invariants": [
+        "value.utf8_bytes == 32"
+      ],
+      "x-ess-kind": "newtype",
+      "x-ess-name": "spindle.observe.TraceId"
     },
     "spindle.observe.UnmetInput": {
       "additionalProperties": false,
@@ -1990,8 +2173,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:79e1c9d696b52be8776607a64618613113ecadb731c861ab0d0139df6eba752c",
-    "source_digest": "1c56bacb27700468201a235a6d0890c865a7466bb3e13201ccda4fc06f3391f1",
+    "contract_digest": "slice-sha256/2:ddcb21c9adcfc55b4d32ae3a9288ecd8e99dc4489d00616597cd01ab67dd72ed",
+    "source_digest": "5582a057699875be28d5da5a3718dc274e9bcf0c57d22877b1a8c12b5bf9283b",
     "specification_version": "v1",
     "system": "spindle"
   }

@@ -1,0 +1,33 @@
+{
+  "format": "spindle-requests/1",
+  "capacity": 256,
+  "recorded": 1,
+  "totals": {
+    "served": 1,
+    "refused": 0,
+    "not_granted": 0,
+    "not_served": 0,
+    "failed": 0,
+    "unrouted": 0
+  },
+  "requests": [
+    {
+      "sequence": 0,
+      "at": "2025-12-01T00:00:00Z",
+      "method": "POST",
+      "path": "/table/commands/OpenMatch",
+      "route": "/table/commands/OpenMatch",
+      "operation": "rally.table.OpenMatch",
+      "kind": "command",
+      "status": 202,
+      "class": "served",
+      "outcome": "opened",
+      "duration_us": 1530,
+      "events": ["rally.table.BallMoved"],
+      "externals": [],
+      "unmet": [],
+      "refused_bound": [],
+      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+    }
+  ]
+}

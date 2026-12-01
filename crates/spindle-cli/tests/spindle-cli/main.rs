@@ -148,6 +148,7 @@ mod suite_fixture;
 mod tls_cause;
 mod toolchain;
 mod topology;
+mod trace_nouns;
 mod trusted_caller;
 mod unserved;
 mod view_field_filters;

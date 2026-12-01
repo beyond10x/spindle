@@ -309,9 +309,11 @@ counters under the board before any of the transport exists.
 
 ## 9. Open
 
-- Sample period: 1 s fits rally (one tick per second). A busy service may want 250 ms or
-  per-command tracing; tracing individual envelopes end to end (delivery id across components)
-  is a later story.
+- Sample period: 1 s fits rally (one tick per second). A busy service may want 250 ms. Traces
+  per request are in scope and opt-in, in this order: the nouns (`story:trace-nouns-specified`,
+  § 10), one span tree per request with its trace id in the request log
+  (`story:request-span-tree`), export over OTLP (`story:otlp-trace-export`), and a trace that
+  follows an event from one component process to another (`story:trace-crosses-processes`).
 - Whether `spindle.observe` is the right home for the API nouns or whether they belong in
   `spindle.placement` as views. Answered for the nouns of § 10: they live in `spindle.observe`.
   A request record, a metric family and a topology edge are what a served run answered or
@@ -490,6 +492,23 @@ host times its own admission. The front's reserved routes stay out.
 - **Formats are enforced.** `format` is a one-value enum in each answer (`spindle-requests/1`,
   `spindle-topology/1`), so the schema refuses any other; a status class is one of `2xx`, `3xx`,
   `4xx`, `5xx`; a request log's `capacity` is 1 to 10 000.
+- **A trace is specified, not served yet** (`story:trace-nouns-specified`).
+  `spindle.observe.Trace`, format `spindle-trace/1`, is the answer `GET
+  /__spindle/traces/{trace_id}` will give once `story:request-span-tree` adds the route and the
+  flag that turns tracing on: a `trace_id` and the spans as a flat list, each naming its parent by
+  id, ordered by `start_us`, parent before child where two start together; a process that holds
+  part of a trace answers that part with no change of type. Ids are W3C Trace Context's,
+  `TraceId` 32 and `SpanId` 16 lowercase hexadecimal digits, not all 0, so an OTLP exporter and a
+  `traceparent` header pass them on unchanged. A `Span` names the level it times (`SpanLevel`,
+  each word a `MetricLevel` with a duration family), the label values of the vocabulary
+  (`component`, `domain`, `kind`, `name`), `access` (`StoreAccess`) exactly at `store` and
+  `source` (`AnswerSource`) exactly at `external`, its `start_us` (microseconds since the Unix
+  epoch, as `sent_at_us`) and `duration_us`, and its result (`SpanResult`: `ok`, `refused` by the
+  model, `failed` in the runtime). Its parent is the span that caused it, and every span lies
+  within its parent but a `binding` span, which starts no earlier and may end after it, as an
+  event is delivered after the command that published it committed. `RequestRecord.trace_id` is
+  optional and the request log stays `spindle-requests/1`: a run that does not trace writes the
+  same records as before.
 
 The nouns are projected and checked as the deploy API's are (§ 5): `OBSERVE_ROOTS` in
 `Taskfile.yml` names `RequestLog`, `MetricFamilies` and `Topology`, `task generate:observe`
@@ -498,4 +517,8 @@ and `task check` fails on drift. The fixtures are `ess/fixtures/observe/requests
 (the epic's scripted sequence on the `ingress` test specification), `requests/declared-5xx.json`
 (declared outcomes bound to `501` and `503`, each `served`), `metrics/families.json` and
 `topology/tasks.json` (the same specification after that sequence); each validates against its
-schema, and `ui/src/api/types.test.ts` reads each through its generated type.
+schema, and `ui/src/api/types.test.ts` reads each through its generated type. `Trace` is a root
+too: its fixture `traces/rally-open-match.json` (one rally `OpenMatch` trace, written by hand, no
+run writes one yet) and `requests/traced.json` (the record that names it) validate the same way,
+and `crates/spindle-cli/tests/spindle-cli/trace_nouns.rs` holds the rules a JSON Schema cannot:
+the id form, one root, parents, nesting and labels the model declares.

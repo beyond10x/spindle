@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.Span.schema.json",
+  "$ref": "#/$defs/spindle.observe.Span",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:7d1a72ba87196f8c75de50b77abcdd3230bc73a2ed93081ea6deeb6a0dd118e3",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.AnswerSource": {
+      "title": "AnswerSource",
+      "description": "What answered one external cause of a served command. `world`: the `decisions` of the world the last reset loaded, `spindle.console.World`. `file`: the decisions file. `default`: the default branch `--answer-default` takes. `call`: the HTTP call the environment binds the cause to (`[http.<name>]`). `unanswered`: nothing did, or the cause's HTTP call failed, and the command answered `501`. Source: `crates/spindle-cli/src/decisions.rs:47-71`, `crates/spindle-ingress/src/observe.rs:186-213`.",
+      "x-ess-name": "spindle.observe.AnswerSource",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "world",
+        "file",
+        "default",
+        "call",
+        "unanswered"
+      ]
+    },
+    "spindle.observe.MetricLabelKind": {
+      "title": "MetricLabelKind",
+      "description": "The values of the `kind` label of `spindle.observe.MetricLabel`: what its `name` names. `console`: a request to the console, which names nothing of the model; the `kind` label of `spindle_http_requests_total` and of `spindle_http_request_duration_seconds` writes it beside `command` and `view`.",
+      "x-ess-name": "spindle.observe.MetricLabelKind",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "entity",
+        "command",
+        "view",
+        "event",
+        "external",
+        "binding",
+        "console"
+      ]
+    },
+    "spindle.observe.Span": {
+      "title": "Span",
+      "description": "One step of a trace: one observation at its level, named with the label vocabulary of `spindle.observe.MetricLabel` and the values the duration family at its level gives its series. Its parent is the span that caused it: a `command` span's the ingress span or the `binding` span that invoked it; a `store` and an `external` span's its command; a `binding` span's the command span whose event it carries; a `view` span's the ingress span. A span lies within its parent, but a `binding` span, which starts no earlier than its parent and may end after it, because an event is delivered after the command that published it committed. No span holds an entity identity, an actor, a path value, an input or a payload.",
+      "x-ess-name": "spindle.observe.Span",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "span_id": {
+          "$ref": "#/$defs/spindle.observe.SpanId"
+        },
+        "parent_span_id": {
+          "$ref": "#/$defs/spindle.observe.SpanId",
+          "description": "The span that caused this one; absent only for the root, the ingress span."
+        },
+        "level": {
+          "$ref": "#/$defs/spindle.observe.SpanLevel"
+        },
+        "access": {
+          "$ref": "#/$defs/spindle.observe.StoreAccess",
+          "description": "Present exactly at `store`."
+        },
+        "source": {
+          "$ref": "#/$defs/spindle.observe.AnswerSource",
+          "description": "What answered the external cause; present exactly at `external`."
+        },
+        "kind": {
+          "$ref": "#/$defs/spindle.observe.MetricLabelKind",
+          "description": "What `name` names: at `ingress` `command`, `view` or `console`, or absent for an unrouted request; at `command` `command`; at `store` `entity` or `event`; at `view` `view`; at `binding` `binding`; at `external` `external`."
+        },
+        "name": {
+          "description": "The qualified name of the entity, event, command or view, the binding by its id, the external cause as `<command>/<outcome>`; absent for a console request and an unrouted one.",
+          "type": "string"
+        },
+        "domain": {
+          "description": "The domain of what `name` names; of a binding, the invoked command's.",
+          "type": "string"
+        },
+        "component": {
+          "description": "The component the step ran in, which owns that domain; of a binding, the receiving one.",
+          "type": "string"
+        },
+        "start_us": {
+          "description": "When the step started, in microseconds since the Unix epoch, the host clock's civil time.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "duration_us": {
+          "description": "How long the step took, in microseconds.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "result": {
+          "$ref": "#/$defs/spindle.observe.SpanResult"
+        }
+      },
+      "required": [
+        "span_id",
+        "level",
+        "start_us",
+        "duration_us",
+        "result"
+      ],
+      "additionalProperties": false,
+      "x-ess-invariants": [
+        "start_us >= 0",
+        "duration_us >= 0"
+      ]
+    },
+    "spindle.observe.SpanId": {
+      "title": "SpanId",
+      "description": "A span's id in the W3C Trace Context form: 16 lowercase hexadecimal digits, not all 0. The schema holds the length; the digits and the rule against all 0 are held as `TraceId`'s are.",
+      "x-ess-name": "spindle.observe.SpanId",
+      "x-ess-kind": "newtype",
+      "type": "string",
+      "x-ess-invariants": [
+        "value.utf8_bytes == 16"
+      ]
+    },
+    "spindle.observe.SpanLevel": {
+      "title": "SpanLevel",
+      "description": "The level a span times, each word a `spindle.observe.MetricLevel` with a `histogram` family in `seconds`: a span is one observation at the level whose duration family times it, so a family's percentile and the spans at its level are read by the same word. `ingress`: a request, from its head read to its answer. `command`: the kernel executing a command. `store`: one read or one append of a component's store. `view`: a view read. `binding`: an event binding delivering an event to the command it invokes. `external`: an external cause a command asks about.",
+      "x-ess-name": "spindle.observe.SpanLevel",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "ingress",
+        "command",
+        "store",
+        "view",
+        "binding",
+        "external"
+      ]
+    },
+    "spindle.observe.SpanResult": {
+      "title": "SpanResult",
+      "description": "How the step a span times ended. `ok`: it did what it was asked. `refused`: the model refused it: a refusing outcome, a request classed `refused` or `not-granted`, a view read refused once found. `failed`: the runtime did: a kernel rejection, a store failure, an external cause nothing answered, a `5xx` Spindle answered.",
+      "x-ess-name": "spindle.observe.SpanResult",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "ok",
+        "refused",
+        "failed"
+      ]
+    },
+    "spindle.observe.StoreAccess": {
+      "title": "StoreAccess",
+      "description": "What a span at `store` did, one per store duration family: `read` an entity's rows, `append` rows or events.",
+      "x-ess-name": "spindle.observe.StoreAccess",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "read",
+        "append"
+      ]
+    }
+  }
+}

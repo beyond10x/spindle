@@ -12,15 +12,20 @@ import {
   DeliveryGuarantee,
   EdgeKind,
   MetricKind,
+  MetricLabelKind,
   MetricLevel,
   MetricUnit,
   NodeKind,
   OperationKind,
   RequestClass,
   RequestLogFormat,
+  SpanLevel,
+  SpanResult,
   State,
+  StoreAccess,
   TargetKind,
   TopologyFormat,
+  TraceFormat,
   type Catalogue,
   type Deployment,
   type MetricFamilies,
@@ -29,6 +34,7 @@ import {
   type StateChange,
   type StatusClass,
   type Topology,
+  type Trace,
 } from './types';
 
 const text = { type: 'string' } as const;
@@ -259,6 +265,7 @@ export const requestLogShape: Shape<RequestLog> = {
             },
           },
         },
+        trace_id: { ...text, optional: true },
       },
     },
   },
@@ -321,6 +328,31 @@ export const topologyShape: Shape<Topology> = {
             latest: { type: 'array', of: number },
           },
         },
+      },
+    },
+  },
+};
+
+export const traceShape: Shape<Trace> = {
+  format: oneOf(TraceFormat),
+  trace_id: text,
+  spans: {
+    type: 'array',
+    of: {
+      type: 'object',
+      fields: {
+        span_id: text,
+        parent_span_id: { ...text, optional: true },
+        level: oneOf(SpanLevel),
+        access: { ...oneOf(StoreAccess), optional: true },
+        source: { ...oneOf(AnswerSource), optional: true },
+        kind: { ...oneOf(MetricLabelKind), optional: true },
+        name: { ...text, optional: true },
+        domain: { ...text, optional: true },
+        component: { ...text, optional: true },
+        start_us: number,
+        duration_us: number,
+        result: oneOf(SpanResult),
       },
     },
   },

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.SpanResult.schema.json",
+  "$ref": "#/$defs/spindle.observe.SpanResult",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:e8fade74d88613018ea14e584df9c71fbd58d803cf1c684690a7adeeeb99b6f9",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.SpanResult": {
+      "title": "SpanResult",
+      "description": "How the step a span times ended. `ok`: it did what it was asked. `refused`: the model refused it: a refusing outcome, a request classed `refused` or `not-granted`, a view read refused once found. `failed`: the runtime did: a kernel rejection, a store failure, an external cause nothing answered, a `5xx` Spindle answered.",
+      "x-ess-name": "spindle.observe.SpanResult",
+      "x-ess-kind": "enum",
+      "type": "string",
+      "enum": [
+        "ok",
+        "refused",
+        "failed"
+      ]
+    }
+  }
+}

@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:d4b7a2758e59468609545e0f8c630f501d07b1a0fdaef50678efc2dfca5b8e53",
+    "contract_digest": "slice-sha256/2:056dc14da79dc7b1b0e1a35125bb1610c1b2e669bea93049c23354444435fce6",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -237,6 +237,10 @@
           "items": {
             "$ref": "#/$defs/spindle.observe.RefusedBound"
           }
+        },
+        "trace_id": {
+          "$ref": "#/$defs/spindle.observe.TraceId",
+          "description": "The trace of the request, `spindle.observe.Trace`, written only by a run that traces; absent from every record a run without tracing writes, which is every run until a flag turns tracing on."
         }
       },
       "required": [
@@ -258,6 +262,16 @@
         "status >= 100",
         "status <= 599",
         "duration_us >= 0"
+      ]
+    },
+    "spindle.observe.TraceId": {
+      "title": "TraceId",
+      "description": "A trace's id in the W3C Trace Context form: 32 lowercase hexadecimal digits, not all 0, as OTLP/JSON and a `traceparent` header write it. The schema holds the length; the digits and the rule against all 0 are held by the rules a trace is checked against (`crates/spindle-cli/tests/spindle-cli/trace_nouns.rs`).",
+      "x-ess-name": "spindle.observe.TraceId",
+      "x-ess-kind": "newtype",
+      "type": "string",
+      "x-ess-invariants": [
+        "value.utf8_bytes == 32"
       ]
     },
     "spindle.observe.UnmetInput": {

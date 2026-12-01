@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.TraceId.schema.json",
+  "$ref": "#/$defs/spindle.observe.TraceId",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:ab3dd3044d87ef232a787ff73a5d4249cd7c2634e4ac2528302018068892d217",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.TraceId": {
+      "title": "TraceId",
+      "description": "A trace's id in the W3C Trace Context form: 32 lowercase hexadecimal digits, not all 0, as OTLP/JSON and a `traceparent` header write it. The schema holds the length; the digits and the rule against all 0 are held by the rules a trace is checked against (`crates/spindle-cli/tests/spindle-cli/trace_nouns.rs`).",
+      "x-ess-name": "spindle.observe.TraceId",
+      "x-ess-kind": "newtype",
+      "type": "string",
+      "x-ess-invariants": [
+        "value.utf8_bytes == 32"
+      ]
+    }
+  }
+}

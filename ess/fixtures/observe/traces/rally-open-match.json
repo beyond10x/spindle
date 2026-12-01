@@ -1,0 +1,116 @@
+{
+  "format": "spindle-trace/1",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "spans": [
+    {
+      "span_id": "a000000000000001",
+      "level": "ingress",
+      "kind": "command",
+      "name": "rally.table.OpenMatch",
+      "domain": "rally.table",
+      "component": "rally-table",
+      "start_us": 1764547200000000,
+      "duration_us": 1500,
+      "result": "ok"
+    },
+    {
+      "span_id": "a000000000000002",
+      "parent_span_id": "a000000000000001",
+      "level": "command",
+      "kind": "command",
+      "name": "rally.table.OpenMatch",
+      "domain": "rally.table",
+      "component": "rally-table",
+      "start_us": 1764547200000040,
+      "duration_us": 400,
+      "result": "ok"
+    },
+    {
+      "span_id": "a000000000000003",
+      "parent_span_id": "a000000000000002",
+      "level": "store",
+      "access": "read",
+      "kind": "entity",
+      "name": "rally.table.Match",
+      "domain": "rally.table",
+      "component": "rally-table",
+      "start_us": 1764547200000060,
+      "duration_us": 30,
+      "result": "ok"
+    },
+    {
+      "span_id": "a000000000000004",
+      "parent_span_id": "a000000000000002",
+      "level": "store",
+      "access": "append",
+      "kind": "entity",
+      "name": "rally.table.Match",
+      "domain": "rally.table",
+      "component": "rally-table",
+      "start_us": 1764547200000200,
+      "duration_us": 80,
+      "result": "ok"
+    },
+    {
+      "span_id": "a000000000000005",
+      "parent_span_id": "a000000000000002",
+      "level": "store",
+      "access": "append",
+      "kind": "event",
+      "name": "rally.table.BallMoved",
+      "domain": "rally.table",
+      "component": "rally-table",
+      "start_us": 1764547200000200,
+      "duration_us": 80,
+      "result": "ok"
+    },
+    {
+      "span_id": "a000000000000006",
+      "parent_span_id": "a000000000000002",
+      "level": "binding",
+      "kind": "binding",
+      "name": "west-watches",
+      "domain": "rally.west",
+      "component": "rally-player-west",
+      "start_us": 1764547200000450,
+      "duration_us": 300,
+      "result": "ok"
+    },
+    {
+      "span_id": "a000000000000007",
+      "parent_span_id": "a000000000000006",
+      "level": "command",
+      "kind": "command",
+      "name": "rally.west.ObserveBall",
+      "domain": "rally.west",
+      "component": "rally-player-west",
+      "start_us": 1764547200000470,
+      "duration_us": 250,
+      "result": "ok"
+    },
+    {
+      "span_id": "a000000000000008",
+      "parent_span_id": "a000000000000002",
+      "level": "binding",
+      "kind": "binding",
+      "name": "east-watches",
+      "domain": "rally.east",
+      "component": "rally-player-east",
+      "start_us": 1764547200000800,
+      "duration_us": 300,
+      "result": "ok"
+    },
+    {
+      "span_id": "a000000000000009",
+      "parent_span_id": "a000000000000008",
+      "level": "command",
+      "kind": "command",
+      "name": "rally.east.ObserveBall",
+      "domain": "rally.east",
+      "component": "rally-player-east",
+      "start_us": 1764547200000820,
+      "duration_us": 250,
+      "result": "ok"
+    }
+  ]
+}

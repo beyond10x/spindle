@@ -6,7 +6,8 @@ summary: >-
   each component, and the samples each instance sends; and what a served run answers under its
   reserved prefix `/__spindle/` when it observes its ingress: the requests it answered, how each
   was classed, the metric families it exposes, and the topology of what it serves with live
-  numbers per edge. Every noun here is an answer, read only; no command changes it.
+  numbers per edge; and the trace of one request, its spans, specified before a run writes one.
+  Every noun here is an answer, read only; no command changes it.
 
 naming:
   wire: observe
@@ -500,6 +501,12 @@ types:
           only the kernel's rejections before that are listed; when it failed as `unmet` says,
           none is. A command a timer fired, and one refused in another process of a run split
           over processes, is in no record.
+      - name: trace_id
+        type: Optional<spindle.observe.TraceId>
+        summary: >-
+          The trace of the request, `spindle.observe.Trace`, written only by a run that traces;
+          absent from every record a run without tracing writes, which is every run until a flag
+          turns tracing on.
     invariants:
       - sequence >= 0
       - status >= 100
@@ -565,6 +572,147 @@ types:
       - capacity > 0
       - capacity <= 10000
       - recorded >= 0
+
+  - name: spindle.observe.TraceId
+    kind: newtype
+    of: String
+    naming:
+      summary: >-
+        A trace's id in the W3C Trace Context form: 32 lowercase hexadecimal digits, not all 0, as
+        OTLP/JSON and a `traceparent` header write it. The schema holds the length; the digits and
+        the rule against all 0 are held by the rules a trace is checked against
+        (`crates/spindle-cli/tests/spindle-cli/trace_nouns.rs`).
+    invariants:
+      - value.utf8_bytes == 32
+
+  - name: spindle.observe.SpanId
+    kind: newtype
+    of: String
+    naming:
+      summary: >-
+        A span's id in the W3C Trace Context form: 16 lowercase hexadecimal digits, not all 0. The
+        schema holds the length; the digits and the rule against all 0 are held as `TraceId`'s
+        are.
+    invariants:
+      - value.utf8_bytes == 16
+
+  - name: spindle.observe.SpanLevel
+    kind: enum
+    naming:
+      summary: >-
+        The level a span times, each word a `spindle.observe.MetricLevel` with a `histogram`
+        family in `seconds`: a span is one observation at the level whose duration family times
+        it, so a family's percentile and the spans at its level are read by the same word.
+        `ingress`: a request, from its head read to its answer. `command`: the kernel executing a
+        command. `store`: one read or one append of a component's store. `view`: a view read.
+        `binding`: an event binding delivering an event to the command it invokes. `external`:
+        an external cause a command asks about.
+    variants: [ingress, command, store, view, binding, external]
+
+  - name: spindle.observe.SpanResult
+    kind: enum
+    naming:
+      summary: >-
+        How the step a span times ended. `ok`: it did what it was asked. `refused`: the model
+        refused it: a refusing outcome, a request classed `refused` or `not-granted`, a view read
+        refused once found. `failed`: the runtime did: a kernel rejection, a store failure, an
+        external cause nothing answered, a `5xx` Spindle answered.
+    variants: [ok, refused, failed]
+
+  - name: spindle.observe.StoreAccess
+    kind: enum
+    naming:
+      summary: >-
+        What a span at `store` did, one per store duration family: `read` an entity's rows,
+        `append` rows or events.
+    variants: [read, append]
+
+  - name: spindle.observe.Span
+    kind: struct
+    naming:
+      summary: >-
+        One step of a trace: one observation at its level, named with the label vocabulary of
+        `spindle.observe.MetricLabel` and the values the duration family at its level gives its
+        series. Its parent is the span that caused it: a `command` span's the ingress span or the
+        `binding` span that invoked it; a `store` and an `external` span's its command; a
+        `binding` span's the command span whose event it carries; a `view` span's the ingress
+        span. A span lies within its parent, but a `binding` span, which starts no earlier than
+        its parent and may end after it, because an event is delivered after the command that
+        published it committed. No span holds an entity identity, an actor, a path value, an
+        input or a payload.
+    fields:
+      - name: span_id
+        type: spindle.observe.SpanId
+      - name: parent_span_id
+        type: Optional<spindle.observe.SpanId>
+        summary: The span that caused this one; absent only for the root, the ingress span.
+      - name: level
+        type: spindle.observe.SpanLevel
+      - name: access
+        type: Optional<spindle.observe.StoreAccess>
+        summary: Present exactly at `store`.
+      - name: source
+        type: Optional<spindle.observe.AnswerSource>
+        summary: What answered the external cause; present exactly at `external`.
+      - name: kind
+        type: Optional<spindle.observe.MetricLabelKind>
+        summary: >-
+          What `name` names: at `ingress` `command`, `view` or `console`, or absent for an
+          unrouted request; at `command` `command`; at `store` `entity` or `event`; at `view`
+          `view`; at `binding` `binding`; at `external` `external`.
+      - name: name
+        type: Optional<String>
+        summary: >-
+          The qualified name of the entity, event, command or view, the binding by its id, the
+          external cause as `<command>/<outcome>`; absent for a console request and an unrouted
+          one.
+      - name: domain
+        type: Optional<String>
+        summary: The domain of what `name` names; of a binding, the invoked command's.
+      - name: component
+        type: Optional<String>
+        summary: >-
+          The component the step ran in, which owns that domain; of a binding, the receiving
+          one.
+      - name: start_us
+        type: Integer
+        summary: >-
+          When the step started, in microseconds since the Unix epoch, the host clock's civil
+          time.
+      - name: duration_us
+        type: Integer
+        summary: How long the step took, in microseconds.
+      - name: result
+        type: spindle.observe.SpanResult
+    invariants:
+      - start_us >= 0
+      - duration_us >= 0
+
+  - name: spindle.observe.TraceFormat
+    kind: enum
+    naming:
+      summary: >-
+        The format of a trace, `spindle-trace/1`; a reader refuses any other, and the schema
+        refuses any other value.
+    variants: [spindle-trace/1]
+
+  - name: spindle.observe.Trace
+    kind: struct
+    naming:
+      summary: >-
+        The trace of one request, the answer `GET /__spindle/traces/{trace_id}` will give once a
+        run traces (`story:request-span-tree`): its spans as a flat list, each naming its parent
+        by id, ordered by `start_us` and, where two start together, parent before child. In the
+        process that answered the request exactly one span, the ingress span, has no parent and
+        every span lies within it. A process that holds only part of a trace answers that part,
+        whose root is a `binding` span whose parent another process holds.
+    fields:
+      - name: format
+        type: spindle.observe.TraceFormat
+      - name: trace_id
+        type: spindle.observe.TraceId
+      - name: spans
+        type: List<spindle.observe.Span>
 
   - name: spindle.observe.MetricKind
     kind: enum
