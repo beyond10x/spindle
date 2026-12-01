@@ -12,6 +12,7 @@ relations:
 - depends_on: story:request-span-tree
 - depends_on: story:run-one-component
 - informed_by: epic:runtime-observability
+- depends_on: story:component-process-observe
 scope:
 - confidence: cited
   path: crates/spindle-channel/src/model.rs
