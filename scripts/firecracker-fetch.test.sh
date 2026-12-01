@@ -10,7 +10,9 @@
 # - a pin whose digest the file does not have fails, names the file, and leaves nothing under
 #   that name;
 # - a fetch whose source changed under an unchanged pin fails and keeps the binary it had;
-# - a pin file without the kernel, or with a line of another shape, fails.
+# - a pin file without the kernel, or with a line of another shape, fails;
+# - a source missing at the first attempt is fetched on a retry, through the real curl with the
+#   script's own flags (story:ci-downloads-retry-every-error).
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -353,6 +355,57 @@ cases=$((cases + 1))
 ln -sfn firecracker "$d/out/vmlinux"
 if sh "$fetch" --check "$d/pins" "$d/out" >"$d.link.log" 2>&1; then
     fail "check: --check passed a vmlinux that does not link to the pinned kernel"
+fi
+
+# --- Retries (story:ci-downloads-retry-every-error) ----------------------------------------------
+# a_source_missing_at_the_first_attempt_is_fetched_on_a_retry: the real curl, with the script's
+# arguments and a trace, on a release source that appears only once the trace records the first
+# attempt's failure. A missing file:// source is curl's exit 37, which --retry alone does not
+# retry, as it does not retry an HTTP 618; --retry-all-errors does.
+
+cases=$((cases + 1))
+d=$work/retry
+release "$d" 9.9.9 "firecracker retried"
+printf 'a guest kernel\n' >"$d/vmlinux-6.1.1"
+adv_pins "$d/pins" "$d/firecracker-v9.9.9-x86_64.tgz" "$d/vmlinux-6.1.1"
+mv "$d/firecracker-v9.9.9-x86_64.tgz" "$d/firecracker-v9.9.9-x86_64.tgz.later"
+mkdir -p "$d/bin"
+{
+    echo '#!/bin/sh'
+    echo '[ -x "$REAL_CURL" ] && [ "$REAL_CURL" != "$0" ] || { echo "curl wrapper: REAL_CURL is not the real curl: $REAL_CURL" >&2; exit 2; }'
+    echo 'for a in "$@"; do url=$a; done'
+    echo 'path=${url#file://}'
+    echo 'trace=$RETRY_TRACE_DIR/${path##*/}.trace'
+    # The trace goes to stderr (%), which curl writes unbuffered: a trace file is written only
+    # when curl ends, after its last retry.
+    echo '"$REAL_CURL" "$@" --trace-ascii % 2>"$trace" &'
+    echo 'pid=$!'
+    echo 'if [ -e "$path.later" ]; then'
+    echo '    while kill -0 "$pid" 2>/dev/null; do'
+    echo '        if grep -q "^\* Could not open file" "$trace" 2>/dev/null; then'
+    echo '            mv "$path.later" "$path"'
+    echo '            break'
+    echo '        fi'
+    echo '        sleep 0.05'
+    echo '    done'
+    echo 'fi'
+    echo 'status=0'
+    echo 'wait "$pid" || status=$?'
+    echo 'grep "^curl:" "$trace" >&2'
+    echo 'exit "$status"'
+} >"$d/bin/curl"
+chmod 755 "$d/bin/curl"
+trace=$d/firecracker-v9.9.9-x86_64.tgz.trace
+real_curl=$(command -v curl)
+if PATH="$d/bin:$PATH" REAL_CURL=$real_curl RETRY_TRACE_DIR=$d sh "$fetch" "$d/pins" "$d/out" >"$d.log" 2>&1; then
+    [ "$("$d/out/firecracker" 2>&1)" = "firecracker retried" ] ||
+        fail "retry: the fetch exited 0 and $d/out/firecracker is not the release's binary: $(cat "$d.log")"
+    # At least two attempts: one that found no source, then one that read it.
+    attempts=$(awk '/^\* Could not open file/ { if (!read) failed++ } /^<= Recv data/ { if (failed) read = 1 } END { print read ? failed + 1 : 0 }' "$trace" 2>/dev/null || echo 0)
+    [ "${attempts:-0}" -ge 2 ] ||
+        fail "retry: the trace holds no failed attempt followed by one that read the source (${attempts:-0} attempts): $(cat "$trace" 2>&1)"
+else
+    fail "retry: a release source missing at the first attempt was not fetched on a retry: $(cat "$d.log")"
 fi
 
 rm -rf "$work"

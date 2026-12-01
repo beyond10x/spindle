@@ -95,7 +95,7 @@ fetch() {
         echo "firecracker-fetch: $file is present with its pinned sha256 $2"
         return 0
     fi
-    if ! curl --fail --silent --show-error --location --retry 3 --output "$file$part" "$1"; then
+    if ! curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-max-time 120 --output "$file$part" "$1"; then
         echo "firecracker-fetch: $file: the download of $1 failed" >&2
         return 1
     fi

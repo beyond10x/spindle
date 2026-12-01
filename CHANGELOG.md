@@ -28,6 +28,15 @@ are Spindle's releases.
   surface made `Surface::reaching` marks such a view `Unserved::Host`
   (`story:cross-component-view-refused`).
 
+### Fixed
+
+- Every `curl` download of CI, the release workflow and `scripts/firecracker-fetch.sh` retries on
+  any error, a non-standard HTTP answer such as 618 included, with `--retry 5 --retry-all-errors
+  --retry-max-time 120` in place of `--retry 3`, which retried only a timeout and HTTP 408, 429 and
+  5xx. `task check:every_download_retries_every_error` (`scripts/check-downloads.sh`) fails naming
+  `path:line` for a `curl` invocation without that flag set
+  (`story:ci-downloads-retry-every-error`).
+
 ## [0.49.0] - 2026-12-01
 
 ### Added

@@ -22,6 +22,7 @@ tasks:
       - task: check:the_postgres_options_are_one
       - task: check:postgres-options-adversary
       - task: check:the_firecracker_fetch_checks_its_pins
+      - task: check:every_download_retries_every_error
       - ess specify validate --path ess
       - ess specify validate --path examples/rally/ess
       - task: check:the_observe_domain_validates
@@ -326,9 +327,15 @@ tasks:
       - sh scripts/firecracker-fetch.sh scripts/firecracker-pins target/firecracker
 
   check:the_firecracker_fetch_checks_its_pins:
-    desc: scripts/firecracker-fetch.sh, on file:// sources, writes the binary and the kernel, downloads and writes nothing when both are in place, leaves one whole binary when two runs fetch at once, fails naming a file whose digest is not the pinned one and keeps the binary it had, and refuses a pin file without the kernel or with a line of another shape; scripts/firecracker-pins names one https URL and one sha256 for each
+    desc: scripts/firecracker-fetch.sh, on file:// sources, writes the binary and the kernel, downloads and writes nothing when both are in place, leaves one whole binary when two runs fetch at once, fails naming a file whose digest is not the pinned one and keeps the binary it had, and refuses a pin file without the kernel or with a line of another shape; a source missing at the first attempt is fetched on a retry, which curl's --retry alone does not make; scripts/firecracker-pins names one https URL and one sha256 for each
     cmds:
       - sh scripts/firecracker-fetch.test.sh
+
+  check:every_download_retries_every_error:
+    desc: scripts/check-downloads.sh, on this tree and on copies with one fault each, fails naming path:line for each curl invocation in .github/workflows/ or a scripts/*.sh that is not a test that lacks on its own line --fail, --retry 5, --retry-all-errors or --retry-max-time 120, or names --retry or --retry-max-time with another value; a loopback probe with --write-out '%{http_code}' and --max-time judges its status itself and is exempt
+    cmds:
+      - sh scripts/check-downloads.sh check
+      - sh scripts/check-downloads.sh test
 
   check:vm:
     desc: The VM tests of both launchers, the ignored ones included, on a host with KVM, after vm:guest-binaries and vm:firecracker (a failed fetch does not stop the test step, where the Firecracker cases then fail naming what is missing; firecracker-fetch.sh --check after it fails check:vm), with SPINDLE_GUEST_BIN_DIR, SPINDLE_FIRECRACKER and SPINDLE_FIRECRACKER_KERNEL set to the files they wrote over any value of the caller; under cargo-nextest on the default profile, which kills a test at 60 s (.config/nextest.toml) and runs every test whatever fails; the step after the build ends within 120 s and prints its ten slowest tests
