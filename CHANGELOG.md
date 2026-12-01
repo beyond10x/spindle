@@ -6,6 +6,23 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- The control process of `deploy` writes the four queue gauges at `GET /__spindle/metrics` for
+  each running instance (`spindle_outbox_envelopes`, `spindle_outbox_oldest_age_seconds`,
+  `spindle_binding_unacknowledged_envelopes`, `spindle_timer_pending_ticks`), labelled as a served
+  run labels them with `placement` last, and lists them at `/__spindle/metrics/families`. A
+  telemetry frame gains the optional field `queues`, what waits in the instance on its own clock,
+  sent only where the launcher's new variable `SPINDLE_TELEMETRY_READS` names it, which the process
+  launcher and the QEMU guest's init set to `queues`: a control process of an older release is
+  never sent it, a newer one reads an older instance's frames without it, and the reading ignores a
+  key it does not know. Each series is written from the first frame that finds it above 0, the
+  outbox's age on its own, as a served run writes it. A binding is written only where the
+  instance's component may report it (`spindle_ingress::reportable_queues`), an instance that no
+  longer runs writes none, and `GET /api/stream` leaves the field out. A host builds a queue
+  snapshot only where what waits changed since the last one, so an idle component process builds
+  none, and a call waiting on its peers publishes what it waits for (`story:deployed-queue-gauges`).
+
 ## [0.51.0] - 2026-12-01
 
 ### Added

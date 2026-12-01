@@ -100,7 +100,8 @@ pub use health::{LIVENESS, SeedPhase, SeedProgress, SeedState};
 #[cfg(feature = "listener")]
 pub use listener::{BODY_READ, Exchange, HEADER_READ, Listener, exposed};
 pub use observe::metrics::{
-    METRICS_MEDIA, PLACEMENT_LABEL, SeriesMode, deployment_exposition, deployment_families,
+    METRICS_MEDIA, PLACEMENT_LABEL, Reportable, ReportableQueues, SeriesMode,
+    deployment_exposition, deployment_families, reportable_queues,
 };
 pub use observe::{
     AnswerSource, By, Class, ExternalAnswer, PANEL_MEDIA, PANEL_POLICY, REQUESTS_DEFAULT,

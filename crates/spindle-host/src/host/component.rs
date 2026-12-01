@@ -1136,6 +1136,10 @@ impl Host {
                 });
             }
             if !delivered {
+                // What waits while the call waits on its peers is what a reader asks about: an
+                // envelope sent and not acknowledged shows before the call gives up on it. Only
+                // a change builds a snapshot (`story:deployed-queue-gauges`).
+                self.publish_queues();
                 std::thread::sleep(SETTLE_POLL);
             }
         }

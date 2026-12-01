@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use spindle_target::{Artifact, LaunchPlan, Launcher, ProcessLauncher, Resources};
-use spindle_telemetry::{ENV_TELEMETRY, Endpoint, FrameReader};
+use spindle_telemetry::{ENV_TELEMETRY, ENV_TELEMETRY_READS, Endpoint, FrameReader};
 
 /// `dir`, named relative to the working directory of the test and of the instances it starts
 /// (the crate), so a socket path in it fits the 108 bytes of `sun_path` however deep the tree
@@ -106,6 +106,30 @@ fn a_process_instance_reports_over_a_unix_socket() {
         console.lines().any(|line| line == expected),
         "the launcher sets {expected}:\n{console}"
     );
+}
+
+/// story:deployed-queue-gauges D1: a launcher that gives an endpoint says its collector reads the
+/// queue reading; one that gives none sets neither telemetry variable.
+#[test]
+fn the_launcher_says_what_its_collector_reads() {
+    let plan = plan("rally-table-0");
+    let endpoint = Endpoint::unix("telemetry.sock").expect("a Unix endpoint");
+    let variables =
+        spindle_target::launch_variables(&plan, Some(&endpoint)).expect("the variables");
+    assert_eq!(
+        variables.get(ENV_TELEMETRY_READS).map(String::as_str),
+        Some("queues"),
+        "{variables:?}"
+    );
+    assert_eq!(
+        variables.get(ENV_TELEMETRY),
+        Some(&endpoint.to_string()),
+        "{variables:?}"
+    );
+    let without = spindle_target::launch_variables(&plan, None).expect("the variables");
+    for name in [ENV_TELEMETRY, ENV_TELEMETRY_READS] {
+        assert!(!without.contains_key(name), "{name}: {without:?}");
+    }
 }
 
 #[test]

@@ -33,6 +33,7 @@ mod adversary_w49_u1;
 mod adversary_w49_u2;
 mod adversary_w49_u5;
 mod adversary_w57_u1;
+mod adversary_w58_u1;
 mod always_and_key_routes;
 mod binding_shapes;
 mod busy_store;

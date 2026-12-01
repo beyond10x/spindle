@@ -82,6 +82,19 @@ source `timer`).
   `spindle-telemetry/1` frame: instance id, monotonic sequence, cumulative counters, histogram
   buckets, and the last N command answers (name, outcome, event names, payloads truncated to
   1 KiB). Cumulative counters make a lost frame harmless; the control process computes rates.
+- **Optional fields only for a collector that reads them.** A frame is `deny_unknown_fields`, so
+  a field an older control process does not know would end its connection. A launcher names the
+  optional fields its collector reads in `SPINDLE_TELEMETRY_READS`, beside `SPINDLE_TELEMETRY`,
+  comma-separated (`launch_variables` sets `queues`); the instance ignores a word it does not
+  know and sends a field only where the list names it. `queues` is what waits in the instance,
+  read on its own clock at the frame's instant (`story:deployed-queue-gauges`): its outbox's
+  envelopes and the oldest one's age in microseconds, and per binding its unacknowledged
+  envelopes and pending ticks, each entry listed from the first frame that finds it above 0, then
+  in every frame, at 0 too, the oldest one's age on its own as a served run lists each series (an
+  envelope staged at the frame's instant waits at an age of 0). The protocol stays
+  `spindle-telemetry/1`: an older control process is never sent the field, a newer one reads an
+  older instance's frames without it, and the reading, unlike the frame around it, ignores a key it
+  does not know, so a key a later release adds to it does not end the connection.
 - **Transport by target.** The instance writes to one endpoint given at launch as
   `SPINDLE_TELEMETRY`:
 
@@ -270,7 +283,12 @@ the families the instances' frames feed, the commands, failures, command and dec
 events, bindings, retries, timer ticks, store rows, bytes, reads and appends, and the view reads,
 durations and rows returned, each series written per command with the placement's instance id as
 its last label, `placement` (Prometheus sets `instance` itself), and each instance at the counts
-of its frame of the highest sequence, kept past the 15-minute window.
+of its frame of the highest sequence, kept past the 15-minute window. It also writes the four
+queue gauges of each running instance from that frame's `queues` (`story:deployed-queue-gauges`),
+labelled as a served run labels them: a binding only where the instance's component may report
+it (an `at_least_once` binding whose event it publishes, a periodic binding whose command it
+accepts, `spindle_ingress::reportable_queues`), its domain taken from the control process's own
+model; an instance that no longer runs writes none. `GET /api/stream` leaves `queues` out.
 `GET /__spindle/metrics/families` describes those families as a
 `spindle.observe.MetricFamilies`. The families a frame does not carry (admission, external
 causes, entity rows, resets, bound refusals, seed commands, the scrape and the series mode, and
@@ -429,24 +447,28 @@ host times its own admission. The front's reserved routes stay out.
   senders and the timer: the host builds an immutable snapshot (`spindle_host::queues`, from each
   component's `Sender` and the `Timer`) after each publish and flush, each settle (in one process,
   and at the end of `settle_remote`, which `Host::deliver` runs), and after `advance`, `start` and
-  `stop`, and replaces one `Arc` behind a `Mutex` with it; `Reader::queues` clones that `Arc`, so
-  either side holds the lock only to clone or replace it. The host builds one only while a reader
-  holds that `Arc`, and once more as `Host::reader` hands one out: a component run on its own,
-  which hands out none and calls `Host::deliver` every millisecond, and a run without `--observe`,
-  whose listener's reader is made `Reader::without_queues`, build none (`Host::queue_snapshots`
-  counts them). A snapshot counts each binding's unacknowledged envelopes in one pass over the
-  envelopes in flight. `Sender::publish` takes the staging
-  instant, the host's `clock.wall()`, which the outbox and the retry queue keep
-  (`Sender::oldest_staged`); the scrape writes the reader's civil time less the oldest, 0 when none
-  waits. The snapshot holds each periodic binding's `Timer::pending_from` (its pending tick's
+  `stop`, and, while a call of a component run on its own waits on its peers, each time it reads its
+  links again; it replaces one `Arc` behind a `Mutex` with it; `Reader::queues` clones that `Arc`,
+  so either side holds the lock only to clone or replace it. The host builds one only while a
+  reader holds that `Arc`, and once more as `Host::reader` hands one out, and each only where what
+  waits differs from the last one published (`queues::unchanged` compares without building): a
+  run without `--observe`, whose listener's reader is made `Reader::without_queues`, builds none,
+  and a component process, whose telemetry sender holds a reader for life where its launcher asks
+  for `queues` and which calls `Host::deliver` every millisecond, builds none while idle
+  (`Host::queue_snapshots` counts them). A snapshot counts each binding's unacknowledged envelopes
+  in one pass over the envelopes in flight. `Sender::publish` takes the staging instant, the host's
+  `clock.wall()`, which the outbox and the retry queue keep (`Sender::oldest_staged`); the scrape
+  writes the reader's civil time less the oldest, 0 when none waits. The snapshot holds each
+  periodic binding's `Timer::pending_from` (its pending tick's
   deadline, else its next grid deadline; none while its tick is open or it is stopping), and the
   scrape writes 1 where that instant is at or before the reader's clock: a deadline that passed
   since the last `advance` shows without the host's thread. A series is written from the first
   scrape that finds it non-zero, then on every scrape, at 0 too, remembered by the recorder as an
   entity's rows are. In one process the host stages, flushes and acknowledges within one call, so
   between calls these gauges are mostly 0; what waits builds up across processes. A deployed run
-  writes none of them: the control process writes only what a telemetry frame carries, and the
-  frame does not change (`story:deployed-queue-gauges`). A served run on the system clock starts
+  writes them on its control process from each running instance's last frame, which carries the
+  instance's own reading where its launcher asks for it (`story:deployed-queue-gauges`). A served
+  run on the system clock starts
   its periodic bindings (`story:periodic-bindings-in-run`), so `spindle_timer_pending_ticks` reads
   1 between a deadline and the turn that runs its tick.
 - **The topology is derived, never authored**: from the loaded specifications and the routes the

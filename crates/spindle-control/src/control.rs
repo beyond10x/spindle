@@ -397,6 +397,7 @@ impl Control {
                 catalogues.insert(component.name.clone(), catalogue);
             }
         }
+        let reportable = spindle_ingress::reportable_queues(&ir);
 
         let Plan {
             mut planned,
@@ -420,6 +421,7 @@ impl Control {
                 instances,
             },
             catalogues,
+            reportable,
             options.window,
             Arc::clone(&options.clock),
         ));

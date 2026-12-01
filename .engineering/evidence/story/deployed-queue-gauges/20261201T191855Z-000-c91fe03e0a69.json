@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-01T19:18:55Z",
+  "actor": "human:operator",
+  "artifact": "story:deployed-queue-gauges",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w58-gauges at a2910fe3f: the acceptance cases of spindle-telemetry, spindle-host, spindle-ingress, the control process and the CLI red on the base tree (they do not build against it) and green after; the adversary's 7 cases green after round 2, its defects F1 (a snapshot per deliver) and F2 (the age series at 0) fixed there. (local gate on aa7511ea4: task check 2903 passed, check:postgres 233 passed, check:vm 102 passed, gate-scripts 194 cases)"
+  }
+}

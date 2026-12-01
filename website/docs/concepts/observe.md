@@ -142,9 +142,11 @@ ticks are read against the run's clock at the scrape.
 | `spindle_timer_pending_ticks` | `component` (the one that accepts its command), `domain`, `kind` (`binding`), `name` | `ticks` | 1 while a periodic binding's deadline has passed and its tick has not run, else 0 |
 
 A run in one process stages, sends and acknowledges an envelope within the call that published
-it, so between calls these gauges are mostly 0: what waits builds up between processes. A
-deployed run does not write them yet, and no served run starts a periodic binding yet, so
-`spindle_timer_pending_ticks` is not written by one.
+it, so between calls these gauges are mostly 0: what waits builds up between processes. The
+control process of `deploy` writes them too, for each running instance, from what the instance's
+last telemetry frame says waits in it (see below). A served run on the system clock starts its
+periodic bindings, so `spindle_timer_pending_ticks` reads 1 between a deadline and the turn that
+runs its tick.
 
 [`--observe-series`](../reference/cli.md#run--observe-series) sets how a scrape writes the labels
 whose values come from the specification: `route`, `operation`, `command`, `outcome`, `event`,
@@ -270,6 +272,17 @@ instance's own readings. The readings are CPU seconds and memory in use, from `/
 process and from `/proc/stat` and `/proc/meminfo` inside a guest. Counters are cumulative, so a
 lost frame loses no count.
 
+A frame carries an optional field only where the launcher says its collector reads it:
+`SPINDLE_TELEMETRY_READS`, beside `SPINDLE_TELEMETRY`, lists such fields comma-separated, and the
+process launcher and the QEMU guest's init set it to `queues`. An instance ignores a word it does
+not know. With `queues`, a component process (`run --component`, `play --component`) adds what
+waits in it, read on its own clock: its outbox's envelopes and the oldest one's age, and per
+binding its unacknowledged envelopes and pending ticks, each listed from the first frame that
+finds it above 0, the age on its own, as a served run writes each series. A collector of an older
+release is never sent the field, a newer one reads an older instance's frames without it, and the
+reading ignores a key it does not know, so a key a later release adds to it does not end the
+connection.
+
 The sender runs on its own thread. With no collector, or a slow one, it drops frames and reports
 the number dropped in the next frame it delivers. A command does not wait for it. A frame counts as
 sent once it is written to the socket, which does not prove a collector read it.
@@ -320,9 +333,9 @@ token, as `?t=` or as a bearer credential, and a `Host` header of `127.0.0.1:<po
 | Route | Answers |
 |---|---|
 | `GET /api/deployment` | the components, bindings and instances with their state |
-| `GET /api/stream` | one `sample` per instance per period and one `state` per state change |
+| `GET /api/stream` | one `sample` per instance per period, without its `queues`, and one `state` per state change |
 | `GET /api/views/<component>/<view>` | the view's answer from the ingress of a running instance of a component reached over the network |
-| `GET /__spindle/metrics` | the samples of every instance as Prometheus text: the families its telemetry carries, each series with the instance's id as its last label, `placement`, at the counts of the instance's last sample |
+| `GET /__spindle/metrics` | the samples of every instance as Prometheus text: the families its telemetry carries, the four queue gauges of each running instance among them, each series with the instance's id as its last label, `placement`, at the counts of the instance's last sample |
 | `GET /__spindle/metrics/families` | those families, each with its kind and labels, `placement` last |
 
 SIGINT or SIGTERM stops every instance.

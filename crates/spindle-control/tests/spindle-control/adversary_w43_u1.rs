@@ -104,6 +104,7 @@ fn frame_of(
             memory_share: None,
         },
         dropped_frames: 0,
+        queues: None,
     }
 }
 
@@ -318,6 +319,7 @@ fn bare_frame(counters: Vec<CounterValue>, histograms: Vec<HistogramValue>) -> F
             memory_share: None,
         },
         dropped_frames: 0,
+        queues: None,
     }
 }
 
@@ -337,7 +339,10 @@ fn a_frame_with_a_counter_the_catalogue_lacks_still_writes_those_it_names() {
         vec![value("New", 9), value("A", 1), value("B", 2)],
         Vec::new(),
     );
-    let text = spindle_ingress::deployment_exposition([("a-0", &catalogue, &frame)]);
+    let text = spindle_ingress::deployment_exposition(
+        [("a-0", &catalogue, &frame)],
+        &spindle_ingress::ReportableQueues::default(),
+    );
     for line in [
         r#"spindle_commands_total{command="x.A",outcome="done",placement="a-0"} 1"#,
         r#"spindle_commands_total{command="x.B",outcome="done",placement="a-0"} 2"#,
@@ -375,7 +380,10 @@ fn a_histogram_of_a_frame_writes_one_inf_bucket_per_series() {
             sum_us: 10,
         }],
     );
-    let text = spindle_ingress::deployment_exposition([("a-0", &catalogue, &frame)]);
+    let text = spindle_ingress::deployment_exposition(
+        [("a-0", &catalogue, &frame)],
+        &spindle_ingress::ReportableQueues::default(),
+    );
     let infinite = text
         .lines()
         .filter(|line| line.contains(r#"le="+Inf""#))

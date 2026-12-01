@@ -1,12 +1,12 @@
 {
   "format": "ess-types-report/3",
-  "source_digest": "29c0e29bba6202e12e68d35bfa3f6b8b709b736aabb91a295a8c909e66abc16b",
+  "source_digest": "1c56bacb27700468201a235a6d0890c865a7466bb3e13201ccda4fc06f3391f1",
   "input": {
     "kind": "model",
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:f049014cddf1c828a9b19389dc3b758264c7e0b3982e2aaebcce17b517280fa4",
-    "projection_digest": "5798d7c9c1153aec4927298f2f3b49cb11489a9a2d1685fc75a9a72a46a2e8ae"
+    "contract_digest": "slice-sha256/2:79e1c9d696b52be8776607a64618613113ecadb731c861ab0d0139df6eba752c",
+    "projection_digest": "3fd5e8eaeef387bf55df854dad4560540f80bbd1ec60d8f54f70993549946582"
   },
   "generator_version": "0.99.2",
   "target": "typescript",
@@ -32,6 +32,7 @@
     "spindle.observe.AnswerSource": "AnswerSource",
     "spindle.observe.Binding": "Binding",
     "spindle.observe.BindingDelivery": "BindingDelivery",
+    "spindle.observe.BindingGauge": "BindingGauge",
     "spindle.observe.BindingKind": "BindingKind",
     "spindle.observe.Catalogue": "Catalogue",
     "spindle.observe.Component": "Component",
@@ -67,7 +68,9 @@
     "spindle.observe.MetricUnit": "MetricUnit",
     "spindle.observe.NodeKind": "NodeKind",
     "spindle.observe.OperationKind": "OperationKind",
+    "spindle.observe.OutboxReading": "OutboxReading",
     "spindle.observe.Payload": "Payload",
+    "spindle.observe.QueueReading": "QueueReading",
     "spindle.observe.Readiness": "Readiness",
     "spindle.observe.RecentAnswer": "RecentAnswer",
     "spindle.observe.RefusedBound": "RefusedBound",
@@ -222,6 +225,26 @@
     },
     {
       "pointer": "/$defs/spindle.observe.BindingDelivery/x-ess-name",
+      "rule": "x-ess-name",
+      "detail": "model identity and wire mapping retained in source.schema.json"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.BindingGauge/description",
+      "rule": "description",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.BindingGauge/title",
+      "rule": "title",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.BindingGauge/x-ess-kind",
+      "rule": "x-ess-kind",
+      "detail": "model identity and wire mapping retained in source.schema.json"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.BindingGauge/x-ess-name",
       "rule": "x-ess-name",
       "detail": "model identity and wire mapping retained in source.schema.json"
     },
@@ -1086,6 +1109,31 @@
       "detail": "model identity and wire mapping retained in source.schema.json"
     },
     {
+      "pointer": "/$defs/spindle.observe.OutboxReading/description",
+      "rule": "description",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.OutboxReading/properties/oldest_age_us/description",
+      "rule": "description",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.OutboxReading/title",
+      "rule": "title",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.OutboxReading/x-ess-kind",
+      "rule": "x-ess-kind",
+      "detail": "model identity and wire mapping retained in source.schema.json"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.OutboxReading/x-ess-name",
+      "rule": "x-ess-name",
+      "detail": "model identity and wire mapping retained in source.schema.json"
+    },
+    {
       "pointer": "/$defs/spindle.observe.Payload/description",
       "rule": "description",
       "detail": "retained in source.schema.json; no decoder behavior inferred"
@@ -1102,6 +1150,41 @@
     },
     {
       "pointer": "/$defs/spindle.observe.Payload/x-ess-name",
+      "rule": "x-ess-name",
+      "detail": "model identity and wire mapping retained in source.schema.json"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.QueueReading/description",
+      "rule": "description",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.QueueReading/properties/outbox/description",
+      "rule": "description",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.QueueReading/properties/pending_ticks/description",
+      "rule": "description",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.QueueReading/properties/unacknowledged/description",
+      "rule": "description",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.QueueReading/title",
+      "rule": "title",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.QueueReading/x-ess-kind",
+      "rule": "x-ess-kind",
+      "detail": "model identity and wire mapping retained in source.schema.json"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.QueueReading/x-ess-name",
       "rule": "x-ess-name",
       "detail": "model identity and wire mapping retained in source.schema.json"
     },
@@ -1472,6 +1555,11 @@
     },
     {
       "pointer": "/$defs/spindle.observe.Sample/properties/period_ms/description",
+      "rule": "description",
+      "detail": "retained in source.schema.json; no decoder behavior inferred"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.Sample/properties/queues/description",
       "rule": "description",
       "detail": "retained in source.schema.json; no decoder behavior inferred"
     },
@@ -2053,6 +2141,31 @@
       "detail": "enforce the retained model invariant statements; structural codecs do not evaluate predicates"
     },
     {
+      "pointer": "/$defs/spindle.observe.BindingGauge",
+      "rule": "closed_object",
+      "detail": "TypeScript structural assignability does not enforce exact object keys; validate additionalProperties at runtime"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.BindingGauge/properties/value",
+      "rule": "integer",
+      "detail": "TypeScript number does not enforce integrality"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.BindingGauge/properties/value",
+      "rule": "json_number_precision",
+      "detail": "TypeScript number cannot retain arbitrary JSON numeric precision; validate representability before decoding"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.BindingGauge/properties/value/minimum",
+      "rule": "minimum",
+      "detail": "validate this constraint against the source schema at runtime"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.BindingGauge/x-ess-invariants",
+      "rule": "model_invariants",
+      "detail": "enforce the retained model invariant statements; structural codecs do not evaluate predicates"
+    },
+    {
       "pointer": "/$defs/spindle.observe.Catalogue",
       "rule": "closed_object",
       "detail": "TypeScript structural assignability does not enforce exact object keys; validate additionalProperties at runtime"
@@ -2318,6 +2431,46 @@
       "detail": "TypeScript structural assignability does not enforce exact object keys; validate additionalProperties at runtime"
     },
     {
+      "pointer": "/$defs/spindle.observe.OutboxReading",
+      "rule": "closed_object",
+      "detail": "TypeScript structural assignability does not enforce exact object keys; validate additionalProperties at runtime"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.OutboxReading/properties/envelopes",
+      "rule": "integer",
+      "detail": "TypeScript number does not enforce integrality"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.OutboxReading/properties/envelopes",
+      "rule": "json_number_precision",
+      "detail": "TypeScript number cannot retain arbitrary JSON numeric precision; validate representability before decoding"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.OutboxReading/properties/envelopes/minimum",
+      "rule": "minimum",
+      "detail": "validate this constraint against the source schema at runtime"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.OutboxReading/properties/oldest_age_us",
+      "rule": "integer",
+      "detail": "TypeScript number does not enforce integrality"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.OutboxReading/properties/oldest_age_us",
+      "rule": "json_number_precision",
+      "detail": "TypeScript number cannot retain arbitrary JSON numeric precision; validate representability before decoding"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.OutboxReading/properties/oldest_age_us/minimum",
+      "rule": "minimum",
+      "detail": "validate this constraint against the source schema at runtime"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.OutboxReading/x-ess-invariants",
+      "rule": "model_invariants",
+      "detail": "enforce the retained model invariant statements; structural codecs do not evaluate predicates"
+    },
+    {
       "pointer": "/$defs/spindle.observe.Payload",
       "rule": "typescript_nominal_identity",
       "detail": "structural TypeScript aliases do not enforce distinct model newtype identities"
@@ -2326,6 +2479,11 @@
       "pointer": "/$defs/spindle.observe.Payload/x-ess-invariants",
       "rule": "model_invariants",
       "detail": "enforce the retained model invariant statements; structural codecs do not evaluate predicates"
+    },
+    {
+      "pointer": "/$defs/spindle.observe.QueueReading",
+      "rule": "closed_object",
+      "detail": "TypeScript structural assignability does not enforce exact object keys; validate additionalProperties at runtime"
     },
     {
       "pointer": "/$defs/spindle.observe.Readiness",

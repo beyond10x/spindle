@@ -7,6 +7,7 @@ title: A telemetry frame never drops its samples for its size
 relations:
 - serves: vision:spindle
 - informed_by: epic:runtime-observability-depth
+- depends_on: story:deployed-queue-gauges
 scope:
 - confidence: inferred
   path: CHANGELOG.md

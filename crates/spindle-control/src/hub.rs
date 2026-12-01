@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use hyper::body::Bytes;
 use serde_json::Value;
+use spindle_ingress::ReportableQueues;
 use spindle_telemetry::{Catalogue, Frame};
 use tokio::sync::mpsc;
 
@@ -23,9 +24,21 @@ struct Inner {
     deployment: Deployment,
     history: History,
     /// Each instance's last frame published as a sample, kept past the window: its counters are
-    /// cumulative, so an instance that exited keeps its last counts.
+    /// cumulative, so an instance that exited keeps its last counts. The frame of an instance
+    /// that is not running holds no queue reading (`story:deployed-queue-gauges` D7): what waited
+    /// in a process that ended no longer waits there.
     last: BTreeMap<String, Frame>,
     streams: Vec<mpsc::Sender<Bytes>>,
+}
+
+impl Inner {
+    /// Whether `instance` is running.
+    fn running(&self, instance: &str) -> bool {
+        self.deployment
+            .instances
+            .iter()
+            .any(|placed| placed.instance_id == instance && placed.state == InstanceState::Running)
+    }
 }
 
 /// The shared state; every method takes the lock briefly and never waits on a stream.
@@ -35,6 +48,9 @@ pub(crate) struct Hub {
     catalogues: BTreeMap<String, String>,
     /// Each component's catalogue, which the frames of its instances are read by.
     typed: BTreeMap<String, Catalogue>,
+    /// What each component may report of what waits in it, which the frames' readings are
+    /// written by (`spindle_ingress::reportable_queues`).
+    reportable: ReportableQueues,
     clock: Arc<dyn Clock>,
 }
 
@@ -42,6 +58,7 @@ impl Hub {
     pub(crate) fn new(
         deployment: Deployment,
         typed: BTreeMap<String, Catalogue>,
+        reportable: ReportableQueues,
         window: Duration,
         clock: Arc<dyn Clock>,
     ) -> Self {
@@ -63,6 +80,7 @@ impl Hub {
             }),
             catalogues,
             typed,
+            reportable,
             clock,
         }
     }
@@ -129,14 +147,19 @@ impl Hub {
         publish(&mut self.lock(), instance, sample);
     }
 
-    /// Publishes `frame` as a sample of its instance, as [`Hub::sample`] does, and keeps it as
-    /// the instance's last frame where its sequence is higher than the one held: a frame of an
-    /// older sequence, read late from a connection the sender has left, lowers no count. A frame
-    /// that does not serialize is neither published nor kept.
-    pub(crate) fn frame(&self, frame: Frame) {
-        let Ok(sample) = serde_json::to_value(&frame) else {
+    /// Publishes `frame` as a sample of its instance, as [`Hub::sample`] does, without its queue
+    /// reading (`story:deployed-queue-gauges` D6), and keeps it as the instance's last frame where
+    /// its sequence is higher than the one held: a frame of an older sequence, read late from a
+    /// connection the sender has left, lowers no count. The kept frame keeps its reading only
+    /// while the instance runs (D7). A frame that does not serialize is neither published nor
+    /// kept.
+    pub(crate) fn frame(&self, mut frame: Frame) {
+        let Ok(mut sample) = serde_json::to_value(&frame) else {
             return;
         };
+        if let Some(fields) = sample.as_object_mut() {
+            fields.remove("queues");
+        }
         let mut inner = self.lock();
         publish(&mut inner, &frame.instance_id, sample);
         let newer = inner
@@ -144,12 +167,16 @@ impl Hub {
             .get(&frame.instance_id)
             .is_none_or(|held| frame.sequence > held.sequence);
         if newer {
+            if !inner.running(&frame.instance_id) {
+                frame.queues = None;
+            }
             inner.last.insert(frame.instance_id.clone(), frame);
         }
     }
 
     /// `GET /__spindle/metrics`: the last frame of every instance with one, as Prometheus text
-    /// (`spindle_ingress::deployment_exposition`).
+    /// (`spindle_ingress::deployment_exposition`), the queue gauges of each running instance among
+    /// them.
     pub(crate) fn metrics(&self) -> String {
         let inner = self.lock();
         let instances = inner.last.iter().filter_map(|(instance, frame)| {
@@ -161,7 +188,7 @@ impl Hub {
                 .component;
             Some((instance.as_str(), self.typed.get(component)?, frame))
         });
-        spindle_ingress::deployment_exposition(instances)
+        spindle_ingress::deployment_exposition(instances, &self.reportable)
     }
 
     /// Moves `instance` to `to` and sends the change to every stream; nothing when it is already
@@ -189,6 +216,11 @@ impl Hub {
         found.state = to;
         if started.is_some() {
             found.started_at = started;
+        }
+        if to != InstanceState::Running
+            && let Some(last) = inner.last.get_mut(instance)
+        {
+            last.queues = None;
         }
         let value = serde_json::to_value(&change).unwrap_or_default();
         broadcast(&mut inner, &message("state", &value));
@@ -232,6 +264,7 @@ mod tests {
                 instances: Vec::new(),
             },
             BTreeMap::new(),
+            ReportableQueues::default(),
             WINDOW,
             Arc::new(SystemClock),
         );
@@ -306,6 +339,7 @@ mod tests {
                 instances: vec![instance("a-0"), instance("b-0")],
             },
             BTreeMap::from([("c".to_owned(), catalogue)]),
+            ReportableQueues::default(),
             WINDOW,
             clock.clone(),
         );
@@ -327,6 +361,7 @@ mod tests {
                 memory_share: None,
             },
             dropped_frames: 0,
+            queues: None,
         };
         hub.frame(frame("a-0", 3));
         let line =
