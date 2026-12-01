@@ -1,6 +1,6 @@
 # Wave 59
 
-**In progress.** Planned by the coordinator on 2026-12-01. The first story of the tracing set of
+**Delivered.** Planned by the coordinator on 2026-12-01. The first story of the tracing set of
 `epic:runtime-observability-depth`, accepted by the operator first of the four: `spindle.observe`
 declares the nouns a trace is made of (`Trace`, `Span`, their ids, levels, results and labels),
 `RequestRecord` gains an optional `trace_id`, and a checked fixture holds one rally trace. No run

@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-01
+
 ### Added
 
 - `spindle.observe.Trace` (format `spindle-trace/1`) and `spindle.observe.Span` specify the trace

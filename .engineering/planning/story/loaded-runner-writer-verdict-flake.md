@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:loaded-runner-writer-verdict-flake
 kind: story
-status: active
+status: implemented
 title: The loaded-runner writer case of the PostgreSQL job passes every CI run
 relations:
 - serves: vision:spindle
@@ -19,10 +19,11 @@ scope:
   path: crates/spindle-host/tests/spindle-host/postgres.rs
 - confidence: cited
   path: kpi/baseline/test.json
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T20:33:26Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-12-01T20:33:26Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "active", to: "implemented", at: "2026-12-01T22:23:09Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"test_result":2,"review_outcome":8}}}
 ---
 ## Outcome
 
