@@ -565,6 +565,12 @@ fn the_stream_carries_one_sample_per_instance_per_period() {
         let errors = sample.validate(&message.data);
         assert!(errors.is_empty(), "{errors:?}\n{:#}", message.data);
         assert_eq!(message.data["period_ms"], PERIOD_MS);
+        // story:deployed-queue-gauges D6: the stream leaves an instance's reading out.
+        assert!(
+            message.data.get("queues").is_none(),
+            "a streamed sample carries queues: {:#}",
+            message.data
+        );
         let instance = message.data["instance_id"]
             .as_str()
             .expect("an id")
@@ -901,8 +907,13 @@ fn samples_older_than_fifteen_minutes_are_dropped() {
 }
 
 /// The families the control process writes, `story:control-process-metrics` D2: those a frame
-/// feeds; `story:binding-external-timer-durations` D4 adds the delivery and tick lag histograms.
-const FRAMED_FAMILIES: [&str; 17] = [
+/// feeds; `story:binding-external-timer-durations` D4 adds the delivery and tick lag histograms,
+/// `story:deployed-queue-gauges` the four queue gauges.
+const FRAMED_FAMILIES: [&str; 21] = [
+    "spindle_outbox_envelopes",
+    "spindle_outbox_oldest_age_seconds",
+    "spindle_binding_unacknowledged_envelopes",
+    "spindle_timer_pending_ticks",
     "spindle_commands_total",
     "spindle_command_failures_total",
     "spindle_command_duration_seconds",
@@ -1189,4 +1200,122 @@ fn the_control_families_match_its_exposition() {
         .collect::<BTreeSet<_>>();
     assert!(!typed.is_empty(), "{}", exposition.body);
     assert_eq!(listed, typed, "{}", exposition.body);
+}
+
+/// pad-0's setting `queue_reading` (`story:deployed-queue-gauges` D8), sent in place of its host's
+/// reading: an outbox of 2 envelopes, the oldest 3 s old, and one unacknowledged envelope each of
+/// `shelve-note`, an `at_most_once` binding, and of a binding the specification does not have.
+const PAD_READING: &str = r#", queue_reading = '{"outbox":{"envelopes":2,"oldest_age_us":3000000},"unacknowledged":[{"binding":"shelve-note","value":1},{"binding":"no-such-binding","value":1}],"pending_ticks":[]}'"#;
+
+/// The four queue gauges (`story:queue-families`).
+const QUEUE_FAMILIES: [&str; 4] = [
+    "spindle_outbox_envelopes",
+    "spindle_outbox_oldest_age_seconds",
+    "spindle_binding_unacknowledged_envelopes",
+    "spindle_timer_pending_ticks",
+];
+
+/// Waits until the control process's `/__spindle/metrics` holds the sample line `line` and a
+/// series of `shelf-0`, at most [`STARTUP`] and never past `deadline`; that exposition.
+fn until_metrics_hold(deployed: &Deployed, line: &str, deadline: &Deadline) -> String {
+    let control = &deployed.control;
+    let within = deadline.step(STARTUP);
+    loop {
+        let answered = get(
+            control,
+            &with_token(control, "/__spindle/metrics"),
+            &deadline.step(ANSWER),
+        );
+        assert_eq!(answered.status, 200, "{}", answered.body);
+        let lines = sample_lines(&answered.body);
+        if lines.contains(&line)
+            && lines
+                .iter()
+                .any(|held| label_value(held, "placement") == Some("shelf-0"))
+        {
+            return answered.body;
+        }
+        if within.passed() {
+            panic!(
+                "waiting for {line} and a series of shelf-0: none after {:?} in\n{}\n{}",
+                deadline.elapsed(),
+                answered.body,
+                diagnosis(deployed, "pad-0")
+            );
+        }
+        within.pause();
+    }
+}
+
+/// story:deployed-queue-gauges D2, D8: the control process writes a running instance's outbox
+/// from its frame's reading, labelled as a served run labels it with `placement` last, and no
+/// binding its component may not report: `shelve-note` is `at_most_once` and `no-such-binding`
+/// no binding at all. shelf-0, whose own reading never held anything, writes no gauge.
+#[test]
+fn the_control_process_writes_its_instances_queue_gauges() {
+    let deadline = Deadline::start();
+    let deployed = deploy(&placement(PAD_READING, ""));
+    let text = until_metrics_hold(
+        &deployed,
+        r#"spindle_outbox_envelopes{component="pad",placement="pad-0"} 2"#,
+        &deadline,
+    );
+    let lines = sample_lines(&text);
+    assert!(
+        lines
+            .contains(&r#"spindle_outbox_oldest_age_seconds{component="pad",placement="pad-0"} 3"#),
+        "{text}"
+    );
+    assert!(
+        !text.contains("spindle_binding_unacknowledged_envelopes{"),
+        "{text}"
+    );
+    for line in &lines {
+        if QUEUE_FAMILIES.iter().any(|family| of_family(line, family)) {
+            assert_eq!(label_value(line, "placement"), Some("pad-0"), "{text}");
+        }
+    }
+}
+
+/// story:deployed-queue-gauges D7, a guard: once pad-0 has exited, the control process still
+/// writes its last counts and no longer any queue gauge of it.
+#[test]
+fn an_exited_instance_writes_no_queue_gauges() {
+    let deadline = Deadline::start();
+    let deployed = deploy(&placement(
+        &format!(r#"{PAD_READING}, exit_after_ms = "1500""#),
+        "",
+    ));
+    let control = &deployed.control;
+    let within = deadline.step(STARTUP);
+    loop {
+        if state_of(control, "pad-0", &deadline.step(ANSWER)) == "Exited" {
+            break;
+        }
+        assert!(
+            !within.passed(),
+            "waiting for pad-0 to exit after {:?}:\n{}",
+            deadline.elapsed(),
+            diagnosis(&deployed, "pad-0")
+        );
+        within.pause();
+    }
+    let text = get(
+        control,
+        &with_token(control, "/__spindle/metrics"),
+        &deadline.step(ANSWER),
+    )
+    .body;
+    let lines = sample_lines(&text);
+    assert!(
+        lines
+            .iter()
+            .any(|line| of_family(line, "spindle_commands_total")
+                && label_value(line, "placement") == Some("pad-0")),
+        "pad-0 keeps its last counts:\n{text}"
+    );
+    assert!(
+        !lines.iter().any(|line| line.starts_with("spindle_outbox_")),
+        "{text}"
+    );
 }

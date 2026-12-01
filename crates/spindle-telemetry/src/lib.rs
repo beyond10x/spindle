@@ -56,6 +56,12 @@
 //! counts them in the next ([`Frame::dropped_frames`]). [`FrameReader`] reads frames on a
 //! collector's side and refuses a line longer than [`FRAME_LIMIT`]; the sender drops a frame that
 //! long instead of sending it.
+//!
+//! A frame carries an optional field only where the launcher names it in
+//! `SPINDLE_TELEMETRY_READS`, the fields its collector reads, so a collector of an older release,
+//! which refuses a field it does not know, reads the frames it read before. With `queues` and a
+//! source ([`SenderOptions::with_queues`]), each frame carries what waits in the instance
+//! ([`Frame::queues`], a [`QueueReading`]; `story:deployed-queue-gauges`).
 
 mod catalogue;
 mod counters;
@@ -81,12 +87,12 @@ pub use catalogue::{Catalogue, Counter, Key, Kind, Source, catalogue};
 pub use counters::{CounterValue, Counters, DURATION_BOUNDS_US, HistogramValue, Snapshot};
 #[cfg(unix)]
 pub use endpoint::{
-    Connection, DEFAULT_PERIOD, ENV_TELEMETRY, ENV_TELEMETRY_PERIOD_MS, Endpoint, EndpointError,
-    MAX_UNIX_PATH, VSOCK_HOST_CID,
+    Connection, DEFAULT_PERIOD, ENV_TELEMETRY, ENV_TELEMETRY_PERIOD_MS, ENV_TELEMETRY_READS,
+    Endpoint, EndpointError, MAX_UNIX_PATH, READS_QUEUES, VSOCK_HOST_CID,
 };
 pub use frame::{
-    Answers, FRAME_LIMIT, Frame, FrameReader, PAYLOAD_LIMIT, PROTOCOL, RECENT_LIMIT, RecentAnswer,
-    ResourceReading, civil_now, timestamp,
+    Answers, BindingGauge, FRAME_LIMIT, Frame, FrameReader, OutboxReading, PAYLOAD_LIMIT, PROTOCOL,
+    QueueReading, RECENT_LIMIT, RecentAnswer, ResourceReading, civil_now, timestamp,
 };
 #[cfg(feature = "kernel")]
 pub use kernel::CountingStore;
@@ -96,4 +102,4 @@ pub use port::{
 #[cfg(unix)]
 pub use resources::{READINGS_REFUSAL, Readings, read_resources};
 #[cfg(unix)]
-pub use sender::{Delivery, Sender, SenderOptions, Transmitter};
+pub use sender::{Delivery, QueueSource, Sender, SenderOptions, Transmitter};

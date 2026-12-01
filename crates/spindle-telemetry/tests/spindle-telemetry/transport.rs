@@ -8,8 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use spindle_telemetry::{
-    Catalogue, Counter, Counters, Delivery, Endpoint, FRAME_LIMIT, FrameReader, Key, Kind, Outcome,
-    Readings, Record, SenderOptions, Source, Telemetry, Transmitter, catalogue, read_resources,
+    BindingGauge, Catalogue, Counter, Counters, Delivery, ENV_TELEMETRY, ENV_TELEMETRY_READS,
+    Endpoint, FRAME_LIMIT, FrameReader, Key, Kind, OutboxReading, Outcome, QueueReading, Readings,
+    Record, SenderOptions, Source, Telemetry, Transmitter, catalogue, read_resources,
 };
 
 const COMMAND: &str = "rally.table.OpenMatch";
@@ -236,6 +237,155 @@ fn a_frame_validates_against_the_sample_schema() {
     assert!(
         !validator.validate(&wrong).is_empty(),
         "the validator refuses a field the Sample does not declare"
+    );
+}
+
+/// One fixed queue reading: an outbox of 2, one unacknowledged binding and one pending tick.
+fn one_reading() -> QueueReading {
+    QueueReading {
+        outbox: Some(OutboxReading {
+            envelopes: 2,
+            oldest_age_us: Some(3_000_000),
+        }),
+        unacknowledged: vec![BindingGauge {
+            binding: "pin-post".to_owned(),
+            value: 1,
+        }],
+        pending_ticks: vec![BindingGauge {
+            binding: "tick".to_owned(),
+            value: 1,
+        }],
+    }
+}
+
+/// The options a launcher's variables give, `SPINDLE_TELEMETRY_READS` as `reads`, with a source
+/// of [`one_reading`].
+fn launched(socket: &Path, reads: Option<&str>) -> SenderOptions {
+    let endpoint = format!("unix:{}", socket.display());
+    SenderOptions::from_lookup(|name| match name {
+        ENV_TELEMETRY => Some(endpoint.clone()),
+        "SPINDLE_INSTANCE_ID" => Some("rally-table-0".to_owned()),
+        ENV_TELEMETRY_READS => reads.map(str::to_owned),
+        _ => None,
+    })
+    .expect("the variables are read")
+    .expect("an endpoint is given")
+    .with_queues(one_reading)
+}
+
+/// story:deployed-queue-gauges D1: a frame for a collector that names `queues` carries the
+/// instance's reading.
+#[test]
+fn a_frame_carries_queues_when_its_collector_reads_them() {
+    let (_dir, socket) = directory();
+    let transmitter = Transmitter::new(counters(), launched(&socket, Some("queues")));
+    assert_eq!(transmitter.frame().queues, Some(one_reading()));
+}
+
+/// story:deployed-queue-gauges D1, guard: without the variable, or with a word the instance does
+/// not know, a frame has exactly the keys an older collector reads.
+#[test]
+fn a_frame_for_a_collector_that_reads_no_queues_has_the_older_fields() {
+    let (_dir, socket) = directory();
+    let counters = counters();
+    for reads in [None, Some("parts")] {
+        let transmitter = Transmitter::new(counters.clone(), launched(&socket, reads));
+        let value = serde_json::to_value(transmitter.frame()).expect("the frame serialises");
+        let keys = value
+            .as_object()
+            .expect("a frame is an object")
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            keys,
+            BTreeSet::from([
+                "instance_id",
+                "sequence",
+                "at",
+                "period_ms",
+                "counters",
+                "histograms",
+                "recent",
+                "resources",
+                "dropped_frames",
+            ]),
+            "{reads:?}: {value}"
+        );
+    }
+}
+
+/// story:deployed-queue-gauges D1, guard: a sample recorded before the change reads as a frame
+/// without a reading.
+#[test]
+fn a_frame_of_an_older_instance_is_read_without_queues() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../ess/fixtures/observe/samples/rally-table-0/00.json");
+    let text = std::fs::read_to_string(&path).expect("the recorded sample");
+    let frame: spindle_telemetry::Frame = serde_json::from_str(&text).expect("it is a frame");
+    assert_eq!(frame.queues, None);
+}
+
+/// story:deployed-queue-gauges, forward compatibility: a frame of a later release whose reading
+/// adds a key, to the reading, its outbox or a binding's gauge, is read without the key, so this
+/// release's collector keeps the connection; a key it does not know beside the reading is still
+/// refused, as before, since only a launcher that names `queues` gets a reading.
+#[test]
+fn a_reading_with_a_key_of_a_later_release_is_read_without_it() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../ess/fixtures/observe/samples/rally-table-0/00.json");
+    let text = std::fs::read_to_string(&path).expect("the recorded sample");
+    let mut value: serde_json::Value = serde_json::from_str(&text).expect("it is JSON");
+    value["queues"] = serde_json::json!({
+        "outbox": {"envelopes": 2, "oldest_age_us": 3_000_000, "later": 1},
+        "unacknowledged": [{"binding": "pin-post", "value": 1, "later": "x"}],
+        "pending_ticks": [{"binding": "tick", "value": 1}],
+        "later": {"nested": [1, 2]},
+    });
+    let frame: spindle_telemetry::Frame =
+        serde_json::from_value(value.clone()).expect("a reading with later keys is read");
+    assert_eq!(frame.queues, Some(one_reading()));
+
+    value["later"] = serde_json::json!(1);
+    assert!(
+        serde_json::from_value::<spindle_telemetry::Frame>(value).is_err(),
+        "a key the frame does not know beside the reading is refused"
+    );
+}
+
+/// story:deployed-queue-gauges: a frame with a reading of one outbox, one unacknowledged and one
+/// pending entry is a `spindle.observe.Sample`.
+#[test]
+fn a_frame_with_queues_validates_against_the_sample_schema() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../ess/generated/jsonschema/schema/types/spindle.observe.Sample.schema.json");
+    let source = std::fs::read_to_string(&path).expect("the Sample schema");
+    let root = "spindle.observe.Sample.document";
+    let bundle = schema_contract::bundle::import_document(
+        &source,
+        root,
+        &BTreeSet::new(),
+        schema_contract::bundle::Dialect::Draft202012,
+    )
+    .expect("the schema imports");
+    let validator = bundle.validator(root).expect("the root compiles");
+
+    let (_dir, socket) = directory();
+    let listener = UnixListener::bind(&socket).expect("the collector listens");
+    let mut transmitter = Transmitter::new(counters(), launched(&socket, Some("queues")));
+    assert_eq!(transmitter.send(), Delivery::Sent);
+    let (stream, _) = listener.accept().expect("the instance connects");
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut BufReader::new(stream), &mut line).expect("a line");
+    let value: serde_json::Value = serde_json::from_str(&line).expect("the frame is JSON");
+    assert!(
+        value["queues"].is_object(),
+        "the frame carries queues: {line}"
+    );
+    let errors = validator.validate(&value);
+    assert!(
+        errors.is_empty(),
+        "the frame is not a Sample: {errors:?}\n{line}"
     );
 }
 

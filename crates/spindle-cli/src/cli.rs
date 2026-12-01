@@ -348,7 +348,8 @@ pub enum Command {
     /// `link_within`), covering both; a peer not reached or not linked within it exits 1 naming
     /// the peer. `SPINDLE_LISTEN_FD` and `SPINDLE_INGRESS_FD` name listeners its launcher handed it
     /// already bound, served instead of binding the addresses, and with `SPINDLE_TELEMETRY` set
-    /// it sends its counters there as `spindle-telemetry/1` frames. A component reached over the
+    /// it sends its counters there as `spindle-telemetry/1` frames, each with what waits in the
+    /// component where `SPINDLE_TELEMETRY_READS` names `queues`. A component reached over the
     /// network serves its routes at the setting `ingress` (`SPINDLE_SETTING_INGRESS`), a
     /// loopback address, refusing a request that does not carry the token in the setting
     /// `ingress_token` or whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`. Before
@@ -903,7 +904,8 @@ pub enum Command {
     /// told by it. A link that closes before that, or a peer that breaks the link protocol (such
     /// as one that is not that component saying the match is over), exits 1 naming the peer, and
     /// SIGINT or SIGTERM exits 130 or 143, at any point. With `SPINDLE_TELEMETRY` set, it sends its counters there as
-    /// `spindle-telemetry/1` frames. With the setting `ingress` (`SPINDLE_SETTING_INGRESS`), the
+    /// `spindle-telemetry/1` frames, each with what waits in the component where
+    /// `SPINDLE_TELEMETRY_READS` names `queues`. With the setting `ingress` (`SPINDLE_SETTING_INGRESS`), the
     /// loopback address `deploy` gives a component reached over the network, it serves the
     /// component's routes there as `run` serves them, refusing a request that does not carry the
     /// token in the setting `ingress_token` (as `?t=` or `Authorization: Bearer`) or whose `Host` is

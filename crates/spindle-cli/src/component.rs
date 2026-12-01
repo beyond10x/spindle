@@ -686,9 +686,23 @@ fn link(
     signalled: &AtomicUsize,
 ) -> Result<ControlFlow<ExitCode, Linked>> {
     let host = &mut admitted.host;
+    // Where the launcher says its collector reads `queues`, each frame carries what waits in the
+    // component, read through a reader of the host; otherwise no reader holds the snapshot and
+    // the host builds none (`story:deployed-queue-gauges` D1).
     let telemetry = match host.shared_counters(component) {
         Some(counters) => {
-            spindle_telemetry::Sender::from_env(counters).map_err(|error| anyhow!(error))?
+            match spindle_telemetry::SenderOptions::from_env().map_err(|error| anyhow!(error))? {
+                Some(mut options) => {
+                    if options.reads_queues {
+                        options = options.with_queues(spindle_host::queue_source(host.reader()));
+                    }
+                    Some(
+                        spindle_telemetry::Sender::start(counters, options)
+                            .map_err(|error| anyhow!("starting the telemetry sender: {error}"))?,
+                    )
+                }
+                None => None,
+            }
         }
         None => None,
     };

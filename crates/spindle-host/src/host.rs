@@ -34,7 +34,9 @@ mod reader;
 mod rows;
 
 pub use component::{LinkSettings, SETTLE_WITHIN, WRITE_WITHIN};
-pub use queues::{Outboxed, PendingTick, Queues, Unacknowledged, queues};
+pub use queues::{
+    Outboxed, PendingTick, QueueListing, Queues, Unacknowledged, queue_source, queues,
+};
 pub use range::{Cursor, History, HistoryCursor, Page, Revision};
 pub use reader::Reader;
 use rows::Counted;
@@ -1906,7 +1908,7 @@ impl Host {
 
     /// How many queue snapshots this host has built ([`queues`]): one after each call that
     /// publishes one while a reader holds it, and one each time it hands out a reader
-    /// ([`Host::reader`]).
+    /// ([`Host::reader`]), each only where what waits changed since the last one built.
     pub fn queue_snapshots(&self) -> u64 {
         self.snapshots.load(Ordering::Relaxed)
     }
@@ -1917,10 +1919,26 @@ impl Host {
     /// Builds nothing while no reader holds the snapshot: none was handed out, each one handed
     /// out was dropped or made [`Reader::without_queues`]. Only [`Host::reader`] hands out a new
     /// holder, and it publishes as it does, so no reader sees a snapshot older than its own.
+    /// Builds nothing either where the last one published is still what waits
+    /// ([`queues::unchanged`]): a component process delivers every millisecond, and its queue
+    /// source holds a reader for life (`story:deployed-queue-gauges`), so an idle host builds
+    /// none, and a reader reads the same snapshot it would have been handed.
     fn publish_queues(&self) {
         if Arc::strong_count(&self.queues) == 1 {
             return;
         }
+        let last = Arc::clone(&self.queues.lock().unwrap_or_else(PoisonError::into_inner));
+        if queues::unchanged(
+            &last,
+            &self.ir,
+            self.components
+                .iter()
+                .map(|(name, component)| (name.as_str(), &component.sender)),
+            &self.timer,
+        ) {
+            return;
+        }
+        drop(last);
         let next = Arc::new(queues(
             &self.ir,
             self.components

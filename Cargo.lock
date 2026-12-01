@@ -2318,6 +2318,7 @@ version = "0.50.0"
 dependencies = [
  "ess-compiler",
  "ess-conformance",
+ "ess-domain",
  "ess-gen",
  "ess-http",
  "ess-primitives",

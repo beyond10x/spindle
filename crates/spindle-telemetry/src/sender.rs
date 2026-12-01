@@ -1,5 +1,6 @@
 //! The sender: one frame per sample period from an instance's counters to its endpoint.
 
+use std::fmt;
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -8,13 +9,32 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::counters::Counters;
 use crate::endpoint::{
-    Connection, DEFAULT_PERIOD, ENV_TELEMETRY, ENV_TELEMETRY_PERIOD_MS, Endpoint,
+    Connection, DEFAULT_PERIOD, ENV_TELEMETRY, ENV_TELEMETRY_PERIOD_MS, ENV_TELEMETRY_READS,
+    Endpoint, READS_QUEUES,
 };
-use crate::frame::{Answers, FRAME_LIMIT, Frame, ResourceReading, timestamp};
+use crate::frame::{Answers, FRAME_LIMIT, Frame, QueueReading, ResourceReading, timestamp};
 use crate::resources::{Readings, read_resources};
 
 /// The instance id variable a launcher sets.
 const ENV_INSTANCE_ID: &str = "SPINDLE_INSTANCE_ID";
+
+/// What an instance reads of what waits in it for each frame ([`SenderOptions::with_queues`]),
+/// called once per frame on the sender's thread.
+#[derive(Clone)]
+pub struct QueueSource(Arc<dyn Fn() -> QueueReading + Send + Sync>);
+
+impl QueueSource {
+    /// What waits in the instance now.
+    pub fn read(&self) -> QueueReading {
+        (self.0)()
+    }
+}
+
+impl fmt::Debug for QueueSource {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("QueueSource")
+    }
+}
 
 /// How an instance sends its frames.
 #[derive(Debug, Clone)]
@@ -29,6 +49,12 @@ pub struct SenderOptions {
     pub readings: Readings,
     /// The answers each frame carries; none without.
     pub answers: Option<Arc<Answers>>,
+    /// Whether the collector reads a queue reading: its launcher named [`READS_QUEUES`] in
+    /// [`ENV_TELEMETRY_READS`]. Without, no frame carries one, whatever [`Self::queues`] holds.
+    pub reads_queues: bool,
+    /// What each frame reads of what waits in the instance, where the collector reads it
+    /// ([`Frame::queues`]); none without.
+    pub queues: Option<QueueSource>,
 }
 
 impl SenderOptions {
@@ -45,7 +71,19 @@ impl SenderOptions {
             period: period.max(Duration::from_millis(1)),
             readings,
             answers: None,
+            reads_queues: false,
+            queues: None,
         }
+    }
+
+    /// The same options reading what waits in the instance from `source` for each frame, which
+    /// carries it only where the collector reads it ([`Self::reads_queues`]).
+    pub fn with_queues(
+        mut self,
+        source: impl Fn() -> QueueReading + Send + Sync + 'static,
+    ) -> Self {
+        self.queues = Some(QueueSource(Arc::new(source)));
+        self
     }
 
     /// The same options reading `readings`.
@@ -61,10 +99,16 @@ impl SenderOptions {
     }
 
     /// The options a launcher gave this process: `SPINDLE_TELEMETRY`, `SPINDLE_INSTANCE_ID` and,
-    /// if set, `SPINDLE_TELEMETRY_PERIOD_MS`. `Ok(None)` when no endpoint was given; a variable
-    /// that is set but not UTF-8 is an error, never an absent endpoint.
+    /// if set, `SPINDLE_TELEMETRY_PERIOD_MS` and `SPINDLE_TELEMETRY_READS`. `Ok(None)` when no
+    /// endpoint was given; a variable that is set but not UTF-8 is an error, never an absent
+    /// endpoint.
     pub fn from_env() -> Result<Option<Self>, String> {
-        for name in [ENV_TELEMETRY, ENV_INSTANCE_ID, ENV_TELEMETRY_PERIOD_MS] {
+        for name in [
+            ENV_TELEMETRY,
+            ENV_INSTANCE_ID,
+            ENV_TELEMETRY_PERIOD_MS,
+            ENV_TELEMETRY_READS,
+        ] {
             if let Err(std::env::VarError::NotUnicode(value)) = std::env::var(name) {
                 return Err(format!("{name}={} is not UTF-8", value.display()));
             }
@@ -95,7 +139,11 @@ impl SenderOptions {
                 }
             },
         };
-        Ok(Some(Self::new(instance_id, endpoint, period)))
+        let reads_queues = lookup(ENV_TELEMETRY_READS)
+            .is_some_and(|reads| reads.split(',').any(|word| word.trim() == READS_QUEUES));
+        let mut options = Self::new(instance_id, endpoint, period);
+        options.reads_queues = reads_queues;
+        Ok(Some(options))
     }
 }
 
@@ -166,6 +214,12 @@ impl Transmitter {
                 memory_share: None,
             }),
             dropped_frames: self.dropped,
+            queues: self
+                .options
+                .queues
+                .as_ref()
+                .filter(|_| self.options.reads_queues)
+                .map(QueueSource::read),
         }
     }
 

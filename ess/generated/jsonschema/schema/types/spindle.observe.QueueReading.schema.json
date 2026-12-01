@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.QueueReading.schema.json",
+  "$ref": "#/$defs/spindle.observe.QueueReading",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:1963002bbd75027fc05c7376ca53f367ab75c98eeea19c52b36e6bb89495a587",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.BindingGauge": {
+      "title": "BindingGauge",
+      "description": "One binding's value in a queue reading, the binding by its id.",
+      "x-ess-name": "spindle.observe.BindingGauge",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "binding": {
+          "type": "string"
+        },
+        "value": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "binding",
+        "value"
+      ],
+      "additionalProperties": false,
+      "x-ess-invariants": [
+        "value >= 0"
+      ]
+    },
+    "spindle.observe.OutboxReading": {
+      "title": "OutboxReading",
+      "description": "The envelopes one instance staged and has not sent, and how long the oldest has waited.",
+      "x-ess-name": "spindle.observe.OutboxReading",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "envelopes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "oldest_age_us": {
+          "description": "The instance's civil time less the instant the oldest was staged, in microseconds; 0 when none waits. Absent until a sample found it above 0: listed on its own, as an envelope staged at the sample's instant waits at an age of 0.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "envelopes"
+      ],
+      "additionalProperties": false,
+      "x-ess-invariants": [
+        "envelopes >= 0",
+        "oldest_age_us >= 0"
+      ]
+    },
+    "spindle.observe.QueueReading": {
+      "title": "QueueReading",
+      "description": "What waits in one instance, read on its own clock when its sample was taken. An entry is listed from the first sample that finds it above 0, then in every sample, at 0 too.",
+      "x-ess-name": "spindle.observe.QueueReading",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "outbox": {
+          "$ref": "#/$defs/spindle.observe.OutboxReading",
+          "description": "The envelopes the instance staged and has not sent; absent until one waited."
+        },
+        "unacknowledged": {
+          "description": "Per at_least_once binding the instance publishes, its envelopes sent and not yet acknowledged.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/spindle.observe.BindingGauge"
+          }
+        },
+        "pending_ticks": {
+          "description": "Per periodic binding whose command the instance accepts, 1 while a tick is pending, else 0.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/spindle.observe.BindingGauge"
+          }
+        }
+      },
+      "required": [
+        "unacknowledged",
+        "pending_ticks"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

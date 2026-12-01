@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beyond10x.github.io/spindle/schema/types/spindle.observe.OutboxReading.schema.json",
+  "$ref": "#/$defs/spindle.observe.OutboxReading",
+  "x-ess-provenance": {
+    "system": "spindle",
+    "specification_version": "v1",
+    "contract_digest": "slice-sha256/2:6c09216e8262f40e978afe931365b5d8aef312877c5a68a3a9d0f45037c26e95",
+    "regenerate": "ess generate"
+  },
+  "$defs": {
+    "spindle.observe.OutboxReading": {
+      "title": "OutboxReading",
+      "description": "The envelopes one instance staged and has not sent, and how long the oldest has waited.",
+      "x-ess-name": "spindle.observe.OutboxReading",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "envelopes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "oldest_age_us": {
+          "description": "The instance's civil time less the instant the oldest was staged, in microseconds; 0 when none waits. Absent until a sample found it above 0: listed on its own, as an envelope staged at the sample's instant waits at an age of 0.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "envelopes"
+      ],
+      "additionalProperties": false,
+      "x-ess-invariants": [
+        "envelopes >= 0",
+        "oldest_age_us >= 0"
+      ]
+    }
+  }
+}

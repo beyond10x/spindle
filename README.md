@@ -294,7 +294,7 @@ routes included; `notServed`, `reset(world)` and `dispose` complete it
 | `crates/spindle-timer`, `crates/spindle-channel` | periodic bindings and event bindings |
 | `crates/spindle-target` | the deployment target contract and the process launcher |
 | `crates/spindle-qemu`, `crates/spindle-firecracker` | microVM launchers |
-| `crates/spindle-telemetry` | counters and histograms per instance, their catalogue derived from the specification, and the sender that reports them as `spindle-telemetry/1` frames over a Unix socket or vsock |
+| `crates/spindle-telemetry` | counters and histograms per instance, their catalogue derived from the specification, and the sender that reports them as `spindle-telemetry/1` frames over a Unix socket or vsock, with what waits in the instance where its launcher says the collector reads it |
 | `crates/spindle-host` | runs every component of a system in one process |
 | `crates/spindle-store-browser` | the store on the browser's IndexedDB, for a run in a page or a Service Worker |
 | `crates/spindle-wasm` | the wasm-bindgen entry a Service Worker opens: a specification compiled in the browser, its routes and the console routes answered by the same router the loopback listener calls, state in IndexedDB, external outcomes from a decisions file |

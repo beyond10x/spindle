@@ -21,7 +21,8 @@
 //!
 //! # Collect
 //!
-//! Every launched instance is given a Unix socket as its telemetry endpoint. Each
+//! Every launched instance is given a Unix socket as its telemetry endpoint, and told that the
+//! collector reads the frame's queue reading (`SPINDLE_TELEMETRY_READS=queues`). Each
 //! `spindle-telemetry/1` frame it sends becomes one `spindle.observe.Sample`, its resources
 //! replaced by what the launcher reads of the instance on the host where it reads them
 //! (`docs/design/observe.md` § 4). A connection is bound to the instance id of its first frame,
@@ -44,9 +45,9 @@
 //! |---|---|
 //! | `GET /api/deployment` | `spindle.observe.Deployment`: components and bindings from the IR, the instances of the placement with their target, request and state |
 //! | `GET /api/catalogue?component=<c>` | `spindle.observe.Catalogue`, derived from the IR |
-//! | `GET /api/stream` | Server-Sent Events: the held samples, then one `sample` per frame and one `state` per state change |
+//! | `GET /api/stream` | Server-Sent Events: the held samples, then one `sample` per frame, without its queue reading, and one `state` per state change |
 //! | `GET /api/views/<component>/<view>` | the view's answer from the ingress of a running instance of the component, as it answers |
-//! | `GET /__spindle/metrics` | the samples as Prometheus text: the families a frame feeds, each series with the placement's instance id as its last label, `placement`, every instance at the counts of its frame of the highest sequence, kept past the window (`spindle_ingress::deployment_exposition`) |
+//! | `GET /__spindle/metrics` | the samples as Prometheus text: the families a frame feeds, each series with the placement's instance id as its last label, `placement`, every instance at the counts of its frame of the highest sequence, kept past the window, and each running instance's queue gauges from that frame's reading, a binding only where its component may report it (`spindle_ingress::deployment_exposition`, `spindle_ingress::reportable_queues`) |
 //! | `GET /__spindle/metrics/families` | `spindle.observe.MetricFamilies`: those families, `placement` the last label of each (`spindle_ingress::deployment_families`) |
 //! | `GET /` | the UI, embedded at compile time from `ui/dist` |
 
