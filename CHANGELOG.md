@@ -47,6 +47,10 @@ are Spindle's releases.
   ends with `kpi: take: <dir>: <n> figures of lanes <lanes> measured, <w> taken into the
   baseline`, so a take that changes nothing still names what it read
   (`story:kpi-take-refuses-an-empty-measurement`).
+- `test.workspace.step_ms` is seeded from 20 Gate attempts of one commit: 58.1 to 87.0 s, median
+  65200 ms (was 76299 ms), band 51 % (was 40 %), so its edge moves from 106.8 s to 98.5 s under
+  the 120 s budget; the wider band carries `approval-record:wave54-approval`
+  (`story:test-step-headroom`).
 
 ## [0.47.0] - 2026-11-30
 
