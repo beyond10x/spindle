@@ -6,7 +6,8 @@ status: accepted
 title: An HTTP caller proves its actor through a header a trusted proxy sets
 relations:
 - decides: story:http-caller-proves-actor
-revision: 2
+- decides: story:front-ingress
+revision: 3
 transitions:
 - {from: "proposed", to: "accepted", at: "2026-11-10T09:45:52Z", actor: "human:timo", revision: 2}
 ---
@@ -48,3 +49,31 @@ stay possible later as other sources of the same caller.
 
 The operator, 2026-11-10: "i accept all ADRs", in answer to a report listing A, B and C with A
 recommended.
+
+## Amendment 2026-11-30: the front of a split run
+
+The front of a split run is a caller source (`story:front-ingress`, D2 A).
+
+- `run --front` proves each request's caller with its own caller source, one of those a served run
+  has: `--fixed-actor` with `--fixed-caller`, `--trusted-caller-header` with
+  `--trusted-caller-secret` (option A), or `--caller-token` (option B). It checks the caller and
+  the grant as a served run does, and refuses an unproven or ungranted request itself; nothing is
+  forwarded for it.
+- The front acts as the trusted proxy of option A towards each component. It sends the caller it
+  proved as `Spindle-Caller: {"actor", "caller"}` and the secret read from `--front-secret <FILE>`
+  in `Spindle-Proxy-Secret`. A component started with
+  `run --component --trusted-caller-header Spindle-Caller --trusted-caller-secret <FILE>` trusts
+  that header only beside that secret; without the secret, or with another, a request is refused
+  `403` naming no actor, and without the ingress token `401` before that.
+- The `ingress_token` is not the secret: the control process holds that token for its view reads
+  and could otherwise assert any caller (option C of D2, not taken). Each component does not run
+  the front's caller source itself (option B of D2, not taken), so no component fetches a key set
+  or trusts the outside proxy's secret.
+- Both mismatches fail closed. A proving component behind a front that sends no caller answers
+  `403`; a plain component behind a proving front answers a command that reads its caller `501`,
+  the grant already checked at the front.
+- The Decision above stays as written: B and C stay possible later as other sources of the same
+  caller. The front is one more place a caller source runs, not a new kind of proof.
+
+The owner accepted `story:front-ingress` on 2026-11-30 with D2 A: a process in front of the
+components changes how a split run is reached, and the front becomes a caller source recorded here.
