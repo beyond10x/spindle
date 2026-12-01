@@ -1,0 +1,50 @@
+domain: porch.ledger
+summary: Ledger entries any caller may make, reading no caller.
+types:
+  - name: porch.ledger.EntryId
+    kind: newtype
+    of: Uuid
+entities:
+  - name: porch.ledger.Entry
+    identity:
+      name: entry_id
+      type: porch.ledger.EntryId
+    fields:
+      - name: note
+        type: String
+    lifecycle:
+      initial: Made
+      states: [Made]
+      terminal: [Made]
+commands:
+  - name: porch.ledger.MakeEntry
+    input:
+      - name: entry_id
+        type: porch.ledger.EntryId
+      - name: note
+        type: String
+    outcomes:
+      - name: made
+        creates: porch.ledger.Entry
+        instance: entry_id
+        sets:
+          note: input.note
+        emits: [porch.ledger.EntryMade]
+        payload:
+          porch.ledger.EntryMade:
+            entry_id: input.entry_id
+        summary: The entry is made.
+events:
+  - name: porch.ledger.EntryMade
+    fields:
+      - name: entry_id
+        type: porch.ledger.EntryId
+views:
+  - name: porch.ledger.Entries
+    source: porch.ledger.Entry
+    consistency: read_your_writes
+    fields:
+      - name: entry_id
+        type: porch.ledger.EntryId
+      - name: note
+        type: String

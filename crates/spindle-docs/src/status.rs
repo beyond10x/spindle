@@ -403,6 +403,13 @@ pub const CAPABILITIES: &[Capability] = &[
     ),
     shipped(
         "Rally",
+        "One front for a split run",
+        "b10x-spindle run --front serves the routes of every component reached over the network and forwards each request to the run --component process that accepts it, proving the caller and checking the grant first; rally as three processes behind one front reaches the same MatchState as one process after the same commands.",
+        "/docs/examples/rally",
+        "crates/spindle-cli/tests/spindle-cli/front.rs::the_front_reaches_the_accepting_component",
+    ),
+    shipped(
+        "Rally",
         "Three microVMs",
         "Each rally component in its own microVM, one b10x-spindle play per VM in its per-component mode, joined by TCP channels across the VM network, plays a match to a winner; one placement (examples/rally/placement.toml) runs on QEMU and on Firecracker. Its tests run with task check:vm on a host with /dev/kvm, and in the Firecracker VM CI job, which is not a required check.",
         "/docs/examples/rally",

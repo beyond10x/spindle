@@ -261,7 +261,7 @@ pub(crate) fn callers(
 /// Refuses a fixed caller `ir` would refuse on the first command sent as it ([`Caller::fixed`]):
 /// an actor it does not declare, or a caller that is not one of that actor's, by the kernel's own
 /// binding ([`spindle_kernel::caller_binds`]).
-fn fixed(ir: &EssIr, caller: &Caller) -> Result<()> {
+pub(crate) fn fixed(ir: &EssIr, caller: &Caller) -> Result<()> {
     match caller.fixed(ir) {
         Ok(()) => Ok(()),
         Err(unbound @ Unfixed::Unbound { .. }) => Err(anyhow::Error::new(unbound)
@@ -944,7 +944,7 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
 
 /// Prints the line a served run prints once it listens:
 /// `{"listening": "<address>", "components": [...]}`.
-fn listening(listener: &Listener, components: &[String]) -> Result<()> {
+pub(crate) fn listening(listener: &Listener, components: &[String]) -> Result<()> {
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
     writeln!(
@@ -1221,7 +1221,7 @@ fn escalation(escalated: &Escalated) -> String {
 }
 
 /// How long the run waits, once it stops, for the answers it handed back to be written.
-const CLOSE_GRACE: Duration = Duration::from_secs(2);
+pub(crate) const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
 /// The refusal of a request taken by a leader that lost a lease of its store (D4).
 const LEASE_LOST: &str = "the run lost the lease of its store to another process and exits";

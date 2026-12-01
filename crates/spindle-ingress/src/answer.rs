@@ -325,7 +325,7 @@ pub(crate) fn reading(
 }
 
 /// Who a request is answered as, and the input its path carries ([`answered_as`]).
-type AnsweredAs<'a> = (Option<&'a Caller>, Cow<'a, Map<String, Value>>);
+pub(crate) type AnsweredAs<'a> = (Option<&'a Caller>, Cow<'a, Map<String, Value>>);
 
 /// Who a request for `route` on a model `ir` is answered as, and the input its path carries: on
 /// a route whose requests prove their caller, `proven` once the model binds it, and otherwise the
@@ -336,7 +336,7 @@ type AnsweredAs<'a> = (Option<&'a Caller>, Cow<'a, Map<String, Value>>);
 /// its caller, served without one, is refused `403` rather than naming what it reads. Only then
 /// is a path the router left unread read ([`Carried::Unread`]), `400` for a variable that does
 /// not read.
-fn answered_as<'a>(
+pub(crate) fn answered_as<'a>(
     ir: &EssIr,
     route: &'a Route,
     proven: Option<&'a Caller>,

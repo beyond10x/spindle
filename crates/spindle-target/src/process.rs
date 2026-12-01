@@ -35,6 +35,11 @@ pub const ENV_SETTING_PREFIX: &str = "SPINDLE_SETTING_";
 /// Prefix of one variable per peer component, named by [`env_name`] of the component. Its value
 /// is the address of every peer of that component, comma-separated, in plan order.
 pub const ENV_PEER_PREFIX: &str = "SPINDLE_PEER_";
+/// Prefix of one variable per component reached over the network, named by [`env_name`] of the
+/// component: its value is the address of that component's ingress, which `run --front` forwards
+/// the component's requests to. Not `SPINDLE_INGRESS_`, so no component reads
+/// [`ENV_INGRESS_FD`] as its own.
+pub const ENV_INGRESS_OF_PREFIX: &str = "SPINDLE_INGRESS_OF_";
 
 /// The longest a dropped instance is given between `SIGTERM` and `SIGKILL`, so that dropping one
 /// never blocks for the launcher's whole grace period.
