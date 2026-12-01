@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:cross-component-view-refused
 kind: story
-status: active
+status: implemented
 title: A view that needs another process's store is refused by name
 relations:
 - serves: vision:spindle
@@ -67,10 +67,11 @@ scope:
   path: kpi/baseline/test.json
 - confidence: cited
   path: website/docs/concepts/specification.md
-revision: 9
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T12:42:10Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":6}}}
 - {from: "proposed", to: "active", at: "2026-12-01T12:42:10Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":6}}}
+- {from: "active", to: "implemented", at: "2026-12-01T14:49:52Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"test_result":2,"review_outcome":7}}}
 ---
 # A view that needs another process's store is refused by name
 

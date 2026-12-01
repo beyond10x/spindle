@@ -1,6 +1,6 @@
 # Wave 56
 
-**In progress.** Planned by the coordinator on 2026-12-01. The last open story of
+**Delivered.** Planned by the coordinator on 2026-12-01. The last open story of
 `epic:split-run` (U1): in a split run, a view whose answer reads an entity owned by a component in
 another process is refused by name before any row is read, its route answers `501`, and the
 component and the front name it at start. U2 is a lane defect of `epic:kpi-ratchet`, taken on the

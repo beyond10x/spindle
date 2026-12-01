@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-01
+
 ### Added
 
 - The setting `database_transaction_timeout` sets a PostgreSQL store's transaction bound, the
