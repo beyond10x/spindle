@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use spindle_capability::Environment;
 use spindle_host::{Host, ManualClock, Reader, Seed, World};
-use spindle_kernel::Row;
+use spindle_kernel::{Change, Row, Write};
 
 const LOAN: &str = "lending.loans.Loan";
 const LOANS: &str = "lending.loans.LoanCard";
@@ -94,6 +94,26 @@ fn world(prefix: &str, count: usize, borrower: &str) -> World {
         mint: None,
         clock: None,
     }
+}
+
+/// The rows of [`world`] as one store's writes, each written as [`Host::reset_to`] writes a row of
+/// its world: an instance created (no expected version), with no event and no scan. Written in
+/// one [`spindle_kernel::Store::commit_all`], they are one append group.
+pub(crate) fn world_writes(prefix: &str, count: usize, borrower: &str) -> Vec<Write> {
+    world(prefix, count, borrower)
+        .rows
+        .into_iter()
+        .map(|seed| {
+            Write::Commit(Change {
+                entity: seed.entity,
+                identity: seed.identity,
+                expected: None,
+                row: seed.row,
+                events: Vec::new(),
+                scanned: Vec::new(),
+            })
+        })
+        .collect()
 }
 
 /// How many loans `reader` counts now.
@@ -412,6 +432,45 @@ pub(crate) fn small_view_not_paid_for(mut host: Host, held: usize, within: Durat
         &format!("joining a member beside a read of the members, with {held} loans held"),
         (idle, reading),
         within,
+    );
+}
+
+/// The PostgreSQL cases' measurement on `host`, whose store already holds `held` loans, written
+/// before the host opened ([`world_writes`]): the reader counts and lists them all before the
+/// deadline starts, then every block of commands runs under the deadline `within`, which bounds
+/// the blocks alone, whatever a round trip costs before them. Fails where a mode timed fewer
+/// than every block's commands, naming both counts, then compares as [`assert_not_paid_for`],
+/// and prints the loans, the counts, the trimmed means and the time the blocks took.
+pub(crate) fn held_small_view_not_paid_for(mut host: Host, held: usize, within: Duration) {
+    let reader = host.reader();
+    let counted = loans(&reader);
+    let listed = reader.list(LOANS).expect("the loans list").len();
+    assert!(
+        counted == held && listed == held,
+        "the reader counts {counted} loans and lists {listed} before the measurement, where the \
+         store holds the {held} written before the host opened"
+    );
+    let started = Instant::now();
+    let (idle, reading, _) = joins(&mut host, &reader, read_members, timed, started + within);
+    let took = started.elapsed();
+    let every = BLOCK * BLOCKS;
+    assert!(
+        idle.len() == every && reading.len() == every,
+        "{} idle and {} reading commands ran within the deadline of {within:?} with {held} loans \
+         held, where every block run times {every} in each mode",
+        idle.len(),
+        reading.len()
+    );
+    let means = (trimmed_mean(idle.clone()), trimmed_mean(reading.clone()));
+    assert_not_paid_for(
+        &format!("joining a member beside a read of the members, with {held} loans held"),
+        (idle, reading),
+        within,
+    );
+    eprintln!(
+        "small view: {held} loans held; {every} idle and {every} reading commands; trimmed mean \
+         {:?} idle, {:?} reading; the blocks took {took:?} of {within:?}",
+        means.0, means.1
     );
 }
 

@@ -19,8 +19,8 @@ use spindle_host::{Host, ManualClock, Stores};
 use spindle_kernel::{Database, PostgresStore, Store, StoreError};
 
 use crate::adversary_concurrent_reads::{
-    purge_counted_whole, reads_each_command_once_it_returns, reset_counted_whole,
-    small_view_not_paid_for,
+    held_small_view_not_paid_for, purge_counted_whole, reads_each_command_once_it_returns,
+    reset_counted_whole, world_writes,
 };
 use crate::concurrent_reads::{environment, prefixes_read, rows_fixture};
 
@@ -50,14 +50,40 @@ fn host(pool: usize) -> Host {
 
 /// [`host`], keeping `desk` under the component name `component`.
 fn host_on(pool: usize, component: &str) -> Host {
+    supplied(Box::new(store_of(pool, component)))
+}
+
+/// [`host`], whose store holds `held` loans written before the host opens ([`hold`]).
+fn holding(pool: usize, held: usize) -> Host {
+    let mut store = store_of(pool, &fresh());
+    hold(&mut store, held);
+    supplied(Box::new(store))
+}
+
+/// Writes `held` loans into `store` in one group, one transaction, the rows a reset to
+/// `world("held", held, "reader-0")` writes ([`world_writes`]), so that a case measures with
+/// them held and none of its time goes to writing them.
+fn hold(store: &mut PostgresStore, held: usize) {
+    store
+        .commit_all(&world_writes("held", held, "reader-0"))
+        .unwrap_or_else(|error| panic!("the {held} loans are written in one group: {error}"));
+}
+
+/// The PostgreSQL store of the component `component`, opened as `run` opens it, with `pool`
+/// connections.
+fn store_of(pool: usize, component: &str) -> PostgresStore {
     let url = std::env::var("SPINDLE_TEST_DATABASE_URL")
         .expect("SPINDLE_TEST_DATABASE_URL names a loopback PostgreSQL (task check:postgres)");
     let mut database = Database::new(url);
     database.pool = pool;
-    let store = PostgresStore::open(&database, component, 1)
-        .unwrap_or_else(|error| panic!("the store of {component} opens: {error}"));
+    PostgresStore::open(&database, component, 1)
+        .unwrap_or_else(|error| panic!("the store of {component} opens: {error}"))
+}
+
+/// A host of the rows fixture whose component `desk` keeps its state in `store`.
+fn supplied(store: Box<dyn Store>) -> Host {
     let mut stores = Stores::new();
-    stores.insert("desk".to_owned(), Box::new(store) as Box<dyn Store>);
+    stores.insert("desk".to_owned(), store);
     Host::supplied(
         rows_fixture(),
         &environment("postgres"),
@@ -116,26 +142,32 @@ fn a_reader_counts_a_set_removal_whole() {
 
 /// [`SMALL_VIEW_HELD`] loans held, where the memory store's case holds 20,000: a reset writes
 /// each loan in a commit of its own, about 3.3 ms a loan, so 2,000 took most of the case's 33
-/// to 58 s on a 4-CPU runner (`story:postgres-lane-margin`). Each command is a round trip whose
-/// time follows the runner's load, so the reset and the blocks of commands share one deadline
-/// of [`SMALL_VIEW_WITHIN`], inside the lane's 15 s a test (0.33.0's pull request: 15.7 s with
-/// 500 loans and no deadline; `story:small-view-writer-test-within-lane-bound`). At 500 loans
-/// the reset alone took the whole deadline with 10 ms more a round trip
-/// (`adversary_w40_u6_a_loaded_runner_keeps_the_verdict_of_a_writer_that_does_not_pay`).
-/// Measured on 2026-11-29 at 200 loans, each block starting once the thread beside took its
-/// switch and running one command untimed: the case took 1.2 to 1.5 s in the lane, 5 runs of
-/// 5; a write that copied every loan while a read ran cost 5.2 to 6.4 times its own time
-/// against the comparison's bound of 4 times plus 2 ms, and failed the case 3 runs of 3.
+/// to 58 s on a 4-CPU runner (`story:postgres-lane-margin`). The loans are written before the
+/// host opens, in one group ([`holding`]), and the reader counts and lists them before the
+/// measurement starts; the blocks of commands then all run under the deadline of
+/// [`SMALL_VIEW_WITHIN`], inside the lane's 15 s a test. A reset under that deadline made two
+/// round trips a loan, each as slow as the runner's load made it, and left the blocks what it
+/// did not take: 5 and 5 commands on CI's PostgreSQL job twice
+/// (`story:loaded-runner-writer-verdict-flake`). Measured on 2026-11-29 at 200 loans, each block
+/// starting once the thread beside took its switch and running one command untimed: a write
+/// that copied every loan while a read ran cost 5.2 to 6.4 times its own time against the
+/// comparison's bound of 4 times plus 2 ms, and failed the case 3 runs of 3.
 #[test]
 #[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
 fn reading_a_small_view_does_not_make_the_writer_pay() {
-    small_view_not_paid_for(host(4), SMALL_VIEW_HELD, SMALL_VIEW_WITHIN);
+    held_small_view_not_paid_for(
+        holding(4, SMALL_VIEW_HELD),
+        SMALL_VIEW_HELD,
+        SMALL_VIEW_WITHIN,
+    );
 }
 
 /// The loans [`reading_a_small_view_does_not_make_the_writer_pay`] holds.
 const SMALL_VIEW_HELD: usize = 200;
 
-/// The deadline of [`reading_a_small_view_does_not_make_the_writer_pay`], from its start.
+/// The deadline of the blocks of one measurement of
+/// [`reading_a_small_view_does_not_make_the_writer_pay`], from the end of its setup: the loans
+/// written and counted.
 const SMALL_VIEW_WITHIN: Duration = Duration::from_secs(8);
 
 #[test]
@@ -320,33 +352,19 @@ fn adversary_w51_u1_a_quantifier_unknown_for_its_row_stays_unsupported() {
 /// so the 14.7 s beside its 16 switches of 60 ms are 12.7 ms a round trip. A floor rather than a
 /// time added on top: a round trip on a runner already that slow waits for nothing more, so the
 /// case is as loaded on every runner. 10 ms on top of CI's own round trips left one block of 5
-/// commands each way in the 8 s (run 46235172258).
+/// commands each way in the 8 s (run 46235172258). The floor now loads the round trips of the
+/// blocks of commands and of the reads before them; the loans are written before it applies
+/// ([`loaded`]).
 const LOADED: Duration = Duration::from_millis(13);
 
 /// A host of the rows fixture on a PostgreSQL store each of whose round trips takes at least
-/// `floor`, as a loaded runner's do. Reads beside the host go through the store's own reading
-/// handle and wait for nothing.
-fn loaded(pool: usize, floor: Duration) -> Host {
-    let url = std::env::var("SPINDLE_TEST_DATABASE_URL")
-        .expect("SPINDLE_TEST_DATABASE_URL names a loopback PostgreSQL (task check:postgres)");
-    let mut database = Database::new(url);
-    database.pool = pool;
-    let component = fresh();
-    let inner = PostgresStore::open(&database, &component, 1)
-        .unwrap_or_else(|error| panic!("the store of {component} opens: {error}"));
-    let mut stores = Stores::new();
-    stores.insert(
-        "desk".to_owned(),
-        Box::new(Loaded { inner, floor }) as Box<dyn Store>,
-    );
-    Host::supplied(
-        rows_fixture(),
-        &environment("postgres"),
-        Arc::new(ManualClock::new()),
-        None,
-        stores,
-    )
-    .unwrap_or_else(|error| panic!("the postgres host opens: {error}"))
+/// `floor`, as a loaded runner's do, holding `held` loans written into the bare store before the
+/// host opens ([`hold`]): one group, not floored. Reads beside the host go through the store's
+/// own reading handle and wait for nothing.
+fn loaded(pool: usize, floor: Duration, held: usize) -> Host {
+    let mut inner = store_of(pool, &fresh());
+    hold(&mut inner, held);
+    supplied(Box::new(Loaded { inner, floor }))
 }
 
 /// A PostgreSQL store each of whose round trips takes at least [`Loaded::floor`].
@@ -442,12 +460,20 @@ impl Store for Loaded {
 
 /// Adversary, wave 40 U6: on a runner as loaded as 0.33.0's ([`LOADED`] a round trip at
 /// least), a writer that pays nothing for the read keeps its verdict, with the loans the case
-/// holds ([`SMALL_VIEW_HELD`]) and inside its deadline. The reset is two round trips a loan and
-/// each join about two: at 500 loans the reset held about six of every seven round trips of the
-/// case and took the whole 8 s deadline, so no block started and the case failed with 0 idle
-/// and 0 reading commands on a writer that does not pay.
+/// holds ([`SMALL_VIEW_HELD`]) and inside its deadline, every block run. A reset under the
+/// deadline made two round trips a loan, each at least the floor: at 500 loans it took the whole
+/// 8 s, and at 200 a round trip of about 19 ms left 2 blocks (CI's PostgreSQL job, twice;
+/// `story:loaded-runner-writer-verdict-flake`). The loans are now written before the host opens,
+/// so the deadline bounds the blocks alone, and the case measures at [`LOADED`] and at twice
+/// it, each on a fresh component: with the reset, twice the floor took 10.4 s before any block.
 #[test]
 #[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
 fn adversary_w40_u6_a_loaded_runner_keeps_the_verdict_of_a_writer_that_does_not_pay() {
-    small_view_not_paid_for(loaded(4, LOADED), SMALL_VIEW_HELD, SMALL_VIEW_WITHIN);
+    for floor in [LOADED, LOADED * 2] {
+        held_small_view_not_paid_for(
+            loaded(4, floor, SMALL_VIEW_HELD),
+            SMALL_VIEW_HELD,
+            SMALL_VIEW_WITHIN,
+        );
+    }
 }

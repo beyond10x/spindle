@@ -34,6 +34,13 @@ are Spindle's releases.
   snapshot only where what waits changed since the last one, so an idle component process builds
   none, and a call waiting on its peers publishes what it waits for (`story:deployed-queue-gauges`).
 
+### Fixed
+
+- The PostgreSQL small-view cases of the concurrent-reads tests write their loans in one group
+  before the host opens and run every block of commands, 40 each way, under their deadline, so a
+  runner's load no longer decides how many commands they count; the loaded case measures at the
+  floor and at twice it. No product crate changes (`story:loaded-runner-writer-verdict-flake`).
+
 ## [0.51.0] - 2026-12-01
 
 ### Added
