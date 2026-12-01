@@ -10,7 +10,9 @@
 # - a pin whose digest the file does not have fails, names the file, and leaves nothing under
 #   that name;
 # - a fetch whose source changed under an unchanged pin fails and keeps the binary it had;
-# - a pin file without the kernel, or with a line of another shape, fails.
+# - a pin file without the kernel, or with a line of another shape, fails;
+# - a source missing at the first attempt is fetched on a retry, through the real curl with the
+#   script's own flags (story:ci-downloads-retry-every-error).
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -353,6 +355,96 @@ cases=$((cases + 1))
 ln -sfn firecracker "$d/out/vmlinux"
 if sh "$fetch" --check "$d/pins" "$d/out" >"$d.link.log" 2>&1; then
     fail "check: --check passed a vmlinux that does not link to the pinned kernel"
+fi
+
+# --- Retries (story:ci-downloads-retry-every-error) ----------------------------------------------
+# a_source_missing_at_the_first_attempt_is_fetched_on_a_retry: the real curl, with the script's
+# arguments unchanged, on a release source that appears only once the first attempt has failed.
+# A missing file:// source is curl's exit 37, which --retry alone does not retry, as it does not
+# retry an HTTP 618; --retry-all-errors does.
+# The wrapper reads no wording of curl's: under the script's --silent --show-error, curl writes to
+# stderr only the one line of each failed attempt, so the first byte on its stderr is the first
+# attempt's failure, and the count of its lines is the count of failed attempts. stderr is
+# unbuffered, and each line is written before curl waits to retry.
+
+cases=$((cases + 1))
+d=$work/retry
+release "$d" 9.9.9 "firecracker retried"
+printf 'a guest kernel\n' >"$d/vmlinux-6.1.1"
+adv_pins "$d/pins" "$d/firecracker-v9.9.9-x86_64.tgz" "$d/vmlinux-6.1.1"
+mv "$d/firecracker-v9.9.9-x86_64.tgz" "$d/firecracker-v9.9.9-x86_64.tgz.later"
+mkdir -p "$d/bin"
+{
+    echo '#!/bin/sh'
+    echo '[ -x "$REAL_CURL" ] && [ "$REAL_CURL" != "$0" ] || { echo "curl wrapper: REAL_CURL is not the real curl: $REAL_CURL" >&2; exit 2; }'
+    echo 'for a in "$@"; do url=$a; done'
+    echo 'path=${url#file://}'
+    echo 'errors=$RETRY_TRACE_DIR/${path##*/}.stderr'
+    echo ': >"$errors"'
+    echo '"$REAL_CURL" "$@" 2>"$errors" &'
+    echo 'pid=$!'
+    echo 'if [ -e "$path.later" ]; then'
+    echo '    while kill -0 "$pid" 2>/dev/null; do'
+    echo '        if [ -s "$errors" ]; then'
+    echo '            mv "$path.later" "$path"'
+    echo '            break'
+    echo '        fi'
+    echo '        sleep 0.05'
+    echo '    done'
+    echo 'fi'
+    echo 'status=0'
+    echo 'wait "$pid" || status=$?'
+    echo 'cat "$errors" >&2'
+    echo 'exit "$status"'
+} >"$d/bin/curl"
+chmod 755 "$d/bin/curl"
+errors=$d/firecracker-v9.9.9-x86_64.tgz.stderr
+real_curl=$(command -v curl)
+if PATH="$d/bin:$PATH" REAL_CURL=$real_curl RETRY_TRACE_DIR=$d sh "$fetch" "$d/pins" "$d/out" >"$d.log" 2>&1; then
+    [ "$("$d/out/firecracker" 2>&1)" = "firecracker retried" ] ||
+        fail "retry: the fetch exited 0 and $d/out/firecracker is not the release's binary: $(cat "$d.log")"
+    # At least two attempts: one or more that failed, each one line on stderr, then the one that
+    # read the source (curl exited 0).
+    failed=$(wc -l <"$errors" 2>/dev/null | tr -d ' ')
+    [ "${failed:-0}" -ge 1 ] ||
+        fail "retry: the fetch passed without a failed attempt before it, so the source was there at the first: $(cat "$d.log")"
+else
+    fail "retry: a release source missing at the first attempt was not fetched on a retry: $(cat "$d.log")"
+fi
+
+# --- Adversary, wave 57 U2 round 1 ---------------------------------------------------------------
+# adversary_the_retry_case_holds_on_the_runners_curl: the retry case's own wrapper, on a curl that
+# writes --trace-ascii as curl 8.10.1 and older do. The gate job runs this test on ubuntu-24.04,
+# whose curl is 8.5. There an info line starts "== Info: ", not "* " (src/tool_cb_dbg.c), and a
+# missing file:// source reads "Couldn't open file", not "Could not open file" (lib/file.c). The
+# real curl runs under a shim that rewords its stderr that way, line by line.
+
+cases=$((cases + 1))
+d=$work/retry-runner-curl
+release "$d" 9.9.9 "firecracker retried"
+printf 'a guest kernel\n' >"$d/vmlinux-6.1.1"
+adv_pins "$d/pins" "$d/firecracker-v9.9.9-x86_64.tgz" "$d/vmlinux-6.1.1"
+mv "$d/firecracker-v9.9.9-x86_64.tgz" "$d/firecracker-v9.9.9-x86_64.tgz.later"
+mkdir -p "$d/bin" "$d/older"
+if [ -x "$work/retry/bin/curl" ]; then
+    cp "$work/retry/bin/curl" "$d/bin/curl"
+    {
+        echo '#!/bin/sh'
+        echo "real=$(command -v curl)"
+        echo 'st=$0.status.$$'
+        echo '{ { "$real" "$@" 2>&1 1>&3 3>&-; echo $? >"$st"; } | awk '\''{ gsub(/Could not open file/, "Couldn\047t open file"); sub(/^\* /, "== Info: "); print; fflush() }'\'' >&2; } 3>&1'
+        echo 's=$(cat "$st"); rm -f "$st"; exit "$s"'
+    } >"$d/older/curl"
+    chmod 755 "$d/older/curl"
+    started=$(date +%s)
+    if PATH="$d/bin:$PATH" REAL_CURL=$d/older/curl RETRY_TRACE_DIR=$d sh "$fetch" "$d/pins" "$d/out" >"$d.log" 2>&1; then
+        [ "$("$d/out/firecracker" 2>&1)" = "firecracker retried" ] ||
+            fail "adversary_the_retry_case_holds_on_the_runners_curl: the fetch exited 0 and $d/out/firecracker is not the release's binary: $(cat "$d.log")"
+    else
+        fail "adversary_the_retry_case_holds_on_the_runners_curl: on curl 8.5's trace wording the source never appeared and the fetch failed after $(($(date +%s) - started)) s: $(cat "$d.log"); trace: $(head -n 4 "$d/firecracker-v9.9.9-x86_64.tgz.trace" 2>&1)"
+    fi
+else
+    fail "adversary_the_retry_case_holds_on_the_runners_curl: the retry case left no wrapper at $work/retry/bin/curl"
 fi
 
 rm -rf "$work"

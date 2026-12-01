@@ -144,7 +144,10 @@ sha256 each, the only place they live) into `target/firecracker/`, checks both w
 command sets `SPINDLE_FIRECRACKER` to `target/firecracker/firecracker` and
 `SPINDLE_FIRECRACKER_KERNEL` to `target/firecracker/vmlinux`, over any value of the caller, so a
 local run and the job run the same Firecracker and kernel and the test step makes no network
-call. A failed fetch does not stop the test step: the QEMU cases still run and the Firecracker
+call. The fetch, like every `curl` download of the workflows and `scripts/`, retries on any error
+(`--retry 5 --retry-all-errors --retry-max-time 120`; `--retry` alone ends at once on an answer
+such as HTTP 618), held by `check:every_download_retries_every_error`
+(`scripts/check-downloads.sh`). A failed fetch does not stop the test step: the QEMU cases still run and the Firecracker
 cases fail naming what is missing; after the test step `scripts/firecracker-fetch.sh --check`,
 which downloads and writes nothing, fails `task check:vm`. To move a pin, change its line in
 `scripts/firecracker-pins`, URL and digest together.
