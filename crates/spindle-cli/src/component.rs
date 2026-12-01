@@ -49,6 +49,37 @@ pub(crate) struct Linking<'a> {
     /// (`run --component --trusted-caller-header`, `story:front-ingress`, D2); `None` for an
     /// ingress that proves no caller.
     pub trusting: Option<Trusting>,
+    /// What the component process observes (`run --component --observe`,
+    /// `story:component-process-observe`); `None` where it answers no reserved route but the
+    /// probes.
+    pub observe: Option<Observing>,
+}
+
+/// `run --component --observe`: the surface the process serves records its requests and answers
+/// the reserved routes for the component it runs (`story:component-process-observe`).
+pub(crate) struct Observing {
+    /// How many request records it keeps (`--observe-requests`).
+    pub capacity: usize,
+    /// How its metrics write the labels taken from the specification (`--observe-series`).
+    pub series: spindle_ingress::SeriesMode,
+    /// Where a component reached in process only answers them (`--observe-listen`, D2).
+    pub listen: Option<SocketAddr>,
+}
+
+/// The one surface a component process serves, built before its host opens so the decider notes
+/// each external answer on its recorder (`story:component-process-observe`, D6), and where its
+/// listener is bound.
+struct Surfaced {
+    surface: spindle_ingress::Surface,
+    on: Serving,
+}
+
+/// Where a component process's one surface listens.
+enum Serving {
+    /// Its ingress, at the setting `ingress` (`SPINDLE_SETTING_INGRESS`) or handed over.
+    Ingress,
+    /// `--observe-listen`: the reserved routes of a component reached in process only.
+    Observe(SocketAddr),
 }
 
 /// What a component's ingress proves each request's caller by (`story:front-ingress`, D2): the
@@ -127,8 +158,9 @@ struct Admitted {
     replays: bool,
     listen: SocketAddr,
     addresses: BTreeMap<String, SocketAddr>,
-    /// What its ingress proves each request's caller by ([`Linking::trusting`]).
-    trusting: Option<Trusting>,
+    /// The surface it serves, taken by [`link`] when it binds its listener; `None` where it
+    /// serves none.
+    surfaced: Option<Surfaced>,
 }
 
 /// What keeps a component's state while it runs, released when the run ends.
@@ -181,15 +213,18 @@ fn refuse_external_causes(ir: &spindle_spec::EssIr, component: &str, command: &s
 }
 
 /// The decider of `component`'s external causes, built as a served run builds its own
-/// ([`crate::answering`], [`crate::decisions::deciding`], no recorder) over the bindings the
-/// component is admitted with on `environment`, read from `path`: a call another component's
-/// cause is bound to is neither checked nor its secret read here. `None` where nothing answers a
-/// cause, and where the component is not admitted, which [`Host::component`] then reports. A call
-/// under way is given up once `signalled` is set, its command failing as undecided, so the run
-/// exits on the signal within the launcher's grace.
+/// ([`crate::answering`], [`crate::decisions::deciding`]) over the bindings the component is
+/// admitted with on `environment`, read from `path`: a call another component's cause is bound
+/// to is neither checked nor its secret read here. Each answer is noted on `recorder`, the
+/// recorder of the surface the process observes on, where it observes one
+/// (`story:component-process-observe`, D6). `None` where nothing answers a cause, and where the
+/// component is not admitted, which [`Host::component`] then reports. A call under way is given
+/// up once `signalled` is set, its command failing as undecided, so the run exits on the signal
+/// within the launcher's grace.
 ///
 /// # Errors
 /// As [`crate::answering`] refuses.
+#[allow(clippy::too_many_arguments)]
 fn answered(
     ir: &spindle_spec::EssIr,
     environment: &Environment,
@@ -198,6 +233,7 @@ fn answered(
     decisions: Option<&Path>,
     answer_default: bool,
     signalled: &Arc<AtomicUsize>,
+    recorder: Option<&spindle_ingress::Recorder>,
 ) -> Result<Option<Box<dyn spindle_kernel::Decider + Send>>> {
     let Some(requirements) = spindle_capability::derive(ir, Some(component)) else {
         return Ok(None);
@@ -214,7 +250,8 @@ fn answered(
     } = crate::answering(ir, environment, path, &bindings, decisions, answer_default)?;
     let watched = Arc::clone(signalled);
     let calls = calls.giving_up_when(move || watched.load(Ordering::SeqCst) != 0);
-    Ok(decides.then(|| crate::decisions::deciding(&answers.calling(calls), None, None).boxed()))
+    let run = answers.calling(calls);
+    Ok(decides.then(|| crate::decisions::deciding(&run, None, recorder).boxed()))
 }
 
 /// Admits `linking.component` on its own on `clock`, as `command` (`play --component`,
@@ -247,6 +284,10 @@ fn admit(
     let parsed = Environment::parse(&text)
         .with_context(|| format!("in {}", linking.environment.display()))?;
     crate::refuse_seed(&parsed, linking.environment, command)?;
+    let surfaced = surfaced(&loaded.ir, linking)?;
+    let recorder = surfaced
+        .as_ref()
+        .and_then(|surfaced| surfaced.surface.recorder());
     let decider = match linking.causes {
         Causes::Refused => {
             crate::refuse_decisions(&parsed, linking.environment, command)?;
@@ -264,6 +305,7 @@ fn admit(
             decisions,
             answer_default,
             signalled,
+            recorder,
         )?,
     };
     let bound = durable(&loaded.ir, &parsed, component);
@@ -351,8 +393,67 @@ fn admit(
         replays,
         listen,
         addresses,
-        trusting: linking.trusting.clone(),
+        surfaced,
     }))
+}
+
+/// The one surface the process serves, built from the specification and the flags alone before
+/// its host opens (`story:component-process-observe`, D6): where the setting `ingress`
+/// (`SPINDLE_SETTING_INGRESS`) is given, its ingress's ([`ingress_surface`]); else, where
+/// `--observe-listen` is, a surface of no component, which routes no operation (D2); else none.
+/// With `--observe` it is made observing, with the flags' capacity and series mode, as a served
+/// run makes its own.
+///
+/// # Errors
+/// A surface the ingress cannot route, naming the component.
+fn surfaced(ir: &spindle_spec::EssIr, linking: &Linking<'_>) -> Result<Option<Surfaced>> {
+    let component = linking.component;
+    let listen = linking.observe.as_ref().and_then(|observe| observe.listen);
+    let (surface, on) = if ingress_given() {
+        (
+            ingress_surface(ir, component, linking.trusting.as_ref())?,
+            Serving::Ingress,
+        )
+    } else if let Some(listen) = listen {
+        (
+            spindle_ingress::Surface::new(ir, &[], None)
+                .map_err(|error| anyhow!("the observe listener of {component}: {error}"))?,
+            Serving::Observe(listen),
+        )
+    } else {
+        return Ok(None);
+    };
+    let surface = match &linking.observe {
+        Some(observe) => surface.observing_series(observe.capacity, observe.series),
+        None => surface,
+    };
+    Ok(Some(Surfaced { surface, on }))
+}
+
+/// The surface of `component`'s ingress: its routes served as `run` serves them, reaching the
+/// component alone ([`spindle_ingress::Surface::reaching`]), so a view that reads another
+/// component's entity is refused by its host (`story:cross-component-view-refused`). Where
+/// `trusting` is given, each request proves its caller in its header beside its secret
+/// ([`spindle_ingress::Surface::proving_callers`]), as a front sends them
+/// (`story:front-ingress`, D2).
+///
+/// # Errors
+/// A surface the ingress cannot route, naming the component.
+fn ingress_surface(
+    ir: &spindle_spec::EssIr,
+    component: &str,
+    trusting: Option<&Trusting>,
+) -> Result<spindle_ingress::Surface> {
+    let components = [component.to_owned()];
+    let reached = BTreeSet::from([component.to_owned()]);
+    let reaching = spindle_ingress::Surface::reaching(&reached);
+    match trusting {
+        None => reaching.fixing_callers(ir, &components, None, &[]),
+        Some(trusting) => {
+            reaching.proving_callers(ir, &components, None, &trusting.header, &trusting.secret)
+        }
+    }
+    .map_err(|error| anyhow!("the ingress of {component}: {error}"))
 }
 
 /// Runs `body` on `admitted`, then stops its host and removes its state. Whatever ends the run
@@ -447,6 +548,9 @@ pub(crate) fn run(linking: &Linking<'_>, ticking: bool) -> Result<ExitCode> {
             spindle_control::INGRESS_TOKEN_SETTING
         );
     }
+    if let Some(observe) = &linking.observe {
+        observed_where(component, networked, ingress_given(), observe.listen)?;
+    }
     ending(admitted, &signalled, |admitted| {
         let linked = match link(admitted, component, linking.link_within, false, &signalled)? {
             ControlFlow::Continue(linked) => linked,
@@ -473,6 +577,68 @@ pub(crate) fn run(linking: &Linking<'_>, ticking: bool) -> Result<ExitCode> {
     })
 }
 
+/// Whether the setting `ingress` (`SPINDLE_SETTING_INGRESS`) is given, so the component serves an
+/// ingress, whatever its reach; [`surfaced`] and [`observed_where`] both read it here.
+fn ingress_given() -> bool {
+    std::env::var(ingress_variable()).is_ok()
+}
+
+/// Checks where `run --component --observe` answers the reserved routes of `component`, before
+/// anything listens (`story:component-process-observe`, D2, D3), as [`surfaced`] chooses its one
+/// surface: a component with no ingress (not `networked`, no setting `ingress`, `ingress`)
+/// needs `--observe-listen` (`listen`); one with an ingress takes none, since its ingress answers
+/// them, whether it is reached over the network or only given the setting; the address is a
+/// loopback one; and the setting `ingress_token` guards it. Refused in that order, each naming the
+/// flag or the variable.
+///
+/// # Errors
+/// The first of those that fails.
+fn observed_where(
+    component: &str,
+    networked: bool,
+    ingress: bool,
+    listen: Option<SocketAddr>,
+) -> Result<()> {
+    let Some(listen) = listen else {
+        if !networked && !ingress {
+            bail!(
+                "--observe on {component}, which is not reached over the network \
+                 (ingress.network) and so has no ingress to answer on, needs --observe-listen \
+                 <ADDR>, a loopback address"
+            );
+        }
+        return Ok(());
+    };
+    if networked {
+        bail!(
+            "--observe-listen {listen} is given, and {component} is reached over the network \
+             (ingress.network): its ingress at {} answers the reserved routes",
+            ingress_variable()
+        );
+    }
+    if ingress {
+        bail!(
+            "--observe-listen {listen} is given, and {component} has an ingress at {}: its \
+             ingress answers the reserved routes, and a process answers them in one place; give \
+             --observe-listen or the setting {}, not both",
+            ingress_variable(),
+            spindle_control::INGRESS_SETTING
+        );
+    }
+    if !listen.ip().is_loopback() {
+        bail!("--observe-listen {listen}: the observe listener listens on a loopback address only");
+    }
+    if ingress_token().is_none() {
+        bail!(
+            "--observe-listen {listen} needs the setting {}, which guards it as it guards an \
+             ingress: {} is not set",
+            spindle_control::INGRESS_TOKEN_SETTING,
+            token_variable()
+        );
+    }
+    Ok(())
+}
+
 /// What a linked component serves on: its link listener, its ingress, and its telemetry sender,
 /// which sends while it is held.
 struct Linked {
@@ -485,10 +651,10 @@ struct Linked {
 /// a served run's does.
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
-/// A component's ingress, if it has one, closed when dropped, whatever ends the run (the link
-/// bound, a link that closes, a signal, an error): it stops taking work, so the readiness reads
-/// `503`, and each request it holds or that waits in its backlog is answered `503` instead of
-/// being cut off with the process.
+/// A component's ingress, or its observe listener (`--observe-listen`), if it has one, closed
+/// when dropped, whatever ends the run (the link bound, a link that closes, a signal, an error):
+/// it stops taking work, so the readiness reads `503`, and each request it holds or that waits
+/// in its backlog is answered `503` instead of being cut off with the process.
 struct Ingress(Option<spindle_ingress::Listener>);
 
 impl Ingress {
@@ -506,7 +672,8 @@ impl Drop for Ingress {
     }
 }
 
-/// Listens, prints `{"component", "listening", "peers"}`, connects to every peer and waits for a
+/// Listens, prints `{"component", "listening", "peers"}` (and `"observing"`, the address the
+/// `--observe-listen` listener bound, where it binds one), connects to every peer and waits for a
 /// link from each component whose events lead here, all within `link_within`; `Break` with the
 /// signal's exit status where one arrived. Where `serving` holds, the ingress is answered while
 /// the links are awaited; otherwise a request waits for every link, and the ingress reads not
@@ -530,23 +697,27 @@ fn link(
         Some(listener) => listener,
         None => TcpListener::bind(listen).with_context(|| format!("listening on {listen}"))?,
     };
-    let ingress = Ingress(ingress(
-        host,
-        component,
-        !serving,
-        admitted.trusting.as_ref(),
-    )?);
+    let observes = matches!(
+        admitted.surfaced,
+        Some(Surfaced {
+            on: Serving::Observe(_),
+            ..
+        })
+    );
+    let ingress = Ingress(ingress(admitted.surfaced.take(), component, !serving)?);
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
-    writeln!(
-        out,
-        "{}",
-        json!({
-            "component": component,
-            "listening": listener.local_addr()?.to_string(),
-            "peers": admitted.addresses.iter().map(|(peer, address)| (peer.clone(), json!(address.to_string()))).collect::<Map<_, _>>(),
-        })
-    )?;
+    let mut line = json!({
+        "component": component,
+        "listening": listener.local_addr()?.to_string(),
+        "peers": admitted.addresses.iter().map(|(peer, address)| (peer.clone(), json!(address.to_string()))).collect::<Map<_, _>>(),
+    });
+    // The address the observe listener bound, a port the system chose for `:0` among them
+    // (`story:component-process-observe`, adversary round 1 F4).
+    if let Some(observing) = ingress.get().filter(|_| observes) {
+        line["observing"] = json!(observing.local_addr().to_string());
+    }
+    writeln!(out, "{line}")?;
     out.flush()?;
 
     // A bound too large for the clock sets none.
@@ -718,22 +889,59 @@ fn ingress_variable() -> String {
     )
 }
 
-/// The component's ingress, when the control process gave it an address as the setting
-/// `ingress` (`SPINDLE_SETTING_INGRESS`): its routes served there as `run` serves them, every request
-/// refused unless it carries the token in `ingress_token` and names that address as its `Host`.
-/// Where `linking` holds, it reads not ready from its first request until
-/// [`spindle_ingress::Listener::linked`]. Where `trusting` is given, each request proves its
-/// caller in its header beside its secret ([`spindle_ingress::Surface::proving_callers`]), as a
-/// front sends them (`story:front-ingress`, D2). The surface reaches the component alone
-/// ([`spindle_ingress::Surface::reaching`]); before the listener is taken, one `not served` line
-/// is printed on stderr for each view that reads an entity another component owns, which this
-/// host refuses by name (`story:cross-component-view-refused`, D3).
+/// `SPINDLE_SETTING_INGRESS_TOKEN`: the variable the setting `ingress_token` arrives in.
+fn token_variable() -> String {
+    format!(
+        "{ENV_SETTING_PREFIX}{}",
+        env_name(spindle_control::INGRESS_TOKEN_SETTING)
+    )
+}
+
+/// The token of the setting `ingress_token`, where it is set and not empty.
+fn ingress_token() -> Option<String> {
+    std::env::var(token_variable())
+        .ok()
+        .filter(|token| !token.is_empty())
+}
+
+/// The listener of the one surface `surfaced` the process serves, every request refused unless it
+/// carries the token in `ingress_token` and names the listener's address as its `Host`; `None`
+/// where it serves none. Where `linking` holds, it reads not ready from its first request until
+/// [`spindle_ingress::Listener::linked`].
+///
+/// The component's ingress, where the control process gave it an address as the setting
+/// `ingress` (`SPINDLE_SETTING_INGRESS`), or handed it over: its routes served there as `run`
+/// serves them ([`ingress_surface`]); before the listener is taken, one `not served` line is
+/// printed on stderr for each view that reads an entity another component owns, which this host
+/// refuses by name (`story:cross-component-view-refused`, D3). The observe listener of
+/// `--observe-listen`, for a component reached in process only: bound at that address, it routes
+/// no operation and answers the reserved routes of `--observe` alone
+/// (`story:component-process-observe`, D2, D3).
 fn ingress(
-    host: &Host,
+    surfaced: Option<Surfaced>,
     component: &str,
     linking: bool,
-    trusting: Option<&Trusting>,
 ) -> Result<Option<spindle_ingress::Listener>> {
+    let Some(Surfaced { surface, on }) = surfaced else {
+        return Ok(None);
+    };
+    if let Serving::Observe(address) = on {
+        let token = ingress_token().with_context(|| {
+            format!(
+                "--observe-listen {address} is given but {} is not",
+                token_variable()
+            )
+        })?;
+        let observing = || format!("serving the observe listener of {component} on {address}");
+        let socket = TcpListener::bind(address).with_context(observing)?;
+        return if linking {
+            spindle_ingress::Listener::serve_guarded_linking(socket, surface, &token)
+        } else {
+            spindle_ingress::Listener::serve_guarded(socket, surface, &token)
+        }
+        .with_context(observing)
+        .map(Some);
+    }
     let variable = ingress_variable();
     let Ok(address) = std::env::var(&variable) else {
         return Ok(None);
@@ -744,33 +952,8 @@ fn ingress(
     if !address.ip().is_loopback() {
         bail!("{variable}={address}: the ingress listens on 127.0.0.1 only");
     }
-    let token_variable = format!(
-        "{ENV_SETTING_PREFIX}{}",
-        env_name(spindle_control::INGRESS_TOKEN_SETTING)
-    );
-    let token = std::env::var(&token_variable)
-        .ok()
-        .filter(|token| !token.is_empty())
-        .with_context(|| format!("{variable} is set but {token_variable} is not"))?;
-    let components = [component.to_owned()];
-    // This process runs the component alone: a view that reads another component's entity is
-    // refused by its host (`story:cross-component-view-refused`).
-    let reached = BTreeSet::from([component.to_owned()]);
-    let reaching = spindle_ingress::Surface::reaching(&reached);
-    let surface = match trusting {
-        None => reaching
-            .fixing_callers(host.ir(), &components, None, &[])
-            .map_err(|error| anyhow!("the ingress of {component}: {error}"))?,
-        Some(trusting) => reaching
-            .proving_callers(
-                host.ir(),
-                &components,
-                None,
-                &trusting.header,
-                &trusting.secret,
-            )
-            .map_err(|error| anyhow!("the ingress of {component}: {error}"))?,
-    };
+    let token = ingress_token()
+        .with_context(|| format!("{variable} is set but {} is not", token_variable()))?;
     for route in surface.unserved() {
         if matches!(route.operation, ess_http::Operation::View(_))
             && matches!(route.unserved(), Some(spindle_ingress::Unserved::Host(_)))

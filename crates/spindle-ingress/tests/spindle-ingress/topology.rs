@@ -39,6 +39,27 @@ fn in_memory() -> Environment {
     .expect("the in-memory environment parses")
 }
 
+/// Every store in memory, and the channel over `tcp`, as a component host needs it.
+fn in_memory_over_tcp() -> Environment {
+    Environment::parse(concat!(
+        "format = \"spindle-environment/1\"\n",
+        "name = \"topology-split\"\n",
+        "os = \"linux\"\n",
+        "arch = \"x86_64\"\n",
+        "\n",
+        "[provides]\n",
+        "\"store.durable\" = [\"memory\"]\n",
+        "\"store.ephemeral\" = [\"memory\"]\n",
+        "clock = [\"system\"]\n",
+        "timer = [\"tokio\"]\n",
+        "channel = [\"tcp\"]\n",
+        "projection = [\"in-process\"]\n",
+        "\"identity.mint\" = [\"uuid-v4\"]\n",
+        "\"ingress.network\" = [\"http-loopback\"]\n",
+    ))
+    .expect("the in-memory tcp environment parses")
+}
+
 fn object(value: Value) -> Map<String, Value> {
     match value {
         Value::Object(fields) => fields,
@@ -114,4 +135,102 @@ fn a_periodic_bindings_invokes_edge_counts_the_ticks_its_timer_fired() {
         invoking[0]["traffic"]["count"], TICKS,
         "the ticks the timer fired: {topology}"
     );
+}
+
+/// The node ids and the `(from, to, kind)` of each edge of the topology `topology`.
+fn graph(topology: &Value) -> (Vec<String>, Vec<(String, String, String)>) {
+    let text = |value: &Value| value.as_str().expect("a string").to_owned();
+    let nodes = topology["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .map(|node| text(&node["id"]))
+        .collect();
+    let edges = topology["edges"]
+        .as_array()
+        .expect("edges")
+        .iter()
+        .map(|edge| (text(&edge["from"]), text(&edge["to"]), text(&edge["kind"])))
+        .collect();
+    (nodes, edges)
+}
+
+/// `story:component-process-observe` (D4): the topology of a host that runs one component of
+/// `notes` holds that component's domain, with what it declares, and the binding that carries one
+/// of its events or invokes one of its commands; no node of the other component's domain, and no
+/// edge naming a node it left out.
+#[test]
+fn a_split_host_topology_holds_its_own_component() {
+    let spec =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../spindle-control/tests/fixtures/notes");
+    let ir = spindle_spec::load(&spec).expect("notes compiles").ir;
+    for (component, surface, own, other, kept_edge) in [
+        (
+            "pad",
+            Surface::new(&ir, &["pad".to_owned()], None).expect("pad's surface is routed"),
+            ["command:notes.pad.WriteNote", "event:notes.pad.NoteWritten"],
+            "notes.shelf",
+            (
+                "event:notes.pad.NoteWritten",
+                "binding:shelve-note",
+                "carries",
+            ),
+        ),
+        (
+            "shelf",
+            Surface::new(&ir, &[], None).expect("a surface of no component"),
+            [
+                "command:notes.shelf.ShelveNote",
+                "event:notes.shelf.NoteShelved",
+            ],
+            "notes.pad",
+            (
+                "binding:shelve-note",
+                "command:notes.shelf.ShelveNote",
+                "invokes",
+            ),
+        ),
+    ] {
+        let surface = surface.observing(16);
+        let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state directory");
+        let mut host = Host::component(
+            ir.clone(),
+            &in_memory_over_tcp(),
+            Arc::new(ManualClock::new()),
+            state.path(),
+            component,
+        )
+        .unwrap_or_else(|error| panic!("{component} is admitted: {error}"));
+        let (status, body) = get(&surface, &mut host, "/__spindle/topology");
+        assert_eq!(status, 200, "{component}: {body}");
+        let topology: Value = serde_json::from_str(&body).expect("the topology is JSON");
+        let (nodes, edges) = graph(&topology);
+        for node in own.iter().chain(&["binding:shelve-note"]) {
+            assert!(
+                nodes.iter().any(|held| held == node),
+                "{component}'s topology holds {node}: {topology}"
+            );
+        }
+        let foreign = |id: &str| {
+            id == format!("domain:{other}")
+                || id
+                    .split_once(':')
+                    .is_some_and(|(_, name)| name.starts_with(&format!("{other}.")))
+        };
+        assert!(
+            !nodes.iter().any(|node| foreign(node)),
+            "{component}'s topology holds no node of {other}: {nodes:?}"
+        );
+        assert!(
+            edges
+                .iter()
+                .all(|(from, to, _)| nodes.contains(from) && nodes.contains(to)),
+            "{component}'s topology names no node it left out in an edge: {edges:?}"
+        );
+        let (from, to, kind) = kept_edge;
+        assert!(
+            edges.contains(&(from.to_owned(), to.to_owned(), kind.to_owned())),
+            "{component}'s topology holds {kind} from {from} to {to}: {edges:?}"
+        );
+    }
 }

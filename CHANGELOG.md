@@ -6,6 +6,35 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- `run --component <name> --observe` answers `GET /__spindle/metrics`,
+  `/__spindle/metrics/families`, `/__spindle/requests` and `/__spindle/topology` for the component
+  it runs, where `--observe` beside `--component` exited 2 before; `--observe-requests` and
+  `--observe-series` are taken with it. A component reached over the network answers them on its
+  ingress, behind its token, `Host` check and, where it trusts a front, the proxy's secret; one
+  reached in process only on `--observe-listen <ADDR>`, a loopback listener guarded by the same
+  token that routes no operation, whose bound address the listening line names as `"observing"`.
+  `--observe` without `--observe-listen` on a component with no ingress, `--observe-listen` on a
+  component reached over the network or given the setting `ingress`, off loopback or without
+  `SPINDLE_SETTING_INGRESS_TOKEN` each exit 1 before anything listens. Each family counts what the
+  process ran, its external answers included, and it writes one
+  `spindle_admission_duration_seconds` sample, its component's: `Host::component` now times its
+  admission. The topology of a host that runs part of a specification leaves out the domains of
+  the components it does not run, with their nodes and every edge to them; one process answers as
+  before (`story:component-process-observe`).
+
+### Fixed
+
+- Every `curl` download of CI, the release workflow and `scripts/firecracker-fetch.sh` retries on
+  any error, a non-standard HTTP answer such as 618 included, with `--retry 5 --retry-all-errors
+  --retry-max-time 120` in place of `--retry 3`, which retried only a timeout and HTTP 408, 429,
+  500, 502, 503 and 504. `task check:every_download_retries_every_error`
+  (`scripts/check-downloads.sh`) fails naming `path:line` for a `curl` invocation without that flag
+  set, and `task check:no_script_passes_echo_a_backslash` (`scripts/check-echo.sh`) for an `echo`
+  in a script that gets a backslash, which the forge's dash reads as an escape and this host's bash
+  does not (`story:ci-downloads-retry-every-error`).
+
 ## [0.50.0] - 2026-12-01
 
 ### Added

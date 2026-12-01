@@ -148,8 +148,9 @@ impl Reader {
 
     /// How long each component's admission took when the host opened, by component name: one
     /// duration per placed component of a host opened through [`super::Host::with_stores`], the
-    /// path of `run`; none for a host opened any other way. They do not change after the host
-    /// opened.
+    /// path of `run`, and one, its own component's, of a component host
+    /// ([`super::Host::component`], the path of `run --component`); none for a host opened any
+    /// other way. They do not change after the host opened.
     pub fn admission_durations(&self) -> &BTreeMap<String, Duration> {
         &self.durations
     }
