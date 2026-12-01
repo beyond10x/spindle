@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:7d1a72ba87196f8c75de50b77abcdd3230bc73a2ed93081ea6deeb6a0dd118e3",
+    "contract_digest": "slice-sha256/2:d0247dd5b0ec6a7507ef0aa6caccc1aede02a4b552d8c5147de26b5ae38574b0",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -109,7 +109,7 @@
     },
     "spindle.observe.SpanId": {
       "title": "SpanId",
-      "description": "A span's id in the W3C Trace Context form: 16 lowercase hexadecimal digits, not all 0. The schema holds the length; the digits and the rule against all 0 are held as `TraceId`'s are.",
+      "description": "A span's id in the W3C Trace Context form: 16 lowercase hexadecimal digits, not all 0. The length, the digits and the rule against all 0 are held as `TraceId`'s are: by the rules a trace is checked against, not by the JSON Schema.",
       "x-ess-name": "spindle.observe.SpanId",
       "x-ess-kind": "newtype",
       "type": "string",

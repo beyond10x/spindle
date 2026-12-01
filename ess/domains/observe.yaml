@@ -579,9 +579,10 @@ types:
     naming:
       summary: >-
         A trace's id in the W3C Trace Context form: 32 lowercase hexadecimal digits, not all 0, as
-        OTLP/JSON and a `traceparent` header write it. The schema holds the length; the digits and
-        the rule against all 0 are held by the rules a trace is checked against
-        (`crates/spindle-cli/tests/spindle-cli/trace_nouns.rs`).
+        OTLP/JSON and a `traceparent` header write it. The invariant states the length, and the
+        JSON Schema carries it only as `x-ess-invariants`, which a validator does not enforce: the
+        length, the digits and the rule against all 0 are held by the rules a trace is checked
+        against (`crates/spindle-cli/tests/spindle-cli/trace_nouns.rs`).
     invariants:
       - value.utf8_bytes == 32
 
@@ -591,8 +592,8 @@ types:
     naming:
       summary: >-
         A span's id in the W3C Trace Context form: 16 lowercase hexadecimal digits, not all 0. The
-        schema holds the length; the digits and the rule against all 0 are held as `TraceId`'s
-        are.
+        length, the digits and the rule against all 0 are held as `TraceId`'s are: by the rules a
+        trace is checked against, not by the JSON Schema.
     invariants:
       - value.utf8_bytes == 16
 

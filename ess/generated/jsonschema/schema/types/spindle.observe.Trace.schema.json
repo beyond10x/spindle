@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:3ea512dd1c0978ed4777ac0ffa77568d08a9c567933d4d279c665423fbea8be2",
+    "contract_digest": "slice-sha256/2:99b1e7653832c55eeadb97d0a3ce7622b5affb299ac3d50a980e9121d2fd2cb7",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -109,7 +109,7 @@
     },
     "spindle.observe.SpanId": {
       "title": "SpanId",
-      "description": "A span's id in the W3C Trace Context form: 16 lowercase hexadecimal digits, not all 0. The schema holds the length; the digits and the rule against all 0 are held as `TraceId`'s are.",
+      "description": "A span's id in the W3C Trace Context form: 16 lowercase hexadecimal digits, not all 0. The length, the digits and the rule against all 0 are held as `TraceId`'s are: by the rules a trace is checked against, not by the JSON Schema.",
       "x-ess-name": "spindle.observe.SpanId",
       "x-ess-kind": "newtype",
       "type": "string",
@@ -194,7 +194,7 @@
     },
     "spindle.observe.TraceId": {
       "title": "TraceId",
-      "description": "A trace's id in the W3C Trace Context form: 32 lowercase hexadecimal digits, not all 0, as OTLP/JSON and a `traceparent` header write it. The schema holds the length; the digits and the rule against all 0 are held by the rules a trace is checked against (`crates/spindle-cli/tests/spindle-cli/trace_nouns.rs`).",
+      "description": "A trace's id in the W3C Trace Context form: 32 lowercase hexadecimal digits, not all 0, as OTLP/JSON and a `traceparent` header write it. The invariant states the length, and the JSON Schema carries it only as `x-ess-invariants`, which a validator does not enforce: the length, the digits and the rule against all 0 are held by the rules a trace is checked against (`crates/spindle-cli/tests/spindle-cli/trace_nouns.rs`).",
       "x-ess-name": "spindle.observe.TraceId",
       "x-ess-kind": "newtype",
       "type": "string",

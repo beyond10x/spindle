@@ -1779,7 +1779,7 @@
       "x-ess-name": "spindle.observe.Span"
     },
     "spindle.observe.SpanId": {
-      "description": "A span's id in the W3C Trace Context form: 16 lowercase hexadecimal digits, not all 0. The schema holds the length; the digits and the rule against all 0 are held as `TraceId`'s are.",
+      "description": "A span's id in the W3C Trace Context form: 16 lowercase hexadecimal digits, not all 0. The length, the digits and the rule against all 0 are held as `TraceId`'s are: by the rules a trace is checked against, not by the JSON Schema.",
       "title": "SpanId",
       "type": "string",
       "x-ess-invariants": [
@@ -2044,7 +2044,7 @@
       "x-ess-name": "spindle.observe.TraceFormat"
     },
     "spindle.observe.TraceId": {
-      "description": "A trace's id in the W3C Trace Context form: 32 lowercase hexadecimal digits, not all 0, as OTLP/JSON and a `traceparent` header write it. The schema holds the length; the digits and the rule against all 0 are held by the rules a trace is checked against (`crates/spindle-cli/tests/spindle-cli/trace_nouns.rs`).",
+      "description": "A trace's id in the W3C Trace Context form: 32 lowercase hexadecimal digits, not all 0, as OTLP/JSON and a `traceparent` header write it. The invariant states the length, and the JSON Schema carries it only as `x-ess-invariants`, which a validator does not enforce: the length, the digits and the rule against all 0 are held by the rules a trace is checked against (`crates/spindle-cli/tests/spindle-cli/trace_nouns.rs`).",
       "title": "TraceId",
       "type": "string",
       "x-ess-invariants": [
@@ -2173,8 +2173,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:ddcb21c9adcfc55b4d32ae3a9288ecd8e99dc4489d00616597cd01ab67dd72ed",
-    "source_digest": "5582a057699875be28d5da5a3718dc274e9bcf0c57d22877b1a8c12b5bf9283b",
+    "contract_digest": "slice-sha256/2:5f0da054899e4a2e86c6f33002db943f55391b2c90a971a96352db00cf0962dc",
+    "source_digest": "bee077d4730a5cdbb869186d06a543bd665e452c804ccfed462ce59b7e15ab23",
     "specification_version": "v1",
     "system": "spindle"
   }

@@ -275,7 +275,16 @@ pub fn problems(trace: &Trace, ir: &EssIr) -> Vec<String> {
             );
         }
     }
-    let held: BTreeMap<String, &Span> = spans.iter().map(|span| (id(span), *span)).collect();
+    let mut holders: BTreeMap<String, Vec<&Span>> = BTreeMap::new();
+    for span in &spans {
+        holders.entry(id(span)).or_default().push(*span);
+    }
+    // The one span an id names. An id R5 names resolves to no one span, so nothing is checked
+    // against it as a parent (R8's order, R9's level, R12, R13): R5 is the line it gives.
+    let held = |id: &str| match holders.get(id).map(Vec::as_slice) {
+        Some([span]) => Some(*span),
+        _ => None,
+    };
 
     let roots: Vec<&Span> = spans
         .iter()
@@ -306,7 +315,10 @@ pub fn problems(trace: &Trace, ir: &EssIr) -> Vec<String> {
     }
     for (index, span) in spans.iter().enumerate() {
         for later in &spans[index + 1..] {
-            if start(later) == start(span) && parent(span).as_deref() == Some(id(later).as_str()) {
+            if start(later) == start(span)
+                && parent(span).as_deref() == Some(id(later).as_str())
+                && held(&id(later)).is_some()
+            {
                 say(
                     8,
                     format!(
@@ -321,7 +333,19 @@ pub fn problems(trace: &Trace, ir: &EssIr) -> Vec<String> {
 
     for span in &spans {
         let level = level(span);
-        match (level.as_str(), parent(span)) {
+        let parent_id = parent(span);
+        if let Some(parent_id) = &parent_id
+            && !holders.contains_key(parent_id)
+        {
+            say(
+                10,
+                format!(
+                    "span {}: parent {parent_id} is no span of the trace",
+                    id(span)
+                ),
+            );
+        }
+        match (level.as_str(), parent_id) {
             ("ingress", Some(_)) => say(
                 9,
                 format!("span {}: an ingress span has a parent", id(span)),
@@ -331,15 +355,8 @@ pub fn problems(trace: &Trace, ir: &EssIr) -> Vec<String> {
                 9,
                 format!("span {}: a {level} span has no parent", id(span)),
             ),
-            (_, Some(parent_id)) => match held.get(&parent_id) {
-                None => say(
-                    10,
-                    format!(
-                        "span {}: parent {parent_id} is no span of the trace",
-                        id(span)
-                    ),
-                ),
-                Some(held_parent) => {
+            (_, Some(parent_id)) => {
+                if let Some(held_parent) = held(&parent_id) {
                     let parent_level = word(&held_parent.level);
                     if !parent_levels(&level).contains(&parent_level.as_str()) {
                         say(
@@ -351,7 +368,7 @@ pub fn problems(trace: &Trace, ir: &EssIr) -> Vec<String> {
                         );
                     }
                 }
-            },
+            }
         }
     }
 
@@ -370,7 +387,7 @@ pub fn problems(trace: &Trace, ir: &EssIr) -> Vec<String> {
         }
     }
     for span in &spans {
-        let Some(held_parent) = parent(span).and_then(|parent| held.get(&parent).copied()) else {
+        let Some(held_parent) = parent(span).and_then(|parent| held(&parent)) else {
             continue;
         };
         if level(span) == "binding" {
@@ -438,10 +455,7 @@ pub fn problems(trace: &Trace, ir: &EssIr) -> Vec<String> {
         let name = present(&span.name).cloned();
         let domain = present(&span.domain).cloned();
         let component = present(&span.component).cloned();
-        let Some(kind) = kind else {
-            continue;
-        };
-        if kind == "console" {
+        if kind.as_deref() == Some("console") {
             if name.is_some() || domain.is_some() || component.is_some() {
                 say(
                     20,
@@ -453,6 +467,39 @@ pub fn problems(trace: &Trace, ir: &EssIr) -> Vec<String> {
             }
             continue;
         }
+        // R19 holds of every span R16 keeps but a console span, a span without `kind` (an
+        // unrouted request) among them.
+        let owns = match &component {
+            None => Some(None),
+            Some(component) => match model.components.get(component) {
+                Some(owns) => Some(Some(owns)),
+                None => {
+                    say(
+                        19,
+                        format!(
+                            "span {}: {component:?} is no component of the model",
+                            id(span)
+                        ),
+                    );
+                    None
+                }
+            },
+        };
+        let Some(kind) = kind else {
+            // An unrouted request names nothing of the model (D6): a `name` or `domain` it
+            // carries is declared as no `kind` says.
+            if name.is_some() || domain.is_some() {
+                say(
+                    18,
+                    format!(
+                        "span {}: a span without kind names {name:?} in domain {domain:?}, \
+                         which nothing declares as its kind says",
+                        id(span)
+                    ),
+                );
+            }
+            continue;
+        };
         let declared = name.as_deref().and_then(|name| model.domain(&kind, name));
         if declared.is_none() {
             say(
@@ -463,23 +510,7 @@ pub fn problems(trace: &Trace, ir: &EssIr) -> Vec<String> {
                 ),
             );
         }
-        let owns = match &component {
-            None => None,
-            Some(component) => match model.components.get(component) {
-                Some(owns) => Some(owns),
-                None => {
-                    say(
-                        19,
-                        format!(
-                            "span {}: {component:?} is no component of the model",
-                            id(span)
-                        ),
-                    );
-                    continue;
-                }
-            },
-        };
-        let Some(declared) = declared else {
+        let (Some(declared), Some(owns)) = (declared, owns) else {
             continue;
         };
         let wrong_domain = domain.as_ref().is_some_and(|domain| domain != declared);
