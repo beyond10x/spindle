@@ -307,6 +307,15 @@ reserves the prefix `/__spindle/` on its own listener. With `--observe` it answe
 below; without it every path under the prefix answers `404`. A specification route under the
 prefix is refused at start, flag or not. Each route answers `GET` only, any other method `405`.
 
+Every process of a split run answers `requests`, `metrics`, `metrics/families` and `topology` too,
+for the component it runs (`story:component-process-observe`): `run --component <name>
+--observe`. A component reached over the network answers them on its ingress, behind the ingress's
+token, `Host` check and, where it trusts a front, the proxy's secret; one reached in process only
+on `--observe-listen <ADDR>`, a loopback listener guarded by the same setting `ingress_token` that
+routes no operation. One surface and one recorder per process: the decider notes each external
+answer on the recorder of the surface it observes on. The counts are the process's own, and its
+host times its own admission. The front's reserved routes stay out.
+
 | route | answer | format | noun in `spindle.observe` |
 |---|---|---|---|
 | `GET /__spindle/requests` | the totals per class since start and the last N requests, newest first; `?class=` keeps only the classes it names | `spindle-requests/1` | `RequestLog` (`RequestTotals`, `RequestRecord`, `RequestClass`, `OperationKind`, `ExternalAnswer`, `AnswerSource`, `UnmetInput`) |
@@ -449,7 +458,13 @@ prefix is refused at start, flag or not. Each route answers `GET` only, any othe
   (`external:tasks.ledger.Settle/settled`); a binding by its binding id,
   which is not a qualified name (`binding:record-closure`). A binding id is unique only within its
   specification, so ids across several specifications behind one ingress are
-  `story:one-ingress-several-specifications`'s to settle.
+  `story:one-ingress-several-specifications`'s to settle. A host that runs part of a
+  specification, a component process of a split run, leaves out what another process runs
+  (`story:component-process-observe`, D4): each domain owned by a component it does not place,
+  with its commands, views, events and external causes; a binding is kept where the event it
+  carries or the command it invokes is kept, and an edge with either end left out is left out.
+  With every component placed, or none declared, nothing is left out, so one process answers as
+  before; the format does not change.
 - **Formats are enforced.** `format` is a one-value enum in each answer (`spindle-requests/1`,
   `spindle-topology/1`), so the schema refuses any other; a status class is one of `2xx`, `3xx`,
   `4xx`, `5xx`; a request log's `capacity` is 1 to 10 000.

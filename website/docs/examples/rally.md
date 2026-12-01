@@ -135,7 +135,11 @@ answers after the same commands. A served `run` reads the same setting. With it,
 `tick` on its own wall clock, so the two states differ by the ticks each has fired. A request
 waits until every link is up, and each command is answered once everything it led to has run on
 every process. `--scenario`, `--stdin` and the flags only a served run reads, but
-`--trusted-caller-header` and `--trusted-caller-secret`, are refused with `--component` (exit 2).
+`--trusted-caller-header`, `--trusted-caller-secret` and the observe flags, are refused with
+`--component` (exit 2). With `--observe`, each process answers `/__spindle/metrics`,
+`/__spindle/metrics/families`, `/__spindle/requests` and `/__spindle/topology` for its own
+component: the table on its ingress, each player, reached in process only, on
+`--observe-listen <ADDR>`, a loopback address guarded by the same `ingress_token`.
 
 `run --front` puts one process in front of the three. It runs no component: it serves the routes
 of every component reached over the network, here the table's, and forwards each request to the

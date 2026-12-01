@@ -14,6 +14,21 @@ are Spindle's releases.
   `spindle_kernel::Database::transaction_timeout` carries it, and `PostgresStore::open` refuses a
   bound outside 1 s to 10 s. It is for tests: the PostgreSQL lane's paused-leader case runs it at
   3 s and so waits 7 s less (`story:postgres-lane-lease-case-headroom`).
+- `run --component <name> --observe` answers `GET /__spindle/metrics`,
+  `/__spindle/metrics/families`, `/__spindle/requests` and `/__spindle/topology` for the component
+  it runs, where `--observe` beside `--component` exited 2 before; `--observe-requests` and
+  `--observe-series` are taken with it. A component reached over the network answers them on its
+  ingress, behind its token, `Host` check and, where it trusts a front, the proxy's secret; one
+  reached in process only on `--observe-listen <ADDR>`, a loopback listener guarded by the same
+  token that routes no operation, whose bound address the listening line names as `"observing"`.
+  `--observe` without `--observe-listen` on a component with no ingress, `--observe-listen` on a
+  component reached over the network or given the setting `ingress`, off loopback or without
+  `SPINDLE_SETTING_INGRESS_TOKEN` each exit 1 before anything listens. Each family counts what the
+  process ran, its external answers included, and it writes one
+  `spindle_admission_duration_seconds` sample, its component's: `Host::component` now times its
+  admission. The topology of a host that runs part of a specification leaves out the domains of
+  the components it does not run, with their nodes and every edge to them; one process answers as
+  before (`story:component-process-observe`).
 
 ### Changed
 

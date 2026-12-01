@@ -1,6 +1,7 @@
 //! `story:admission-durations`: a host opened through [`Host::with_stores`], the path of
 //! `run --observe`, keeps how long each component's admission took; a host opened through
-//! [`Host::new`] or [`Host::supplied`] keeps none.
+//! [`Host::new`] or [`Host::supplied`] keeps none; a component host, opened through
+//! [`Host::component`], keeps its own component's (`story:component-process-observe`, D8).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -59,6 +60,35 @@ fn a_host_opened_with_stores_times_each_component_admission() {
         durations,
         "every reader reads the same durations"
     );
+}
+
+/// `story:component-process-observe` (D8): a component host, the host of `run --component`, times
+/// its own component's admission and only that one.
+#[test]
+fn a_component_host_times_its_own_admission() {
+    let loaded = spindle_spec::load(&root().join("examples/rally/ess")).expect("rally compiles");
+    let text = std::fs::read_to_string(root().join("examples/environments/laptop-processes.toml"))
+        .expect("laptop-processes.toml reads");
+    let environment = Environment::parse(&text).expect("an environment");
+    let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state directory");
+    let host = Host::component(
+        loaded.ir,
+        &environment,
+        Arc::new(ManualClock::new()),
+        state.path(),
+        "rally-table",
+    )
+    .unwrap_or_else(|error| panic!("laptop-processes admits the table: {error}"));
+    let reader = host.reader();
+    let durations = reader.admission_durations();
+    assert_eq!(
+        durations.keys().cloned().collect::<Vec<_>>(),
+        ["rally-table".to_owned()],
+        "one duration, the table's"
+    );
+    for (component, took) in durations {
+        assert!(*took > Duration::ZERO, "{component} took {took:?}");
+    }
 }
 
 #[test]

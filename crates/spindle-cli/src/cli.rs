@@ -363,7 +363,8 @@ pub enum Command {
     /// here: a peer that waits longer fails its request, or on a tick exits 1. A view read waits
     /// behind a call too: the component answers reads on the thread that runs its commands,
     /// where a served `run` answers them beside it. It prints
-    /// `{"component", "listening", "peers"}` once listening. A request waits until every link is
+    /// `{"component", "listening", "peers"}` once listening, with `"observing"` the address of
+    /// its `--observe-listen` listener where it binds one. A request waits until every link is
     /// up, and `GET /__spindle/ready` answers `503` with `"linking": true` until then; each
     /// command then runs with everything its events lead to on every process before it is
     /// answered, and each command it runs is printed as one JSON line, `{"ran", "cause",
@@ -399,7 +400,21 @@ pub enum Command {
     /// no actor; one without the token `401` first. One of the two flags without the other exits
     /// 1, and so does either on a component that is not reached over the network.
     /// `--trusted-caller-secret-header` exits 2 with `--component`: a front sends its secret in
-    /// `Spindle-Proxy-Secret` only.
+    /// `Spindle-Proxy-Secret` only. With `--observe`, the component process answers
+    /// `GET /__spindle/metrics`, `/__spindle/metrics/families`, `/__spindle/requests` and
+    /// `/__spindle/topology` for the component it runs, `--observe-requests` and
+    /// `--observe-series` meaning what they mean on a served run: a component reached over the
+    /// network on its ingress, behind the ingress's token and `Host` check and, where it trusts a
+    /// front's caller, the proxy's secret; one reached in process only on `--observe-listen
+    /// <ADDR>`, a loopback address guarded the same way, by the same setting. Each family counts
+    /// what this process ran: its own component's commands, bindings, stores and requests, and
+    /// the external causes it answered, so `spindle_commands_total` summed over the processes of
+    /// a split run is what one process reports after the same commands; it writes one
+    /// `spindle_admission_duration_seconds` sample, its component's. The topology holds the
+    /// domains its component owns, with their commands, views, events and external causes, and
+    /// the bindings that carry one of its events or invoke one of its commands, and no node of
+    /// another component's domain. A scrape that passes the guard waits until every link is up
+    /// and is answered on the thread that runs the component's commands.
     ///
     /// With `--front`, runs no component: it serves every command and view route of the
     /// components reached over the network and forwards each request to the process of the
@@ -653,7 +668,10 @@ pub enum Command {
         /// `GET /__spindle/live`, which every served run answers (`--seed`, `--drain`); with it or
         /// without, a binding route under that prefix, or at `/livez` or `/readyz`, which answer
         /// as `GET /__spindle/live` and `GET /__spindle/ready`, exits 1 before listening. The
-        /// listening line is the same either way. Only where `run` serves HTTP.
+        /// listening line is the same either way. Only where `run` serves HTTP, and with
+        /// `--component`, where the component process answers the same routes for the component
+        /// it runs: on its ingress, or on `--observe-listen` for a component reached in process
+        /// only (see above).
         #[arg(long, conflicts_with = "scenario")]
         observe: bool,
         /// How many request records `--observe` keeps, from 1 to 10000; the oldest is dropped
@@ -1345,12 +1363,14 @@ fn json_object(text: &str) -> Result<Map<String, Value>, String> {
 pub struct RunComponent {
     /// Run only this component, its event bindings carried over TCP (see above). Given with
     /// `--scenario`, `--stdin`, `--drop-retries`, `--clock`, `--mint-seed` or a flag only a
-    /// served run reads but `--console`, `--trusted-caller-header` and `--trusted-caller-secret`,
-    /// exits 2 before anything is loaded, `--trusted-caller-secret-header` among them, since a
-    /// front sends its secret in `Spindle-Proxy-Secret` only; `--decisions` and `--answer-default`
-    /// answer its external causes as they answer a served run's, `--state` keeps its state across
-    /// runs, and `--trusted-caller-header` and `--trusted-caller-secret` have its ingress trust
-    /// the caller a front sends it.
+    /// served run reads but `--console`, `--trusted-caller-header`, `--trusted-caller-secret`,
+    /// `--observe`, `--observe-requests` and `--observe-series`, exits 2 before anything is
+    /// loaded, `--trusted-caller-secret-header` among them, since a front sends its secret in
+    /// `Spindle-Proxy-Secret` only; `--decisions` and `--answer-default` answer its external
+    /// causes as they answer a served run's, `--state` keeps its state across runs,
+    /// `--trusted-caller-header` and `--trusted-caller-secret` have its ingress trust the caller a
+    /// front sends it, and `--observe`, `--observe-requests` and `--observe-series` have it answer
+    /// the reserved routes for its own component, on its ingress or on `--observe-listen`.
     #[arg(
         long,
         env = "SPINDLE_COMPONENT",
@@ -1370,9 +1390,6 @@ pub struct RunComponent {
             "fixed_caller",
             "trusted_caller_secret_header",
             "caller_token",
-            "observe",
-            "observe_requests",
-            "observe_series",
             "seed",
             "drain",
             "max_connections",
@@ -1385,6 +1402,19 @@ pub struct RunComponent {
     /// The address the component listens on for its peers' links; only with `--component`.
     #[arg(long, env = "SPINDLE_LISTEN", requires = "component")]
     pub listen: Option<std::net::SocketAddr>,
+    /// Where a component reached in process only, which has no ingress, answers the reserved
+    /// routes of `--observe`: a loopback address, guarded as an ingress is, by the token of the
+    /// setting `ingress_token` (`SPINDLE_SETTING_INGRESS_TOKEN`) and a `Host` of
+    /// `127.0.0.1:<port>` or `localhost:<port>`. It routes no command and no view: every other
+    /// path answers `404`. It is bound before the links are awaited, so its guard answers at once,
+    /// and a request that passes it waits until every link is up; the listening line names the
+    /// address it bound as `"observing"`, the port the system chose for port 0. Before anything
+    /// listens, exits 1 where it is missing beside `--observe` on a component with no ingress,
+    /// given for a component reached over the network or given the setting `ingress` (its
+    /// ingress answers them), off loopback, or without the token setting, in that order. Only
+    /// with `--component` and `--observe`, else exits 2.
+    #[arg(long, value_name = "ADDR", requires_all = ["component", "observe"])]
+    pub observe_listen: Option<std::net::SocketAddr>,
     /// How many seconds, at least 1, the component waits in all for its peers to listen and
     /// for their links, one bound for both; a bound too large for the clock sets none. Read
     /// from the setting `SPINDLE_SETTING_LINK_WITHIN` where the flag is not given. Only with

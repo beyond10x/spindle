@@ -192,6 +192,11 @@ top-down as SVG. The page is `ui/dist-panel/panel.html`, built by `pnpm build:pa
 A binary built without it answers `503`. Paths under `/__spindle/` belong to the run: a binding
 route there is refused at start, and without `--observe` they answer `404`.
 
+Each process of a split run answers the same routes for its own component with
+`run --component <name> --observe`: on its ingress, behind the ingress's token, or, for a
+component reached in process only, on `--observe-listen <ADDR>`, a loopback listener guarded by
+the same token. Its counts are its own, and its topology holds its own component's domains.
+
 `b10x-spindle conform ess --environment examples/environments/laptop.toml` runs the suite ESS
 synthesises from Spindle's own specification against Spindle itself, with the scenarios
 `ess/ess-inputs.yaml` lists. `task check:conformance` checks its counts against `conformance.toml`.
