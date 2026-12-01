@@ -1,0 +1,19 @@
+domain: relay.desk
+summary: Requests taken, each announced with an event of its own domain and one of the audit domain.
+commands:
+  - name: relay.desk.Take
+    input:
+      - name: request_id
+        type: String
+    outcomes:
+      - name: taken
+        emits: [relay.desk.Taken, relay.audit.Audited]
+        payload:
+          relay.desk.Taken: {request_id: input.request_id}
+          relay.audit.Audited: {request_id: input.request_id}
+        summary: The request is taken.
+events:
+  - name: relay.desk.Taken
+    fields:
+      - name: request_id
+        type: String

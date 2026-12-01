@@ -1,0 +1,19 @@
+domain: echo.ping
+summary: Pings, each answered by another.
+errors: []
+commands:
+  - name: echo.ping.Ping
+    input:
+      - name: ping_id
+        type: String
+    outcomes:
+      - name: pinged
+        emits: [echo.ping.Pinged]
+        payload:
+          echo.ping.Pinged: {ping_id: input.ping_id}
+        summary: The ping is answered by another ping.
+events:
+  - name: echo.ping.Pinged
+    fields:
+      - name: ping_id
+        type: String
