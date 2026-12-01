@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-01T12:37:19Z",
+  "actor": "human:operator",
+  "artifact": "story:front-ingress",
+  "kind": "story",
+  "revision": 11,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46642656380 (PR 153 Gate, PostgreSQL, macOS green on 8054cd589e7229d772438e087bdd74bce31f9d3f; merged 177ffa9981ed9a0c21de9375376196eecff12543)"
+  }
+}

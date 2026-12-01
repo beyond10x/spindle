@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:front-ingress
 kind: story
-status: active
+status: implemented
 title: One front ingress serves a split run's whole surface
 relations:
 - serves: vision:spindle
@@ -76,10 +76,11 @@ scope:
   path: website/docs/reference/cli.md
 - confidence: cited
   path: website/docs/status.md
-revision: 11
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T10:22:31Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-12-01T10:22:31Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":7}}}
+- {from: "active", to: "implemented", at: "2026-12-01T12:37:19Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"test_result":2,"review_outcome":8}}}
 ---
 # One front ingress serves a split run's operations
 

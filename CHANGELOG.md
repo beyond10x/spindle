@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-01
+
 ### Added
 
 - `run --front` serves a split run's whole surface from one process: it runs no component, serves
