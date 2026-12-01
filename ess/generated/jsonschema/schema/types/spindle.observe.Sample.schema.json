@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:7868138c3ccdd6eff039f3e544cae568ddaeea5703fba420c95b536193da0100",
+    "contract_digest": "slice-sha256/2:64e0a84fd51f616589e159b352d6197a2e06c4786ca2f03dac6ac6af69059fe0",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -103,14 +103,13 @@
           "minimum": 0
         },
         "oldest_age_us": {
-          "description": "The instance's civil time less the instant the oldest was staged, in microseconds; 0 when none waits.",
+          "description": "The instance's civil time less the instant the oldest was staged, in microseconds; 0 when none waits. Absent until a sample found it above 0: listed on its own, as an envelope staged at the sample's instant waits at an age of 0.",
           "type": "integer",
           "minimum": 0
         }
       },
       "required": [
-        "envelopes",
-        "oldest_age_us"
+        "envelopes"
       ],
       "additionalProperties": false,
       "x-ess-invariants": [

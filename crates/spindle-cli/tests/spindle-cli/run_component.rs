@@ -113,6 +113,7 @@ const _: () = assert!(
 const RALLY: &str = "examples/rally/ess";
 const NOTES: &str = "crates/spindle-control/tests/fixtures/notes";
 const CASCADE: &str = "crates/spindle-cli/tests/fixtures/adversary-served-cascade";
+const RESTART: &str = "crates/spindle-cli/tests/fixtures/restart";
 const LAPTOP: &str = "examples/environments/laptop.toml";
 const PROCESSES: &str = "examples/environments/laptop-processes.toml";
 const TOKEN: &str = "run-component-ingress-token";
@@ -752,59 +753,113 @@ fn a_second_specification_runs_split() {
     assert_eq!(shelved, 1, "shelf counted {counted}");
 }
 
-/// story:deployed-queue-gauges D1: `shelf` of `notes` launched as `deploy` launches it, with a
-/// telemetry endpoint and its link listener handed over; its launcher says the collector reads
-/// `queues`, so the first frame it sends carries its reading. No `pad` runs: the sender starts
-/// before the links are awaited.
+/// story:deployed-queue-gauges D1: `desk` and `archive` of the `restart` fixture launched as
+/// `deploy` launches them, with a telemetry endpoint; their launcher says the collector reads
+/// `queues`. With `archive` stopped (SIGSTOP), one `FileReport` sent to `desk` leaves the
+/// `at_least_once` envelope of `keep-copy` sent and not acknowledged while the call waits on it,
+/// and a frame of `desk` reads it: `keep-copy` at 1. An instance wired to no reading, or to an
+/// empty one, never sends that frame.
 #[test]
 fn a_component_process_sends_its_queues_to_its_collector() {
+    let deadline = Instant::now() + START_WITHIN;
+    let left = || deadline.saturating_duration_since(Instant::now());
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
     let socket = relative_to_the_crate(dir.path()).join("telemetry.sock");
     let collector = UnixListener::bind(&socket).expect("the collector listens");
     collector
         .set_nonblocking(true)
         .expect("a non-blocking collector");
-    let (shelf_link, shelf_address) = bound();
-    let (_pad_link, pad_address) = bound();
+    let (frames, received) = mpsc::channel();
+    std::thread::spawn(move || {
+        while Instant::now() < deadline {
+            match collector.accept() {
+                Ok((stream, _)) => {
+                    let frames = frames.clone();
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(START_WITHIN));
+                    std::thread::spawn(move || {
+                        let mut reader = FrameReader::new(BufReader::new(stream));
+                        while let Ok(Some(frame)) = reader.next_frame() {
+                            if frames.send(frame).is_err() {
+                                return;
+                            }
+                        }
+                    });
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+    });
+
+    let (archive_link, archive_address) = bound();
+    let (desk_link, desk_address) = bound();
+    let (ingress, ingress_address) = bound();
     let mut launcher = ProcessLauncher::new(dir.path().join("consoles"))
         .with_telemetry(&socket)
         .expect("the endpoint fits");
-    let shelf_plan = plan(NOTES, "shelf", shelf_address, &[("pad", pad_address)]);
-    launcher.hand(&shelf_plan.instance_id, shelf_link, None);
-    let shelf = launcher.launch(&shelf_plan).expect("the shelf starts");
-
-    let deadline = Instant::now() + START_WITHIN;
-    let stream = loop {
-        match collector.accept() {
-            Ok((stream, _)) => break stream,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                assert!(
-                    Instant::now() < deadline,
-                    "shelf never connected to its collector:\n{}",
-                    console(shelf.as_ref())
-                );
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(error) => panic!("accept: {error}"),
-        }
+    let archive_plan = plan(RESTART, "archive", archive_address, &[]);
+    launcher.hand(&archive_plan.instance_id, archive_link, None);
+    let archive = launcher.launch(&archive_plan).expect("the archive starts");
+    let mut desk_plan = plan(
+        RESTART,
+        "desk",
+        desk_address,
+        &[("archive", archive_address)],
+    );
+    desk_plan.settings = ingress_settings(ingress_address);
+    launcher.hand(&desk_plan.instance_id, desk_link, Some(ingress));
+    let desk = launcher.launch(&desk_plan).expect("the desk starts");
+    let texts = || {
+        format!(
+            "desk:\n{}\narchive:\n{}",
+            console(desk.as_ref()),
+            console(archive.as_ref())
+        )
     };
-    stream.set_nonblocking(false).expect("a blocking stream");
-    stream
-        .set_read_timeout(Some(
-            deadline
-                .saturating_duration_since(Instant::now())
-                .max(Duration::from_millis(1)),
-        ))
-        .expect("a read timeout");
-    let frame = FrameReader::new(BufReader::new(stream))
-        .next_frame()
-        .unwrap_or_else(|error| panic!("a frame: {error}\n{}", console(shelf.as_ref())))
-        .expect("a frame before shelf ends");
-    assert_eq!(frame.instance_id, "shelf-0");
+
+    let ready = ("GET".to_owned(), "/__spindle/ready".to_owned());
+    while call(ingress_address, &ready, None, left()).0 != 200 {
+        assert!(!left().is_zero(), "desk never read ready:\n{}", texts());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let group = archive
+        .process_group()
+        .and_then(|group| rustix::process::Pid::from_raw(i32::try_from(group).ok()?))
+        .expect("the archive runs in a process group of its own");
+    rustix::process::kill_process_group(group, rustix::process::Signal::STOP)
+        .expect("the archive is stopped");
+    let input = json!({"report_id": "r-1", "title": "quarterly"});
+    let file = route(RESTART, "desk", "restart.desk.FileReport", &input);
+    let mut unanswered =
+        TcpStream::connect(ingress_address).expect("the ingress takes a connection");
+    send(&mut unanswered, &file.0, &file.1, Some(&input));
+
+    let waiting = spindle_telemetry::BindingGauge {
+        binding: "keep-copy".to_owned(),
+        value: 1,
+    };
+    let mut last = None;
+    let read = loop {
+        let Ok(frame) = received.recv_timeout(left()) else {
+            break None;
+        };
+        if frame.instance_id != "desk-0" {
+            continue;
+        }
+        let queues = frame.queues.clone();
+        if queues
+            .as_ref()
+            .is_some_and(|queues| queues.unacknowledged.contains(&waiting))
+        {
+            break queues;
+        }
+        last = Some(frame);
+    };
+    let _ = rustix::process::kill_process_group(group, rustix::process::Signal::CONT);
     assert!(
-        frame.queues.is_some(),
-        "shelf's first frame carries no queues: {frame:?}\n{}",
-        console(shelf.as_ref())
+        read.is_some(),
+        "no frame of desk read {waiting:?} unacknowledged; its last: {last:?}\n{}",
+        texts()
     );
 }
 

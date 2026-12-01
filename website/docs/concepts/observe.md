@@ -144,8 +144,9 @@ ticks are read against the run's clock at the scrape.
 A run in one process stages, sends and acknowledges an envelope within the call that published
 it, so between calls these gauges are mostly 0: what waits builds up between processes. The
 control process of `deploy` writes them too, for each running instance, from what the instance's
-last telemetry frame says waits in it (see below), and no served run starts a periodic binding
-yet, so `spindle_timer_pending_ticks` is not written by one.
+last telemetry frame says waits in it (see below). A served run on the system clock starts its
+periodic bindings, so `spindle_timer_pending_ticks` reads 1 between a deadline and the turn that
+runs its tick.
 
 [`--observe-series`](../reference/cli.md#run--observe-series) sets how a scrape writes the labels
 whose values come from the specification: `route`, `operation`, `command`, `outcome`, `event`,
@@ -277,8 +278,10 @@ process launcher and the QEMU guest's init set it to `queues`. An instance ignor
 not know. With `queues`, a component process (`run --component`, `play --component`) adds what
 waits in it, read on its own clock: its outbox's envelopes and the oldest one's age, and per
 binding its unacknowledged envelopes and pending ticks, each listed from the first frame that
-finds it above 0. A collector of an older release is never sent the field, and a newer one reads
-an older instance's frames without it.
+finds it above 0, the age on its own, as a served run writes each series. A collector of an older
+release is never sent the field, a newer one reads an older instance's frames without it, and the
+reading ignores a key it does not know, so a key a later release adds to it does not end the
+connection.
 
 The sender runs on its own thread. With no collector, or a slow one, it drops frames and reports
 the number dropped in the next frame it delivers. A command does not wait for it. A frame counts as

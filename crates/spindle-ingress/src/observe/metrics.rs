@@ -1103,11 +1103,13 @@ fn read(
 ) {
     let mut gauges: Vec<Gauge<'_>> = Vec::new();
     if let Some(outbox) = &reading.outbox {
-        gauges.extend(outbox_gauges(
+        let [envelopes, age] = outbox_gauges(
             component,
             outbox.envelopes,
-            outbox.oldest_age_us,
-        ));
+            outbox.oldest_age_us.unwrap_or(0),
+        );
+        gauges.push(envelopes);
+        gauges.extend(outbox.oldest_age_us.is_some().then_some(age));
     }
     if let Some(reportable) = reportable {
         for (family, listed, named) in [

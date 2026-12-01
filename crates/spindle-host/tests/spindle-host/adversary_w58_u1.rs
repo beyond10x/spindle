@@ -129,7 +129,7 @@ fn an_envelope_staged_after_the_readings_clock_is_aged_0() {
         reading.outbox,
         Some(OutboxReading {
             envelopes: 1,
-            oldest_age_us: 0,
+            oldest_age_us: None,
         })
     );
 }

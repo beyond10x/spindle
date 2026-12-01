@@ -245,7 +245,7 @@ fn one_reading() -> QueueReading {
     QueueReading {
         outbox: Some(OutboxReading {
             envelopes: 2,
-            oldest_age_us: 3_000_000,
+            oldest_age_us: Some(3_000_000),
         }),
         unacknowledged: vec![BindingGauge {
             binding: "pin-post".to_owned(),
@@ -324,6 +324,33 @@ fn a_frame_of_an_older_instance_is_read_without_queues() {
     let text = std::fs::read_to_string(&path).expect("the recorded sample");
     let frame: spindle_telemetry::Frame = serde_json::from_str(&text).expect("it is a frame");
     assert_eq!(frame.queues, None);
+}
+
+/// story:deployed-queue-gauges, forward compatibility: a frame of a later release whose reading
+/// adds a key, to the reading, its outbox or a binding's gauge, is read without the key, so this
+/// release's collector keeps the connection; a key it does not know beside the reading is still
+/// refused, as before, since only a launcher that names `queues` gets a reading.
+#[test]
+fn a_reading_with_a_key_of_a_later_release_is_read_without_it() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../ess/fixtures/observe/samples/rally-table-0/00.json");
+    let text = std::fs::read_to_string(&path).expect("the recorded sample");
+    let mut value: serde_json::Value = serde_json::from_str(&text).expect("it is JSON");
+    value["queues"] = serde_json::json!({
+        "outbox": {"envelopes": 2, "oldest_age_us": 3_000_000, "later": 1},
+        "unacknowledged": [{"binding": "pin-post", "value": 1, "later": "x"}],
+        "pending_ticks": [{"binding": "tick", "value": 1}],
+        "later": {"nested": [1, 2]},
+    });
+    let frame: spindle_telemetry::Frame =
+        serde_json::from_value(value.clone()).expect("a reading with later keys is read");
+    assert_eq!(frame.queues, Some(one_reading()));
+
+    value["later"] = serde_json::json!(1);
+    assert!(
+        serde_json::from_value::<spindle_telemetry::Frame>(value).is_err(),
+        "a key the frame does not know beside the reading is refused"
+    );
 }
 
 /// story:deployed-queue-gauges: a frame with a reading of one outbox, one unacknowledged and one

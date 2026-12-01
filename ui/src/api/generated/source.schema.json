@@ -1009,14 +1009,13 @@
           "type": "integer"
         },
         "oldest_age_us": {
-          "description": "The instance's civil time less the instant the oldest was staged, in microseconds; 0 when none waits.",
+          "description": "The instance's civil time less the instant the oldest was staged, in microseconds; 0 when none waits. Absent until a sample found it above 0: listed on its own, as an envelope staged at the sample's instant waits at an age of 0.",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "envelopes",
-        "oldest_age_us"
+        "envelopes"
       ],
       "title": "OutboxReading",
       "type": "object",
@@ -1991,8 +1990,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:107fddac0fcbb67eece7c1c0aa0e404b8d15a4e0f298384760a48b1364bbe605",
-    "source_digest": "2fb56074526cf01410aba70dedf474233f3e89c1a3bd966b703556a2d7fd4f29",
+    "contract_digest": "slice-sha256/2:79e1c9d696b52be8776607a64618613113ecadb731c861ab0d0139df6eba752c",
+    "source_digest": "1c56bacb27700468201a235a6d0890c865a7466bb3e13201ccda4fc06f3391f1",
     "specification_version": "v1",
     "system": "spindle"
   }

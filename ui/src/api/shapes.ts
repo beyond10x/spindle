@@ -168,7 +168,7 @@ export const sampleShape: Shape<Sample> = {
       outbox: {
         type: 'object',
         optional: true,
-        fields: { envelopes: number, oldest_age_us: number },
+        fields: { envelopes: number, oldest_age_us: { ...number, optional: true } },
       },
       unacknowledged: {
         type: 'array',

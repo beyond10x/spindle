@@ -732,7 +732,7 @@ fn a_queue_reading_lists_an_entry_from_its_first_value() {
         reading.outbox,
         Some(OutboxReading {
             envelopes: 3,
-            oldest_age_us: 7_000_000,
+            oldest_age_us: Some(7_000_000),
         })
     );
     let tick = |value: u64| BindingGauge {
@@ -747,7 +747,7 @@ fn a_queue_reading_lists_an_entry_from_its_first_value() {
         idle.outbox,
         Some(OutboxReading {
             envelopes: 0,
-            oldest_age_us: 0,
+            oldest_age_us: Some(0),
         })
     );
     assert_eq!(idle.pending_ticks, [tick(0)]);

@@ -90,8 +90,11 @@ source `timer`).
   read on its own clock at the frame's instant (`story:deployed-queue-gauges`): its outbox's
   envelopes and the oldest one's age in microseconds, and per binding its unacknowledged
   envelopes and pending ticks, each entry listed from the first frame that finds it above 0, then
-  in every frame, at 0 too. The protocol stays `spindle-telemetry/1`: an older control process is
-  never sent the field, and a newer one reads an older instance's frames without it.
+  in every frame, at 0 too, the oldest one's age on its own as a served run lists each series (an
+  envelope staged at the frame's instant waits at an age of 0). The protocol stays
+  `spindle-telemetry/1`: an older control process is never sent the field, a newer one reads an
+  older instance's frames without it, and the reading, unlike the frame around it, ignores a key it
+  does not know, so a key a later release adds to it does not end the connection.
 - **Transport by target.** The instance writes to one endpoint given at launch as
   `SPINDLE_TELEMETRY`:
 
@@ -444,16 +447,19 @@ host times its own admission. The front's reserved routes stay out.
   senders and the timer: the host builds an immutable snapshot (`spindle_host::queues`, from each
   component's `Sender` and the `Timer`) after each publish and flush, each settle (in one process,
   and at the end of `settle_remote`, which `Host::deliver` runs), and after `advance`, `start` and
-  `stop`, and replaces one `Arc` behind a `Mutex` with it; `Reader::queues` clones that `Arc`, so
-  either side holds the lock only to clone or replace it. The host builds one only while a reader
-  holds that `Arc`, and once more as `Host::reader` hands one out: a component run on its own,
-  which hands out none and calls `Host::deliver` every millisecond, and a run without `--observe`,
-  whose listener's reader is made `Reader::without_queues`, build none (`Host::queue_snapshots`
-  counts them). A snapshot counts each binding's unacknowledged envelopes in one pass over the
-  envelopes in flight. `Sender::publish` takes the staging
-  instant, the host's `clock.wall()`, which the outbox and the retry queue keep
-  (`Sender::oldest_staged`); the scrape writes the reader's civil time less the oldest, 0 when none
-  waits. The snapshot holds each periodic binding's `Timer::pending_from` (its pending tick's
+  `stop`, and, while a call of a component run on its own waits on its peers, each time it reads its
+  links again; it replaces one `Arc` behind a `Mutex` with it; `Reader::queues` clones that `Arc`,
+  so either side holds the lock only to clone or replace it. The host builds one only while a
+  reader holds that `Arc`, and once more as `Host::reader` hands one out, and each only where what
+  waits differs from the last one published (`queues::unchanged` compares without building): a
+  run without `--observe`, whose listener's reader is made `Reader::without_queues`, builds none,
+  and a component process, whose telemetry sender holds a reader for life where its launcher asks
+  for `queues` and which calls `Host::deliver` every millisecond, builds none while idle
+  (`Host::queue_snapshots` counts them). A snapshot counts each binding's unacknowledged envelopes
+  in one pass over the envelopes in flight. `Sender::publish` takes the staging instant, the host's
+  `clock.wall()`, which the outbox and the retry queue keep (`Sender::oldest_staged`); the scrape
+  writes the reader's civil time less the oldest, 0 when none waits. The snapshot holds each
+  periodic binding's `Timer::pending_from` (its pending tick's
   deadline, else its next grid deadline; none while its tick is open or it is stopping), and the
   scrape writes 1 where that instant is at or before the reader's clock: a deadline that passed
   since the last `advance` shows without the host's thread. A series is written from the first

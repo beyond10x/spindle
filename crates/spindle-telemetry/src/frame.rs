@@ -140,8 +140,12 @@ pub struct Frame {
 
 /// What waits in one instance: `spindle.observe.QueueReading`. Each entry is listed from the first
 /// reading that finds it above 0, then in every reading, at 0 too.
+///
+/// Unlike the frame around it, it and the readings in it ignore a key they do not know: a
+/// collector reads them only where its launcher asked for them (`SPINDLE_TELEMETRY_READS`), so
+/// one of this release keeps reading the frames of a later release that adds a key, without the
+/// key, and does not close the connection over it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct QueueReading {
     /// The envelopes the instance staged and has not sent; `None` until one waited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -153,20 +157,22 @@ pub struct QueueReading {
     pub pending_ticks: Vec<BindingGauge>,
 }
 
-/// The envelopes one instance staged and has not sent: `spindle.observe.OutboxReading`.
+/// The envelopes one instance staged and has not sent: `spindle.observe.OutboxReading`. Each of
+/// its two values is listed on its own, as a served run lists each series
+/// (`story:queue-families` D5): the envelopes from the first reading that finds one, the age
+/// from the first that finds it above 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct OutboxReading {
     /// How many.
     pub envelopes: u64,
     /// The instance's civil time less the instant the oldest was staged, in microseconds; 0 when
-    /// none waits.
-    pub oldest_age_us: u64,
+    /// none waits. `None` until a reading found it above 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oldest_age_us: Option<u64>,
 }
 
 /// One binding's value in a [`QueueReading`]: `spindle.observe.BindingGauge`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct BindingGauge {
     /// The binding id.
     pub binding: String,
@@ -516,7 +522,7 @@ mod tests {
         };
         let outbox = OutboxReading {
             envelopes: u64::MAX,
-            oldest_age_us: u64::MAX,
+            oldest_age_us: Some(u64::MAX),
         };
         let frame = Frame {
             instance_id: "i".repeat(256),

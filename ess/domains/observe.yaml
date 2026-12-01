@@ -250,8 +250,11 @@ types:
       - name: envelopes
         type: Integer
       - name: oldest_age_us
-        type: Integer
-        summary: The instance's civil time less the instant the oldest was staged, in microseconds; 0 when none waits.
+        type: Optional<Integer>
+        summary: >-
+          The instance's civil time less the instant the oldest was staged, in microseconds; 0
+          when none waits. Absent until a sample found it above 0: listed on its own, as an
+          envelope staged at the sample's instant waits at an age of 0.
     invariants:
       - envelopes >= 0
       - oldest_age_us >= 0

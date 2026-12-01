@@ -17,8 +17,10 @@ use super::{Reader, accepting};
 /// acknowledged; per periodic binding, the instant from which it has a tick pending.
 ///
 /// While a [`super::Reader`] holds it, the host publishes a new one after each publish and flush,
-/// each settle, each [`super::Host::advance`], [`super::Host::start`] and [`super::Host::stop`],
-/// and when it hands out a reader; with no reader holding it the host builds none. A reader hands
+/// each settle, and while a call of a component run on its own waits on its peers, each time it
+/// reads its links again; each [`super::Host::advance`], [`super::Host::start`] and
+/// [`super::Host::stop`], and when it hands out a reader; each only where what waits changed since
+/// the last one ([`unchanged`]). With no reader holding it the host builds none. A reader hands
 /// the last one published to a scrape ([`super::Reader::queues`]), which compares its instants
 /// with the reader's clock.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -145,13 +147,68 @@ pub fn queues<'a>(
     }
 }
 
+/// Whether `held`, a snapshot [`queues`] built of the same components and timer, is what it would
+/// build of them now (`story:deployed-queue-gauges`): every outbox holds as many envelopes, the
+/// oldest staged at the same instant, every `at_least_once` binding as many unacknowledged, and
+/// every periodic binding has a tick pending from the same instant. It reads and changes nothing,
+/// and builds no snapshot: an idle host that a reader holds compares, and publishes nothing new.
+pub(super) fn unchanged<'a>(
+    held: &Queues,
+    ir: &EssIr,
+    senders: impl IntoIterator<Item = (&'a str, &'a Sender)>,
+    timer: &Timer,
+) -> bool {
+    let mut outboxes = held.outboxes.iter();
+    let mut unacknowledged = held.unacknowledged.iter().peekable();
+    for (component, sender) in senders {
+        let same_outbox = outboxes.next().is_some_and(|outbox| {
+            outbox.component == component
+                && outbox.envelopes == sender.staged()
+                && outbox.oldest == sender.oldest_staged()
+        });
+        if !same_outbox {
+            return false;
+        }
+        if sender.unacknowledged() == 0 {
+            while let Some(entry) = unacknowledged.next_if(|entry| entry.component == component) {
+                if entry.envelopes != 0 {
+                    return false;
+                }
+            }
+        } else {
+            for (route, envelopes) in sender.unacknowledged_by_binding() {
+                let same = unacknowledged.next().is_some_and(|entry| {
+                    entry.component == component
+                        && entry.binding == route.binding
+                        && entry.envelopes == envelopes
+                });
+                if !same {
+                    return false;
+                }
+            }
+        }
+    }
+    outboxes.next().is_none()
+        && unacknowledged.next().is_none()
+        && held.ticks.iter().all(|tick| {
+            ir.bindings()
+                .values()
+                .find(|binding| binding.name.as_str() == tick.binding)
+                .is_some_and(|binding| timer.pending_from(&binding.name) == tick.from)
+        })
+}
+
 /// What an instance's telemetry frames carry of what waits in it (`story:deployed-queue-gauges`):
 /// a [`Queues`] snapshot read at a clock's instant, as a scrape of a served run reads one, with
 /// each entry listed from the first reading that finds it above 0, then in every reading, at 0
 /// too (`story:queue-families` D5, kept here as a served run's recorder keeps it).
 #[derive(Debug, Default)]
 pub struct QueueListing {
+    /// Whether the outbox's envelopes are listed.
     outbox: bool,
+    /// Whether the age of its oldest envelope is listed, on its own: an envelope staged at the
+    /// reading's instant waits at an age of 0.
+    age: bool,
     unacknowledged: BTreeSet<String>,
     ticks: BTreeSet<String>,
 }
@@ -166,7 +223,8 @@ impl QueueListing {
     /// of the oldest, `clock.wall()` less the instant it was staged in whole microseconds, 0 where
     /// none waits or that instant is later; per `at_least_once` binding its envelopes sent and not
     /// acknowledged; per periodic binding 1 where the instant from which it has a tick pending is
-    /// at or before `clock.now()`, else 0. Each entry is listed once a reading found it above 0.
+    /// at or before `clock.now()`, else 0. Each entry is listed once a reading found it above 0,
+    /// the outbox's age on its own ([`OutboxReading::oldest_age_us`]).
     pub fn reading(&mut self, queues: &Queues, clock: &dyn Clock) -> QueueReading {
         let (now, wall) = (clock.now(), clock.wall());
         let count = |held: usize| u64::try_from(held).unwrap_or(u64::MAX);
@@ -182,11 +240,12 @@ impl QueueListing {
             .map(|age| u64::try_from(age.as_micros()).unwrap_or(u64::MAX))
             .max()
             .unwrap_or(0);
-        self.outbox |= envelopes > 0 || oldest_age_us > 0;
+        self.age |= oldest_age_us > 0;
+        self.outbox |= envelopes > 0 || self.age;
         QueueReading {
             outbox: self.outbox.then_some(OutboxReading {
                 envelopes,
-                oldest_age_us,
+                oldest_age_us: self.age.then_some(oldest_age_us),
             }),
             unacknowledged: listed(
                 &mut self.unacknowledged,
