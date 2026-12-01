@@ -392,13 +392,14 @@ pub enum Command {
     /// SIGINT or SIGTERM exits 130 or 143, a call under way given up at once, its command failing
     /// as undecided as on a failed call. However it ends, a request still waiting, before or
     /// after the links are up, is answered `503`. With `--trusted-caller-header <NAME>` and
-    /// `--trusted-caller-secret <FILE>` (and `--trusted-caller-secret-header`), its ingress reads
-    /// each request's caller from that header where the request also carries that secret, as a
-    /// served run's does, so a command that reads its caller is served: a front sends both
-    /// (`--front`, below). A request with the header and without the secret, or with another, is
-    /// refused `403` naming no actor; one without the token `401` first. One of the two flags
-    /// without the other exits 1, and so does either on a component that is not reached over the
-    /// network.
+    /// `--trusted-caller-secret <FILE>`, its ingress reads each request's caller from that header
+    /// where the request also carries that secret in `Spindle-Proxy-Secret`, as a served run's
+    /// does, so a command that reads its caller is served: a front sends both (`--front`, below).
+    /// A request with the header and without the secret, or with another, is refused `403` naming
+    /// no actor; one without the token `401` first. One of the two flags without the other exits
+    /// 1, and so does either on a component that is not reached over the network.
+    /// `--trusted-caller-secret-header` exits 2 with `--component`: a front sends its secret in
+    /// `Spindle-Proxy-Secret` only.
     ///
     /// With `--front`, runs no component: it serves every command and view route of the
     /// components reached over the network and forwards each request to the process of the
@@ -415,10 +416,12 @@ pub enum Command {
     /// `Spindle-Proxy-Secret`. The forwarded request carries the method, path, query,
     /// `Content-Type` and body, the component's own `Host` and the token, and those two headers;
     /// no other header of the client's. The answer is the component's: its status and its body as
-    /// it came. A component that cannot be reached answers `503` naming it and its address,
-    /// `committed: false`; one that took the request and gave no answer `502`,
-    /// `committed: "unknown"`, since the command may have run; one that answers past
-    /// the request time `504`, as a served run's listener answers a late request.
+    /// it came, up to the front's limit of 16 MiB. A component that cannot be reached answers
+    /// `503` naming it and its address, `committed: false`; one that took the request and gave no
+    /// answer `502`, `committed: "unknown"`, since the command may have run; one whose answer's
+    /// body is over 16 MiB `502` naming that limit, `committed: "unknown"` for a command and
+    /// `false` for a view; one that answers past the request time `504`, as a served run's
+    /// listener answers a late request.
     /// `GET /api/model` and `GET /api/served` are answered by the front; every other console
     /// route answers `501` naming the route, and `--console off` (or the default off loopback)
     /// turns them all to `404`. The listening flags, `--drain` and `--log-format` apply as on a
@@ -1342,11 +1345,12 @@ fn json_object(text: &str) -> Result<Map<String, Value>, String> {
 pub struct RunComponent {
     /// Run only this component, its event bindings carried over TCP (see above). Given with
     /// `--scenario`, `--stdin`, `--drop-retries`, `--clock`, `--mint-seed` or a flag only a
-    /// served run reads but `--console` and the trusted-caller flags, exits 2 before anything is
-    /// loaded; `--decisions` and `--answer-default` answer its external causes as they answer a
-    /// served run's, `--state` keeps its state across runs, and `--trusted-caller-header`,
-    /// `--trusted-caller-secret` and `--trusted-caller-secret-header` have its ingress trust the
-    /// caller a front sends it.
+    /// served run reads but `--console`, `--trusted-caller-header` and `--trusted-caller-secret`,
+    /// exits 2 before anything is loaded, `--trusted-caller-secret-header` among them, since a
+    /// front sends its secret in `Spindle-Proxy-Secret` only; `--decisions` and `--answer-default`
+    /// answer its external causes as they answer a served run's, `--state` keeps its state across
+    /// runs, and `--trusted-caller-header` and `--trusted-caller-secret` have its ingress trust
+    /// the caller a front sends it.
     #[arg(
         long,
         env = "SPINDLE_COMPONENT",
@@ -1364,6 +1368,7 @@ pub struct RunComponent {
             "tls_client_ca",
             "fixed_actor",
             "fixed_caller",
+            "trusted_caller_secret_header",
             "caller_token",
             "observe",
             "observe_requests",

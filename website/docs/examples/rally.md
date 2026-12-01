@@ -134,8 +134,8 @@ line on stderr naming `tick`, `match_id` and that variable, and ticks only when 
 answers after the same commands. A served `run` reads the same setting. With it, each run fires
 `tick` on its own wall clock, so the two states differ by the ticks each has fired. A request
 waits until every link is up, and each command is answered once everything it led to has run on
-every process. `--scenario`, `--stdin` and the flags only a served run reads, but the
-trusted-caller flags, are refused with `--component` (exit 2).
+every process. `--scenario`, `--stdin` and the flags only a served run reads, but
+`--trusted-caller-header` and `--trusted-caller-secret`, are refused with `--component` (exit 2).
 
 `run --front` puts one process in front of the three. It runs no component: it serves the routes
 of every component reached over the network, here the table's, and forwards each request to the
@@ -143,9 +143,10 @@ process that accepts it. Give it each component's ingress as `SPINDLE_INGRESS_OF
 (`SPINDLE_INGRESS_OF_RALLY_TABLE`) and the token as `SPINDLE_SETTING_INGRESS_TOKEN`; without them
 it exits 1 naming each. Sent the same `OpenMatch` and `Tick` commands as a served `run` of the
 whole specification, the split run behind the front answers the same statuses and the same
-`MatchState`. The answer is the component's own status and body. A component that cannot be
-reached answers `503` naming it, and one that took the request and gave no answer `502` with
-`"committed": "unknown"`. The front proves the caller with a served run's caller flags, refuses an
+`MatchState`. The answer is the component's own status and body, up to 16 MiB. A component that
+cannot be reached answers `503` naming it, and one that took the request and gave no answer `502`
+with `"committed": "unknown"`. An answer over 16 MiB is not relayed: the front answers `502`
+naming that limit, with `"committed": "unknown"` for a command and `false` for a view. The front proves the caller with a served run's caller flags, refuses an
 unproven or ungranted request itself, and sends the caller to the component in `Spindle-Caller`
 beside the secret of `--front-secret`. A component started with
 `--trusted-caller-header Spindle-Caller --trusted-caller-secret <FILE>` trusts that header only

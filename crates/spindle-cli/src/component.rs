@@ -53,31 +53,25 @@ pub(crate) struct Linking<'a> {
 
 /// What a component's ingress proves each request's caller by (`story:front-ingress`, D2): the
 /// header a front sends the caller in, and the secret it presents beside it, in
-/// [`spindle_ingress::Surface::SECRET_HEADER`] or the header named.
+/// [`spindle_ingress::Surface::SECRET_HEADER`], the one header a front sends it in.
 #[derive(Clone)]
 pub(crate) struct Trusting {
     pub header: String,
     pub secret: String,
-    pub secret_header: Option<String>,
 }
 
-/// What `run --component`'s ingress trusts, from `--trusted-caller-header` (`header`), the file
-/// of `--trusted-caller-secret` (`secret`) and `--trusted-caller-secret-header`
-/// (`secret_header`); `None` where none is given.
+/// What `run --component`'s ingress trusts, from `--trusted-caller-header` (`header`) and the file
+/// of `--trusted-caller-secret` (`secret`); `None` where neither is given.
+/// `--trusted-caller-secret-header` is refused with `--component` before this runs.
 ///
 /// # Errors
-/// One of the header and the secret without the other, the secret header without the header, and
-/// a secret file the served run would refuse ([`crate::serve::proxy_secret`]).
-pub(crate) fn trusting(
-    header: Option<&str>,
-    secret: Option<&Path>,
-    secret_header: Option<&str>,
-) -> Result<Option<Trusting>> {
+/// One of the header and the secret without the other, and a secret file the served run would
+/// refuse ([`crate::serve::proxy_secret`]).
+pub(crate) fn trusting(header: Option<&str>, secret: Option<&Path>) -> Result<Option<Trusting>> {
     match (header, secret) {
         (Some(header), Some(path)) => Ok(Some(Trusting {
             header: header.to_owned(),
             secret: crate::serve::proxy_secret(path)?,
-            secret_header: secret_header.map(str::to_owned),
         })),
         (Some(header), None) => bail!(
             "--trusted-caller-header {header} needs --trusted-caller-secret <FILE>: the front is \
@@ -88,13 +82,7 @@ pub(crate) fn trusting(
              ignored",
             path.display()
         ),
-        (None, None) => match secret_header {
-            Some(name) => bail!(
-                "--trusted-caller-secret-header {name} is given without --trusted-caller-header, \
-                 so it would be ignored"
-            ),
-            None => Ok(None),
-        },
+        (None, None) => Ok(None),
     }
 }
 
@@ -765,26 +753,14 @@ fn ingress(
     let surface = match trusting {
         None => spindle_ingress::Surface::new(host.ir(), &components, None)
             .map_err(|error| anyhow!("the ingress of {component}: {error}"))?,
-        Some(trusting) => {
-            let proving = spindle_ingress::Surface::proving_callers(
-                host.ir(),
-                &components,
-                None,
-                &trusting.header,
-                &trusting.secret,
-            )
-            .map_err(|error| anyhow!("the ingress of {component}: {error}"))?;
-            match trusting.secret_header.as_deref() {
-                Some(name) => proving.secret_header(name).map_err(|refused| {
-                    anyhow!(
-                        "--trusted-caller-secret-header {name} and --trusted-caller-header {}: \
-                         {refused}",
-                        trusting.header
-                    )
-                })?,
-                None => proving,
-            }
-        }
+        Some(trusting) => spindle_ingress::Surface::proving_callers(
+            host.ir(),
+            &components,
+            None,
+            &trusting.header,
+            &trusting.secret,
+        )
+        .map_err(|error| anyhow!("the ingress of {component}: {error}"))?,
     };
     let serving = || format!("serving the ingress of {component} on {address}");
     let listener = match (inherited_listener(ENV_INGRESS_FD, address)?, linking) {

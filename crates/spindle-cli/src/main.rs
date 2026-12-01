@@ -305,7 +305,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 trusting: component::trusting(
                     trusted_caller_header.as_deref(),
                     proxy_secret.trusted_caller_secret.as_deref(),
-                    proxy_secret.trusted_caller_secret_header.as_deref(),
                 )?,
             },
             ticks::starts_bindings(ticks::Mode::of(

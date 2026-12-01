@@ -418,25 +418,39 @@ fn adversary_w55_u1_a_component_past_the_request_time_answers_504() {
     assert_eq!((status, body.as_slice()), (200, LISTED.as_bytes()));
 }
 
-/// The outcome: "The answer is the component's answer: the same status and the same body bytes";
-/// the help: "The answer is the component's: its status and its body as it came". A view answer
-/// of 17 MiB, which a served run writes whole, comes back from the front as `502` with
-/// `"committed": "unknown"` (`ANSWER_LIMIT`, 16 MiB, named in no document).
+/// The `run` help: the answer is the component's "up to the front's limit of 16 MiB", and "one
+/// whose answer's body is over 16 MiB `502` naming that limit, `committed: \"unknown\"` for a
+/// command and `false` for a view" (round 2, the coordinator's decision: the cap stays and is
+/// named). A view answer and a command answer of 17 MiB each come back `502` naming the limit.
 #[test]
-fn adversary_w55_u1_an_answer_over_16_mib_is_relayed() {
+fn adversary_w55_u1_an_answer_over_16_mib_answers_502_naming_the_limit() {
     let rows = "a".repeat(17 << 20);
-    let body = format!(r#"{{"rows":["{rows}"]}}"#).into_bytes();
-    let length = body.len();
-    let desk = Stub::start(Stubbed::Answer(200, Arc::new(body)));
-    let mut front = Front::start(desk.address, dead(), &[]);
-    let (status, answered) = visits(front.address, WITHIN);
-    let shown = String::from_utf8_lossy(&answered[..answered.len().min(300)]).into_owned();
-    assert_eq!(
-        (status, answered.len()),
-        (200, length),
-        "the front relays desk's {length}-byte answer: {shown}\n{}",
-        front.stopped()
-    );
+    let body = Arc::new(format!(r#"{{"rows":["{rows}"]}}"#).into_bytes());
+    let desk = Stub::start(Stubbed::Answer(200, Arc::clone(&body)));
+    let ledger = Stub::start(Stubbed::Answer(201, body));
+    let mut front = Front::start(desk.address, ledger.address, &[]);
+    for (what, (status, answered), committed) in [
+        ("the view", visits(front.address, WITHIN), json!(false)),
+        (
+            "the command",
+            make_entry(front.address, WITHIN),
+            json!("unknown"),
+        ),
+    ] {
+        let shown = String::from_utf8_lossy(&answered[..answered.len().min(300)]).into_owned();
+        let parsed: Value = serde_json::from_slice(&answered).unwrap_or(Value::Null);
+        let refused = parsed["refused"].as_str().unwrap_or_default();
+        assert_eq!(
+            (status, &parsed["committed"]),
+            (502, &committed),
+            "{what}: {shown}\n{}",
+            front.stopped()
+        );
+        assert!(
+            refused.contains("16 MiB"),
+            "{what}: names the limit: {shown}"
+        );
+    }
 }
 
 /// The `run --component` help: "One of the two flags without the other exits 1, and so does either
@@ -459,7 +473,7 @@ fn adversary_w55_u1_a_component_trusting_flag_alone_exits_1() {
         ("SPINDLE_PEER_RALLY_TABLE", "127.0.0.1:9".to_owned()),
         ("SPINDLE_PEER_RALLY_PLAYER_EAST", "127.0.0.1:9".to_owned()),
     ];
-    let cases: [Refused<'_>; 4] = [
+    let cases: [Refused<'_>; 3] = [
         (
             "the header without the secret",
             vec![
@@ -486,21 +500,6 @@ fn adversary_w55_u1_a_component_trusting_flag_alone_exits_1() {
                 "desk",
                 "--trusted-caller-secret",
                 secret,
-            ],
-            &ingress,
-            "without --trusted-caller-header",
-        ),
-        (
-            "the secret header alone",
-            vec![
-                "run",
-                SPLIT,
-                "--environment",
-                SPLIT_ENVIRONMENT,
-                "--component",
-                "desk",
-                "--trusted-caller-secret-header",
-                "X-Front-Secret",
             ],
             &ingress,
             "without --trusted-caller-header",
@@ -558,94 +557,66 @@ fn adversary_w55_u1_a_component_trusting_flag_alone_exits_1() {
     }
 }
 
-/// The `RunComponent` doc and the `run` help: `--trusted-caller-header`, `--trusted-caller-secret`
-/// and `--trusted-caller-secret-header` "have its ingress trust the caller a front sends it". The
-/// front sends its secret in `Spindle-Proxy-Secret` only, and has no flag to name another header,
-/// so desk started with `--trusted-caller-secret-header X-Front-Secret` refuses every caller the
-/// front proves: a `RecordVisit` with the proof of `Member` comes back `403` naming no actor.
-/// The component accepts the flag and starts; nothing says it cannot be reached.
+/// The `RunComponent` doc and the `run` help (round 2, the coordinator's decision): a front sends
+/// its secret in `Spindle-Proxy-Secret` only, so `--trusted-caller-secret-header` could only make
+/// a component refuse its front; `run --component` refuses it, exit 2 before anything is loaded,
+/// naming the flag, with `--trusted-caller-header` and `--trusted-caller-secret` given beside it.
 #[test]
-fn adversary_w55_u1_a_component_naming_its_secret_header_trusts_the_front() {
-    const CLIENT: &str = "adversary-client-secret";
-    const FRONTING: &str = "adversary-front-secret";
+fn adversary_w55_u1_a_component_refuses_a_secret_header_of_its_own() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
-    let deadline = Instant::now() + WITHIN;
-    let left = || deadline.saturating_duration_since(Instant::now());
-    let client_secret = dir.path().join("client");
-    std::fs::write(&client_secret, format!("{CLIENT}\n")).expect("the client secret");
-    let front_secret = dir.path().join("front");
-    std::fs::write(&front_secret, format!("{FRONTING}\n")).expect("the front secret");
-    let (client_secret, front_secret) = (
-        client_secret.to_str().expect("UTF-8"),
-        front_secret.to_str().expect("UTF-8"),
-    );
-    let mut launcher = spindle_target::ProcessLauncher::new(dir.path().join("consoles"))
-        .with_grace(Duration::from_secs(5));
-    let mut args = vec![
-        "run".to_owned(),
-        root().join(SPLIT).display().to_string(),
-        "--environment".to_owned(),
-        root().join(SPLIT_ENVIRONMENT).display().to_string(),
+    let secret = dir.path().join("front");
+    std::fs::write(&secret, "adversary-front-secret\n").expect("the front secret");
+    let secret = secret.to_str().expect("UTF-8");
+    let ingress = vec![
+        ("SPINDLE_LISTEN", "127.0.0.1:0".to_owned()),
+        ("SPINDLE_SETTING_INGRESS", dead().to_string()),
+        ("SPINDLE_SETTING_INGRESS_TOKEN", TOKEN.to_owned()),
     ];
-    args.extend(
-        [
+    let mut child = spindle(
+        &[
+            "run",
+            SPLIT,
+            "--environment",
+            SPLIT_ENVIRONMENT,
+            "--component",
+            "desk",
             "--trusted-caller-header",
             "Spindle-Caller",
             "--trusted-caller-secret",
-            front_secret,
+            secret,
             "--trusted-caller-secret-header",
             "X-Front-Secret",
-        ]
-        .map(str::to_owned),
-    );
-    let link = TcpListener::bind("127.0.0.1:0").expect("a link listener");
-    let link_address = link.local_addr().expect("bound");
-    let ingress = TcpListener::bind("127.0.0.1:0").expect("an ingress listener");
-    let desk = ingress.local_addr().expect("bound");
-    let plan = spindle_target::LaunchPlan {
-        instance_id: "desk-0".to_owned(),
-        component: "desk".to_owned(),
-        settings: vec![
-            ("ingress".to_owned(), desk.to_string()),
-            ("ingress_token".to_owned(), TOKEN.to_owned()),
         ],
-        artifact: spindle_target::Artifact::HostBinary {
-            path: binary(),
-            args,
-        },
-        request: spindle_target::Resources::default(),
-        listen: link_address,
-        peers: Vec::new(),
-    };
-    launcher.hand(&plan.instance_id, link, Some(ingress));
-    let _running = spindle_target::Launcher::launch(&mut launcher, &plan).expect("desk starts");
-    let mut front = Front::start(
-        desk,
-        dead(),
-        &[
-            "--trusted-caller-header",
-            "X-Caller",
-            "--trusted-caller-secret",
-            client_secret,
-            "--front-secret",
-            front_secret,
-        ],
+        &ingress,
+    )
+    .spawn()
+    .expect("b10x-spindle starts");
+    let mut status = None;
+    let ended = until(WITHIN, || {
+        status = child.try_wait().ok().flatten();
+        status.is_some()
+    });
+    if !ended {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let mut stdout = String::new();
+    let mut stderr = String::new();
+    if let Some(mut out) = child.stdout.take() {
+        let _ = out.read_to_string(&mut stdout);
+    }
+    if let Some(mut err) = child.stderr.take() {
+        let _ = err.read_to_string(&mut stderr);
+    }
+    assert!(ended, "it ran on\nstdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(
+        status.and_then(|status| status.code()),
+        Some(2),
+        "stdout: {stdout}\nstderr: {stderr}"
     );
-    let member = json!({"actor": "porch.visit.Member", "caller": {"person_id": ENTRY}}).to_string();
-    let input = json!({"visit_id": ENTRY});
-    let (method, path) = route("desk", "porch.visit.RecordVisit", &input);
-    let (status, body) = request_with(
-        front.address,
-        (&method, &path),
-        &[("X-Caller", &member), ("Spindle-Proxy-Secret", CLIENT)],
-        Some(&input.to_string()),
-        left(),
-    );
-    let body = String::from_utf8_lossy(&body).into_owned();
     assert!(
-        (200..300).contains(&status),
-        "a RecordVisit proven at the front commits on desk started with \
-         --trusted-caller-secret-header: {status} {body}\n{}",
-        front.stopped()
+        stderr.contains("--trusted-caller-secret-header"),
+        "names the flag: {stderr}"
     );
+    assert!(stdout.is_empty(), "nothing ran: {stdout}");
 }

@@ -345,13 +345,17 @@ enum Unanswered {
     Unreached(String),
     /// The request was or may have been written, and no HTTP answer came back.
     Lost(String),
+    /// The component answered with this status and a body over [`ANSWER_LIMIT`].
+    OverLimit(u16),
 }
 
 impl Forwarding {
     /// Forwards `exchange` to the component whose surface carries its route, as `caller` where
     /// one is given, and answers it with the component's answer: its status and body as they
     /// came. `503` `committed: false` where no connection is made; `502` `committed: "unknown"`
-    /// where the request was written and no answer came back (D5).
+    /// where the request was written and no answer came back (D5); `502` naming the limit where
+    /// the answer's body is over [`ANSWER_LIMIT`], `committed: false` for a view and `"unknown"`
+    /// for a command.
     fn forward(&self, exchange: Exchange, caller: Option<&Caller>) {
         let Some(component) = exchange.route().map(|route| route.component.clone()) else {
             return exchange.respond(Answer::refusal(404, "no route serves this path"));
@@ -394,6 +398,22 @@ impl Forwarding {
                 answer.status = 502;
                 exchange.respond(answer);
             }
+            Ok(Err(Unanswered::OverLimit(status))) => {
+                let detail = format!(
+                    "{component} answered {status} at {address} with a body over the front's \
+                     limit of 16 MiB ({ANSWER_LIMIT} bytes); the answer is not relayed"
+                );
+                let view = exchange
+                    .route()
+                    .is_some_and(|route| matches!(route.operation, ess_http::Operation::View(_)));
+                let mut answer = if view {
+                    Answer::busy(detail)
+                } else {
+                    Answer::unknown(detail)
+                };
+                answer.status = 502;
+                exchange.respond(answer);
+            }
             Err(_) => exchange.respond(Answer::refusal(
                 504,
                 format!(
@@ -431,7 +451,13 @@ impl Forwarding {
         let body = Limited::new(response.into_body(), ANSWER_LIMIT)
             .collect()
             .await
-            .map_err(|error| Unanswered::Lost(error.to_string()))?
+            .map_err(|error| {
+                if error.is::<http_body_util::LengthLimitError>() {
+                    Unanswered::OverLimit(status)
+                } else {
+                    Unanswered::Lost(error.to_string())
+                }
+            })?
             .to_bytes();
         connection.abort();
         let body = String::from_utf8(body.to_vec())
