@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-01
+
 ### Added
 
 - The control process of `deploy` writes the four queue gauges at `GET /__spindle/metrics` for

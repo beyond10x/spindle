@@ -1,6 +1,6 @@
 # Wave 58
 
-**In progress.** Planned by the coordinator on 2026-12-01. Order 11 of
+**Delivered.** Planned by the coordinator on 2026-12-01. Order 11 of
 `epic:runtime-observability-depth`, its last story that does not wait on the owner's acceptance:
 the control process of `deploy` writes the queue gauges of each running instance (outbox depth
 and oldest age, unacknowledged envelopes per `at_least_once` binding, pending ticks per periodic
