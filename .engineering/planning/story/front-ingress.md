@@ -29,22 +29,54 @@ scope:
 - confidence: cited
   path: crates/spindle-cli/tests/fixtures/front-split
 - confidence: cited
+  path: crates/spindle-cli/tests/fixtures/front-split/domains/ledger.yaml
+- confidence: cited
+  path: crates/spindle-cli/tests/fixtures/front-split/domains/visit.yaml
+- confidence: cited
+  path: crates/spindle-cli/tests/fixtures/front-split/environment.toml
+- confidence: cited
+  path: crates/spindle-cli/tests/fixtures/front-split/system.yaml
+- confidence: cited
   path: crates/spindle-cli/tests/spindle-cli
 - confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w55_u1.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/front.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/main.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/run_component.rs
+- confidence: cited
   path: crates/spindle-docs/src/status.rs
+- confidence: cited
+  path: crates/spindle-ingress/src/answer.rs
 - confidence: cited
   path: crates/spindle-ingress/src/console.rs
 - confidence: cited
   path: crates/spindle-ingress/src/listener.rs
 - confidence: cited
+  path: crates/spindle-ingress/src/router.rs
+- confidence: cited
   path: crates/spindle-ingress/src/surface.rs
+- confidence: cited
+  path: crates/spindle-target/src/lib.rs
 - confidence: cited
   path: crates/spindle-target/src/process.rs
 - confidence: cited
   path: docs/design/spindle.md
 - confidence: cited
+  path: kpi/baseline/test.json
+- confidence: cited
+  path: website/data/status.json
+- confidence: cited
   path: website/docs
-revision: 9
+- confidence: cited
+  path: website/docs/examples/rally.md
+- confidence: cited
+  path: website/docs/reference/cli.md
+- confidence: cited
+  path: website/docs/status.md
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T10:22:31Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-12-01T10:22:31Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":7}}}
@@ -467,3 +499,17 @@ Every line reference is read at 27f749ad8. Each line is **cited** (read in the t
   at the front (D8 B), `deploy` launching a front, readiness at the front that reads the
   components', and several instances of one component behind the front (the epic excludes them,
   `epic/split-run.md:108-109`).
+
+## Delivered
+
+Wave 55, unit U1, merged into wave/55 at 41da0dbb3 (unit 5c46b5705, adversary cases 1df107e60 merged at f5eed9a80, round 2 5bf5d14f8). `run --front` runs no component: it serves every command and view route of the components reached over the network and the console routes, proves the caller with its own caller source, checks the grant, and forwards each request to the component's ingress at `SPINDLE_INGRESS_OF_<COMPONENT>` with the token of the setting `ingress_token`; a missing address or token exits 1 naming each. It passes the proven caller in `Spindle-Caller` beside the secret of `--front-secret <FILE>` in `Spindle-Proxy-Secret`. A component started with `--trusted-caller-header Spindle-Caller --trusted-caller-secret <FILE>` trusts that header only beside that secret; both mismatches fail closed. A flag that needs a host in the front process is refused with `--front` (exit 2). The amendment "the front of a split run" of `architecture-decision-record:http-caller-proof` was written at the merge (b061f7541).
+
+The adversary found two red cases: a component given `--trusted-caller-secret-header` refused every caller the front proved, though the help listed the flag as one that trusts a front; and an answer over 16 MiB came back `502` claiming `committed: "unknown"` for a view read, with no document naming the limit. Round 2 refuses `--trusted-caller-secret-header` with `--component` (exit 2, naming the flag), names the 16 MiB limit in the `502` body, the `--front` help and the docs, and answers `committed: false` for a view. Three green adversary cases hold the `504` past `--request-timeout`, the exit-1 refusals of a lone trusted-caller flag, and a SIGTERM that waits for the forward under way (it fails against a mutant that stops at once).
+
+Changed from the plan, during the wave:
+
+- `--trusted-caller-secret-header` does not leave `RunComponent`'s conflicts: the front sends its secret in `Spindle-Proxy-Secret` only.
+- The fixture gives `desk` an open view, `porch.visit.Visits`, so it can be read without a caller source; `ledger`'s `MakeEntry` has no grant.
+- `crates/spindle-target/src/lib.rs` re-exports `ENV_INGRESS_OF_PREFIX`; the plan did not cite it.
+- The `--front` help says "the request time" instead of naming `--request-timeout`, as `listener_limits::run_flags_bound_the_listener` reads the first mention of that flag in the help.
+- The workspace test count rose from 2807 to 2831 (19 cases of the unit, 5 of the adversary), taken into `kpi/baseline/test.json`.

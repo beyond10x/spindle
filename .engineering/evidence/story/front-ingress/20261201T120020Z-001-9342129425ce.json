@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-01T12:00:20Z",
+  "actor": "human:operator",
+  "artifact": "story:front-ingress",
+  "kind": "story",
+  "revision": 11,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w55-front at 5bf5d14f8: 18 acceptance cases red before and green after; the adversary's 2 red cases green after round 2, 3 green pins (one fails a mutant that stops at once on SIGTERM). Local gate on 42afbf1b9: task check 2831 passed, 262 skipped, the test step 47.4 s of 120 s, 0 KPI violations over 19 figures; check:postgres 230 passed; check:vm 102 passed; gate-scripts 194 cases."
+  }
+}
