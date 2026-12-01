@@ -363,7 +363,8 @@ pub enum Command {
     /// here: a peer that waits longer fails its request, or on a tick exits 1. A view read waits
     /// behind a call too: the component answers reads on the thread that runs its commands,
     /// where a served `run` answers them beside it. It prints
-    /// `{"component", "listening", "peers"}` once listening. A request waits until every link is
+    /// `{"component", "listening", "peers"}` once listening, with `"observing"` the address of
+    /// its `--observe-listen` listener where it binds one. A request waits until every link is
     /// up, and `GET /__spindle/ready` answers `503` with `"linking": true` until then; each
     /// command then runs with everything its events lead to on every process before it is
     /// answered, and each command it runs is printed as one JSON line, `{"ran", "cause",
@@ -1406,10 +1407,12 @@ pub struct RunComponent {
     /// setting `ingress_token` (`SPINDLE_SETTING_INGRESS_TOKEN`) and a `Host` of
     /// `127.0.0.1:<port>` or `localhost:<port>`. It routes no command and no view: every other
     /// path answers `404`. It is bound before the links are awaited, so its guard answers at once,
-    /// and a request that passes it waits until every link is up. Before anything listens, exits
-    /// 1 where it is missing beside `--observe` on such a component, given for a component
-    /// reached over the network (its ingress answers them), off loopback, or without the token
-    /// setting, in that order. Only with `--component` and `--observe`, else exits 2.
+    /// and a request that passes it waits until every link is up; the listening line names the
+    /// address it bound as `"observing"`, the port the system chose for port 0. Before anything
+    /// listens, exits 1 where it is missing beside `--observe` on a component with no ingress,
+    /// given for a component reached over the network or given the setting `ingress` (its
+    /// ingress answers them), off loopback, or without the token setting, in that order. Only
+    /// with `--component` and `--observe`, else exits 2.
     #[arg(long, value_name = "ADDR", requires_all = ["component", "observe"])]
     pub observe_listen: Option<std::net::SocketAddr>,
     /// How many seconds, at least 1, the component waits in all for its peers to listen and

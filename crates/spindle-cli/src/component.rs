@@ -409,7 +409,7 @@ fn admit(
 fn surfaced(ir: &spindle_spec::EssIr, linking: &Linking<'_>) -> Result<Option<Surfaced>> {
     let component = linking.component;
     let listen = linking.observe.as_ref().and_then(|observe| observe.listen);
-    let (surface, on) = if std::env::var(ingress_variable()).is_ok() {
+    let (surface, on) = if ingress_given() {
         (
             ingress_surface(ir, component, linking.trusting.as_ref())?,
             Serving::Ingress,
@@ -549,7 +549,7 @@ pub(crate) fn run(linking: &Linking<'_>, ticking: bool) -> Result<ExitCode> {
         );
     }
     if let Some(observe) = &linking.observe {
-        observed_where(component, networked, observe.listen)?;
+        observed_where(component, networked, ingress_given(), observe.listen)?;
     }
     ending(admitted, &signalled, |admitted| {
         let linked = match link(admitted, component, linking.link_within, false, &signalled)? {
@@ -577,17 +577,30 @@ pub(crate) fn run(linking: &Linking<'_>, ticking: bool) -> Result<ExitCode> {
     })
 }
 
+/// Whether the setting `ingress` (`SPINDLE_SETTING_INGRESS`) is given, so the component serves an
+/// ingress, whatever its reach; [`surfaced`] and [`observed_where`] both read it here.
+fn ingress_given() -> bool {
+    std::env::var(ingress_variable()).is_ok()
+}
+
 /// Checks where `run --component --observe` answers the reserved routes of `component`, before
-/// anything listens (`story:component-process-observe`, D2, D3): a component reached in process
-/// only (not `networked`) needs `--observe-listen` (`listen`); one reached over the network takes
-/// none, since its ingress answers them; the address is a loopback one; and the setting
-/// `ingress_token` guards it. Refused in that order, each naming the flag or the variable.
+/// anything listens (`story:component-process-observe`, D2, D3), as [`surfaced`] chooses its one
+/// surface: a component with no ingress (not `networked`, no setting `ingress`, `ingress`)
+/// needs `--observe-listen` (`listen`); one with an ingress takes none, since its ingress answers
+/// them, whether it is reached over the network or only given the setting; the address is a
+/// loopback one; and the setting `ingress_token` guards it. Refused in that order, each naming the
+/// flag or the variable.
 ///
 /// # Errors
 /// The first of those that fails.
-fn observed_where(component: &str, networked: bool, listen: Option<SocketAddr>) -> Result<()> {
+fn observed_where(
+    component: &str,
+    networked: bool,
+    ingress: bool,
+    listen: Option<SocketAddr>,
+) -> Result<()> {
     let Some(listen) = listen else {
-        if !networked {
+        if !networked && !ingress {
             bail!(
                 "--observe on {component}, which is not reached over the network \
                  (ingress.network) and so has no ingress to answer on, needs --observe-listen \
@@ -601,6 +614,15 @@ fn observed_where(component: &str, networked: bool, listen: Option<SocketAddr>) 
             "--observe-listen {listen} is given, and {component} is reached over the network \
              (ingress.network): its ingress at {} answers the reserved routes",
             ingress_variable()
+        );
+    }
+    if ingress {
+        bail!(
+            "--observe-listen {listen} is given, and {component} has an ingress at {}: its \
+             ingress answers the reserved routes, and a process answers them in one place; give \
+             --observe-listen or the setting {}, not both",
+            ingress_variable(),
+            spindle_control::INGRESS_SETTING
         );
     }
     if !listen.ip().is_loopback() {
@@ -650,7 +672,8 @@ impl Drop for Ingress {
     }
 }
 
-/// Listens, prints `{"component", "listening", "peers"}`, connects to every peer and waits for a
+/// Listens, prints `{"component", "listening", "peers"}` (and `"observing"`, the address the
+/// `--observe-listen` listener bound, where it binds one), connects to every peer and waits for a
 /// link from each component whose events lead here, all within `link_within`; `Break` with the
 /// signal's exit status where one arrived. Where `serving` holds, the ingress is answered while
 /// the links are awaited; otherwise a request waits for every link, and the ingress reads not
@@ -674,18 +697,27 @@ fn link(
         Some(listener) => listener,
         None => TcpListener::bind(listen).with_context(|| format!("listening on {listen}"))?,
     };
+    let observes = matches!(
+        admitted.surfaced,
+        Some(Surfaced {
+            on: Serving::Observe(_),
+            ..
+        })
+    );
     let ingress = Ingress(ingress(admitted.surfaced.take(), component, !serving)?);
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
-    writeln!(
-        out,
-        "{}",
-        json!({
-            "component": component,
-            "listening": listener.local_addr()?.to_string(),
-            "peers": admitted.addresses.iter().map(|(peer, address)| (peer.clone(), json!(address.to_string()))).collect::<Map<_, _>>(),
-        })
-    )?;
+    let mut line = json!({
+        "component": component,
+        "listening": listener.local_addr()?.to_string(),
+        "peers": admitted.addresses.iter().map(|(peer, address)| (peer.clone(), json!(address.to_string()))).collect::<Map<_, _>>(),
+    });
+    // The address the observe listener bound, a port the system chose for `:0` among them
+    // (`story:component-process-observe`, adversary round 1 F4).
+    if let Some(observing) = ingress.get().filter(|_| observes) {
+        line["observing"] = json!(observing.local_addr().to_string());
+    }
+    writeln!(out, "{line}")?;
     out.flush()?;
 
     // A bound too large for the clock sets none.

@@ -493,3 +493,64 @@ fn observe_listen_needs_the_token_setting() {
         &["SPINDLE_SETTING_INGRESS_TOKEN"],
     );
 }
+
+/// story:component-process-observe, adversary round 1 F4: `shelf` with `--observe-listen
+/// 127.0.0.1:0` names the address its observe listener bound in its listening line, as
+/// `"observing"`, and that address is the listener: a scrape there without the token answers
+/// `401`. The system chooses the port, so no port is picked and let go; `shelf` waits for `pad`'s
+/// link meanwhile, and its guard answers.
+#[test]
+fn the_listening_line_names_the_observe_address() {
+    let notes = root().join(NOTES);
+    let environment = root().join(PROCESSES);
+    let mut child = Guard(
+        spindle(
+            &[
+                "run",
+                notes.to_str().expect("a UTF-8 path"),
+                "--environment",
+                environment.to_str().expect("a UTF-8 path"),
+                "--component",
+                "shelf",
+                "--observe",
+                "--observe-listen",
+                "127.0.0.1:0",
+            ],
+            &[("SPINDLE_LISTEN", "127.0.0.1:0".to_owned()), token()],
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("b10x-spindle starts"),
+    );
+    let deadline = Instant::now() + START_WITHIN;
+    let stdout = child.0.stdout.take().expect("stdout is piped");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(stdout), &mut line);
+        let _ = sender.send(line);
+    });
+    let line = receiver
+        .recv_timeout(START_WITHIN)
+        .unwrap_or_else(|error| panic!("shelf printed no line: {error}"));
+    let listening: Value =
+        serde_json::from_str(&line).unwrap_or_else(|error| panic!("{line:?}: {error}"));
+    let observing: SocketAddr = listening["observing"]
+        .as_str()
+        .and_then(|address| address.parse().ok())
+        .unwrap_or_else(|| panic!("the listening line names no observe address: {listening}"));
+    assert!(
+        observing.ip().is_loopback() && observing.port() != 0,
+        "the bound address, not the one asked for: {listening}"
+    );
+    let tokenless = get(
+        observing,
+        "/__spindle/metrics",
+        &own_host(observing),
+        &[],
+        deadline.saturating_duration_since(Instant::now()),
+    );
+    assert_eq!(tokenless.status, 401, "{tokenless:?}");
+}

@@ -20,8 +20,9 @@ are Spindle's releases.
   `--observe-series` are taken with it. A component reached over the network answers them on its
   ingress, behind its token, `Host` check and, where it trusts a front, the proxy's secret; one
   reached in process only on `--observe-listen <ADDR>`, a loopback listener guarded by the same
-  token that routes no operation. `--observe` without `--observe-listen` on such a component,
-  `--observe-listen` on a component with an ingress, off loopback or without
+  token that routes no operation, whose bound address the listening line names as `"observing"`.
+  `--observe` without `--observe-listen` on a component with no ingress, `--observe-listen` on a
+  component reached over the network or given the setting `ingress`, off loopback or without
   `SPINDLE_SETTING_INGRESS_TOKEN` each exit 1 before anything listens. Each family counts what the
   process ran, its external answers included, and it writes one
   `spindle_admission_duration_seconds` sample, its component's: `Host::component` now times its
