@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:c1281608536a7d96dd7e28575618f2e377a6d1247c0969fbaa9c56cd7056403f",
+    "contract_digest": "slice-sha256/2:50e09d5d39066b106debc1adb55ac53f6050b371cd01809f4de5fe0be106a37d",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -292,6 +292,10 @@
           "items": {
             "$ref": "#/$defs/spindle.observe.RefusedBound"
           }
+        },
+        "trace_id": {
+          "$ref": "#/$defs/spindle.observe.TraceId",
+          "description": "The trace of the request, `spindle.observe.Trace`, written only by a run that traces; absent from every record a run without tracing writes, which is every run until a flag turns tracing on."
         }
       },
       "required": [
@@ -363,6 +367,16 @@
         "not_served >= 0",
         "failed >= 0",
         "unrouted >= 0"
+      ]
+    },
+    "spindle.observe.TraceId": {
+      "title": "TraceId",
+      "description": "A trace's id in the W3C Trace Context form: 32 lowercase hexadecimal digits, not all 0, as OTLP/JSON and a `traceparent` header write it. The invariant states the length, and the JSON Schema carries it only as `x-ess-invariants`, which a validator does not enforce: the length, the digits and the rule against all 0 are held by the rules a trace is checked against (`crates/spindle-cli/tests/spindle-cli/trace_nouns.rs`).",
+      "x-ess-name": "spindle.observe.TraceId",
+      "x-ess-kind": "newtype",
+      "type": "string",
+      "x-ess-invariants": [
+        "value.utf8_bytes == 32"
       ]
     },
     "spindle.observe.UnmetInput": {

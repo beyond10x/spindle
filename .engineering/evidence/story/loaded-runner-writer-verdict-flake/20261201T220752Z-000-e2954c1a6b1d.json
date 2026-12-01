@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-01T22:07:52Z",
+  "actor": "human:operator",
+  "artifact": "story:loaded-runner-writer-verdict-flake",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w59-flake at f4fc9a41: the loaded case red on 3f2f1d45 at 26 ms (0 idle and 0 reading) and at 19 ms (5 and 5, the counts of CI), green after at 13, 19, 26 and 33 ms, 12 runs of 12 with 40 and 40; a writer loading every loan during a read fails 3 of 3; the adversary's 4 cases green, red under its mutants, F1 to F3 answered in round 2. (local gate on b6184a39: task check 2919 passed, check:postgres 236 passed, check:vm 102 passed, gate-scripts 194 cases)"
+  }
+}

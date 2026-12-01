@@ -6,6 +6,27 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- `spindle.observe.Trace` (format `spindle-trace/1`) and `spindle.observe.Span` specify the trace
+  of one request before any run writes one: a trace id and its spans as a flat list, each with its
+  parent's id, the level it times (`SpanLevel`, each a `MetricLevel` with a duration family), the
+  label values of the metric vocabulary, `access` at `store` and `source` at `external`, its start
+  and duration in microseconds and its result (`SpanResult`). Ids take the W3C Trace Context form
+  (`TraceId`, `SpanId`). `RequestRecord` gains an optional `trace_id`, which no run writes yet; the
+  request log stays `spindle-requests/1`. The schema, the Rust types of `spindle-observe-api` and
+  the UI's TypeScript types are regenerated; a rally `OpenMatch` trace fixture and the record
+  naming it validate against them, and the rules a schema cannot hold (id form, one root, parents,
+  nesting, labels the model declares) are checked by a test module. Nothing a run answers changes
+  (`story:trace-nouns-specified`).
+
+### Fixed
+
+- The PostgreSQL small-view cases of the concurrent-reads tests write their loans in one group
+  before the host opens and run every block of commands, 40 each way, under their deadline, so a
+  runner's load no longer decides how many commands they count; the loaded case measures at the
+  floor and at twice it. No product crate changes (`story:loaded-runner-writer-verdict-flake`).
+
 ## [0.52.0] - 2026-12-01
 
 ### Added

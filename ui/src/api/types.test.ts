@@ -8,10 +8,11 @@ import {
   sampleShape,
   stateChangeShape,
   topologyShape,
+  traceShape,
 } from './shapes';
 import { conform } from '../lib/conform';
 import { files, raw, root } from '../../dev/observe-fixtures';
-import type { Catalogue, Deployment, MetricFamilies, RequestLog, Sample, Topology } from './types';
+import type { Catalogue, Deployment, MetricFamilies, RequestLog, Sample, Topology, Trace } from './types';
 
 const instanceDirs = () => {
   const deployment = raw('deployment.json') as Deployment;
@@ -185,5 +186,19 @@ describe('the_ingress_answers_match_the_api', () => {
         expect(edge.traffic === undefined, name).toBe(edge.kind === 'contains');
       }
     }
+  });
+
+  test('a trace fixture reads as Trace', () => {
+    const traces = files('traces');
+    expect(traces.length).toBeGreaterThan(0);
+    for (const file of traces) {
+      expect(conform(raw(file), traceShape), file).toEqual([]);
+      expect((raw(file) as Trace).format, file).toBe('spindle-trace/1');
+    }
+    const queued = structuredClone(raw(traces[0]!)) as Trace;
+    (queued.spans[2] as { level: string }).level = 'queue';
+    expect(conform(queued, traceShape)).toEqual([
+      '$.spans[2].level: "queue" is not one of binding, command, external, ingress, store, view',
+    ]);
   });
 });
