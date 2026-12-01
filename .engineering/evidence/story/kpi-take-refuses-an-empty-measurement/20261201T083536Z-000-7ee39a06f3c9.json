@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-01T08:35:36Z",
+  "actor": "human:operator",
+  "artifact": "story:kpi-take-refuses-an-empty-measurement",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w54-kpitake at babb56c8b: the adversary's red case and the loosened guard green after round 2; every CI call shape of the committed workflows and the Taskfile runs unrefused. Local gate on 86db6a4af, run on this host (the build node is unreachable): task check stopped at the wasm test, this host's wasm-bindgen 0.2.129 against the schema 0.2.130; the workspace test step 2806 of 2807 passed, metrics_read killed at 60 s at load 25.7 on 20 cores; check:vm 102 passed; gate-scripts 194 cases; kpi-catalogue-adversary 13 cases; the PostgreSQL lane passed on d87a72daf (230 tests) and is not run on this host (no initdb). PR 151's CI is the gate of the head."
+  }
+}

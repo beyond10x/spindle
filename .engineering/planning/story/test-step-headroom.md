@@ -15,24 +15,110 @@ scope:
 - confidence: cited
   path: crates/spindle-capability/src/environment.rs
 - confidence: cited
+  path: crates/spindle-capability/src/lib.rs
+- confidence: cited
+  path: crates/spindle-capability/tests/spindle-capability/environment.rs
+- confidence: cited
+  path: crates/spindle-capability/tests/spindle-capability/main.rs
+- confidence: cited
+  path: crates/spindle-channel/tests/spindle-channel/adversary.rs
+- confidence: cited
+  path: crates/spindle-cli/src/calls.rs
+- confidence: cited
+  path: crates/spindle-cli/src/cloudspec.rs
+- confidence: cited
   path: crates/spindle-cli/src/component.rs
 - confidence: cited
   path: crates/spindle-cli/src/egress.rs
 - confidence: cited
   path: crates/spindle-cli/src/main.rs
 - confidence: cited
+  path: crates/spindle-cli/src/token.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w31_u4.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w31_u7.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w48_u1.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/caller_token.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/conform.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/egress.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/main.rs
+- confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/run_component.rs
 - confidence: cited
+  path: crates/spindle-conformance/tests/spindle-conformance/adversary_conform.rs
+- confidence: cited
+  path: crates/spindle-conformance/tests/spindle-conformance/adversary_w17_conformance.rs
+- confidence: cited
+  path: crates/spindle-conformance/tests/spindle-conformance/explore.rs
+- confidence: cited
+  path: crates/spindle-conformance/tests/spindle-conformance/fixture.rs
+- confidence: cited
+  path: crates/spindle-conformance/tests/spindle-conformance/gate.rs
+- confidence: cited
+  path: crates/spindle-conformance/tests/spindle-conformance/main.rs
+- confidence: cited
+  path: crates/spindle-conformance/tests/support/once.rs
+- confidence: cited
+  path: crates/spindle-conformance/tests/support/suite.rs
+- confidence: cited
+  path: crates/spindle-host/src/host.rs
+- confidence: cited
   path: crates/spindle-host/src/host/component.rs
+- confidence: cited
+  path: crates/spindle-host/src/lib.rs
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/adversary_links.rs
 - confidence: cited
   path: crates/spindle-ingress/src/listener.rs
 - confidence: cited
   path: crates/spindle-ingress/src/surface.rs
 - confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w31_u3.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w33_u1.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/grants.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/limits.rs
+- confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/main.rs
+- confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/placement.rs
+- confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/resting_rows.rs
+- confidence: cited
+  path: crates/spindle-kpi/tests/samples/kpi-33363af34/ess-kpi-test.json
+- confidence: cited
+  path: crates/spindle-kpi/tests/samples/kpi-33363af34/kpi-baseline-test.json
+- confidence: cited
+  path: crates/spindle-kpi/tests/spindle-kpi/check.rs
+- confidence: cited
+  path: crates/spindle-qemu/src/bin/probe.rs
+- confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/adversary_w40_u3.rs
+- confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/adversary_w43_u2.rs
+- confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/main.rs
+- confidence: cited
+  path: crates/spindle-qemu/tests/spindle-qemu/off_linux.rs
+- confidence: cited
   path: ess/kpi/test.json
 - confidence: cited
   path: kpi/baseline/test.json
-revision: 5
+- confidence: cited
+  path: scripts/kpi-catalogue.adversary-test.sh
+- confidence: cited
+  path: website/docs/concepts/capabilities.md
+- confidence: cited
+  path: website/docs/concepts/environment-and-admission.md
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T16:58:55Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-30T16:58:55Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":9}}}
@@ -382,3 +468,22 @@ Each line is **cited** (read at 33363af34) or **inferred**.
   - the 2543 tests under 0.5 s;
   - the thread count and the runner size (D1 C, D);
   - the console case's 10 s wait (D2).
+
+## Delivered
+
+Wave 54, unit U1, merged into wave/54 at aee27d89a and a06c280d4 (unit 68a041051, adversary cases 69114d4d2 merged at e097a38fc, round 2 7ebb7a8f9, round 3 2ac884ac7). The bounds the tests waited out are values of the type or document that owns them, each keeping its product default and held by one fast case: `Limits::body_read` (10 s), `spindle_host::LinkSettings` (settle 10 s, link write 5 s), the component setting `settle_within`, an `[http.<name>]` call's `backoff_cap_ms` (5000, 1 to 60000), a caller-token mapping's `fetch_seconds` (10, 1 to 60) and the qemu probe's `--linger` (5). No `run` flag was added; `.config/nextest.toml`, `crates/spindle-cli/src/cli.rs` and `REFUSED_WITH_COMPONENT` are unchanged. `tests/support/once.rs` builds a product once per test run under an exclusive file lock under `target/` and publishes it by `rename` under the digest of its sources; `ess/`'s suite, the two copies of `ess/` the `conform` cases write, and ESS's synthesis of `ess/` the kernel's placement cases read are built that way. `explore.rs` holds no `OnceLock`.
+
+The step on the integration commit: the Gate job of run 46534549367 ran 20 times on a06c280d4 (2806 tests, 262 skipped, no failure). The workspace test step took 58.1 to 87.0 s, every attempt under the 90 s ceiling (before, on the seven attempts of Why: 74.3 to 100.6 s). Summed test time per attempt: 449.3 to 679.4 s (before: 574.6 to 789.3 s). `task kpi:seed` printed `kpi: seed: test.workspace.step_ms 65200 from 20 runs (46534549367/1 to 46534549367/20), min 58119, max 86977, band 51 %`; the band edge moves from 106.8 s to 98.5 s (5c247eac6, under `approval-record:wave54-approval`, as the band widened from 40 %).
+
+The adversary found one red case and one mutant its cases missed: a `backoff_cap_ms` under 100 ms did not bound the first pause, a probe given a `--linger` too large for the clock panicked, and no case failed a probe that ignored `--linger`. Round 2 bounds the first pause by the cap, waits without a panic, and requires the shortened serve case to end within 3 s.
+
+Changed from the plan, during the wave:
+
+- The console case waits its 10 s body read (D2): 10.1 to 11.0 s on each attempt.
+- `adversary_w31_u4::a_key_set_that_empties_breaks_and_refills_revokes_and_restores_its_keys` keeps its refresh wait: 5.05 to 5.10 s on 20 of 20 attempts, over the 2.5 s of the acceptance. The wait is the key set's refresh, not a bound this story moved.
+- `adversary_links::a_busy_player_settles_the_tables_envelope_only_after_what_it_led_to_settles` read 4.16 s on 2 of 20 attempts (9 and 12), over 2.5 s; at most 1.0 s on the others. The other 13 of the 15 tests read at most 1.96 s on every attempt.
+- The conformance group (33 tests) summed 25.9 s on the fastest attempt (at most 30 s) and 56.7 s on the slowest, 0.7 s over its 56 s; the two `fixture::` cases add 1.7 to 4.7 s.
+- Round 3 cut synthesis repeated per test after the first 20 attempts (59.3 to 90.9 s, two over 90 s); the measurement above is the second set of 20 attempts.
+- The tests over 5 s in the 20 attempts, with their highest time: `metrics_read::a_metrics_read_and_a_command_sent_during_it_answer_within_the_budget` 23.6 s, `adversary_append::a_long_list_keeps_every_element_in_order_on_memory` 13.3 s, `explore::a_seeded_walk_over_spindles_own_specification_agrees_with_ess_interpreter` 13.3 s, the console case 11.0 s, `resting_rows::a_view_read_of_forty_rows_beside_a_hundred_thousand_events_answers_in_under_20_ms` 9.8 s, two `adversary_concurrent_reads` cases 9.6 and 9.2 s, `adversary_w33_u4::adv3_every_character_is_written_by_the_escape_and_reads_back` 9.3 s, `resting_rows::opening_a_log_of_large_rows_holds_the_rows_that_rest_not_their_history` 9.0 s, `explore::a_command_answered_already_ended_changes_nothing` 9.0 s, and five more between 5.1 and 6.4 s. Each is CPU-bound and none is a wait this story names.
+- The workspace test count rose from 2764 to 2776 in the unit; the wave's counts are taken once on the integration commit (27f749ad8).
+- `fetch_seconds` is documented in the CHANGELOG and `AGENTS.md`; the CLI reference page does not list it.

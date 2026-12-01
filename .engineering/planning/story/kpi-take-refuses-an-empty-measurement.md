@@ -17,7 +17,27 @@ scope:
   path: Taskfile.yml
 - confidence: cited
   path: crates/spindle-kpi
-revision: 5
+- confidence: cited
+  path: crates/spindle-kpi/src/baseline.rs
+- confidence: cited
+  path: crates/spindle-kpi/src/lib.rs
+- confidence: cited
+  path: crates/spindle-kpi/src/main.rs
+- confidence: cited
+  path: crates/spindle-kpi/src/rules.rs
+- confidence: cited
+  path: crates/spindle-kpi/tests/spindle-kpi/adversary_w53_u2.rs
+- confidence: cited
+  path: crates/spindle-kpi/tests/spindle-kpi/adversary_w54_u2.rs
+- confidence: cited
+  path: crates/spindle-kpi/tests/spindle-kpi/check.rs
+- confidence: cited
+  path: crates/spindle-kpi/tests/spindle-kpi/empty.rs
+- confidence: cited
+  path: crates/spindle-kpi/tests/spindle-kpi/main.rs
+- confidence: cited
+  path: kpi/baseline/test.json
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T16:58:56Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":4}}}
 - {from: "proposed", to: "active", at: "2026-11-30T16:58:56Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":4}}}
@@ -261,3 +281,15 @@ Every line reference is read at 33363af34. Each line is **cited** (read in the t
   documentation, not from this tree.
 - **Would collide with:** any unit that touches `rules::check`, `baseline::take`, the `spindle-kpi`
   CLI help, the `spindle-kpi` row of `AGENTS.md`, or the Publishing take procedures.
+
+## Delivered
+
+Wave 54, unit U2, merged into wave/54 at c01610a62 (unit 77a22d9f2, adversary cases ad5044eae merged at 9f6e7dd63, round 2 babb56c8b). `spindle-kpi take` and `spindle-kpi check` refuse with exit 2, naming the directory and the lanes, a measurement directory that does not exist or holds no figure of the call's job in the lanes it holds; the refusal is decided after every catalogue and baseline is read, so a document that does not parse keeps its own refusal. A lane without a baseline, or without a figure of the job, is still not held. `take` ends with one line naming the directory and how many figures it read and took. The `--help` text, the refusal and `AGENTS.md` say a downloaded directory sits in the tree, outside `target/` and outside anything `.gitignore` names; the take in this wave's own unit ran that way from a `kpi-measured/` directory on the build node. A case runs every CI call shape of `ci.yml`, `pages.yml`, `release.yml` and the Taskfile on the committed catalogues; none is refused.
+
+The adversary found one red case and one guard that could no longer fail: `take` refused an empty directory before it read the baselines, so a baseline that did not parse was reported as an empty directory; and `check.rs:425` asserted only exit 2, which the new refusal now gives for any empty directory. Round 2 reads every lane's documents before the refusal and makes the guard record a value and assert the message names the field.
+
+Changed from the plan, during the wave:
+
+- `take` now refuses a baseline that does not parse even in a lane it would not write.
+- The adversary's file was formatted by `cargo fmt` in round 2.
+- The test count moved in each unit; the wave's counts are taken once on the integration commit (27f749ad8).

@@ -22,24 +22,74 @@ scope:
 - confidence: cited
   path: crates/spindle-channel/src/outbox.rs
 - confidence: cited
+  path: crates/spindle-channel/tests/spindle-channel/channel.rs
+- confidence: cited
   path: crates/spindle-cli/src/cli.rs
 - confidence: cited
   path: crates/spindle-cli/src/component.rs
 - confidence: cited
+  path: crates/spindle-cli/src/database.rs
+- confidence: cited
   path: crates/spindle-cli/src/main.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/fixtures/restart/domains/archive.yaml
+- confidence: cited
+  path: crates/spindle-cli/tests/fixtures/restart/domains/desk.yaml
+- confidence: cited
+  path: crates/spindle-cli/tests/fixtures/restart/system.yaml
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli
 - confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/main.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/postgres.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/postgres/split_restart.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/run_component.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/split_restart.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/split_restart/adversary_w54_u3.rs
+- confidence: cited
+  path: crates/spindle-docs/src/status.rs
+- confidence: cited
   path: crates/spindle-host
+- confidence: cited
+  path: crates/spindle-host/src/host.rs
 - confidence: cited
   path: crates/spindle-host/src/host/component.rs
 - confidence: cited
+  path: crates/spindle-host/src/host/rows.rs
+- confidence: cited
+  path: crates/spindle-kernel/src/contract.rs
+- confidence: cited
+  path: crates/spindle-kernel/src/sqlite.rs
+- confidence: cited
+  path: crates/spindle-kernel/src/state_move.rs
+- confidence: cited
+  path: crates/spindle-kernel/src/store.rs
+- confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/log_streams.rs
+- confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/postgres.rs
+- confidence: cited
   path: crates/spindle-store
+- confidence: cited
+  path: crates/spindle-telemetry/src/kernel.rs
+- confidence: cited
+  path: website/data/status.json
 - confidence: cited
   path: website/docs
 - confidence: cited
   path: website/docs/concepts
-revision: 7
+- confidence: cited
+  path: website/docs/concepts/components-and-bindings.md
+- confidence: cited
+  path: website/docs/reference/cli.md
+- confidence: cited
+  path: website/docs/status.md
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T16:58:56Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-30T16:58:56Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":9}}}
@@ -419,3 +469,19 @@ that could be wrong).
   - `story:kpi-take-refuses-an-empty-measurement`: `CHANGELOG.md` only. Inferred.
   - With `front-ingress` and `kpi-take-refuses-an-empty-measurement`, whichever lands second
     rebases.
+
+## Delivered
+
+Wave 54, unit U3, merged into wave/54 at e560aa6ed and d87a72daf (unit 324150e9d, wave/54 merged in at ae376862c, adversary cases af6e16b25 merged at 4d3464a39, round 2 e445b24d8, round 3 399cc0234). `run --component` keeps state with `--state <dir>` (SQLite) or the component's own PostgreSQL tables from the `database_*` settings; `database_lease` is refused with `--component`. Each component keeps one delivery cursor in its own log, saved once a call settles with nothing staged or unacknowledged; on start, `Host::replay_unsent` reads the committed events after the cursor and stages the `at_least_once` envelopes again through `Sender::restage`, waiting through the settle bound of `story:test-step-headroom`. A store with no cursor saves its head and replays nothing. When one linked process crashes both restart. The event read-back skips every reserved `spindle:log` stream except `published`.
+
+The adversary found one red case: a served run between two split runs on one state directory delivered in process without moving the cursor, so the next split run replayed its event and an `at_least_once` command ran twice. Round 2 keeps the cursor of a store that holds one at its head in a served run, drops the cursor on `state move` (positions are renumbered there), and documents that the whole backlog settles under one `settle_within` bound. Three green adversary cases hold the settle check, a second restart and the `database_lease` refusal.
+
+The wave's local gate then failed `postgres::split_restart::an_unsent_event_is_delivered_after_restart_on_postgres` once (KeepCopy ran 0 times). Cause: PostgreSQL's feed hides events committed after a write transaction still open anywhere on the server, and a feed read waits only for its own process's writes; a restarted component had made none, so while another test held a transaction open its replay read an empty feed and reported ready. Round 3 writes the cursor again before the replay reads, so the read waits for every earlier commit; the case holds a foreign write transaction open across the restart (red 3 of 3 before, green 10 of 10 after).
+
+Changed from the plan, during the wave:
+
+- The cursor is saved only after `replay_unsent` runs, so a run without kept state writes none; `play --component` still refuses `postgres`.
+- `crates/spindle-store` does not exist; nothing was changed there.
+- Two cases file a second report after their zero check.
+- Egress cursors are still copied unchanged by `state move`; its module doc now says so.
+- The workspace step skips two more tests (262): the two PostgreSQL cases run only in the PostgreSQL lane; the count is taken under `approval-record:wave54-approval`.
