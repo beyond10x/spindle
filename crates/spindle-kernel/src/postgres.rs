@@ -52,7 +52,8 @@ pub const RESERVED: usize = 1;
 const LONGEST: usize = 32;
 
 /// Where and how a component's store reaches its database: the settings `database_url`,
-/// `database_ca`, `database_schema`, `database_pool` and `database_connections`.
+/// `database_ca`, `database_schema`, `database_pool`, `database_connections` and
+/// `database_transaction_timeout`.
 #[derive(Clone)]
 pub struct Database {
     /// `database_url`: `postgres://user:password@host:port/database`. Never printed: it holds a
@@ -70,18 +71,26 @@ pub struct Database {
     /// `CONNECTION LIMIT`, which is from 1 to components × [`Database::pool`]. A hosted open
     /// requires it.
     pub connections: Option<usize>,
+    /// `database_transaction_timeout`: a store's transaction bound, from 1 s to 10 s, 10 s by
+    /// default. The server ends a session of the store's pool that stays idle that long inside a
+    /// transaction, and each store operation gives up after it. A test that waits it out sets it
+    /// lower; [`store_wait`] counts the 10 s, the longest it may be.
+    pub transaction_timeout: Duration,
 }
 
 impl Database {
-    /// The database at `url`, with no CA bundle, the schema `public`, a pool of 4 and no budget.
+    /// The database at `url`, with no CA bundle, the schema `public`, a pool of 4, no budget and a
+    /// transaction bound of 10 s.
     #[must_use]
     pub fn new(url: impl Into<String>) -> Self {
+        let options = PoolOptions::default();
         Self {
             url: url.into(),
             ca: None,
             schema: "public".to_owned(),
-            pool: PoolOptions::default().max_connections,
+            pool: options.max_connections,
             connections: None,
+            transaction_timeout: options.transaction_timeout,
         }
     }
 }
@@ -94,6 +103,7 @@ impl std::fmt::Debug for Database {
             .field("schema", &self.schema)
             .field("pool", &self.pool)
             .field("connections", &self.connections)
+            .field("transaction_timeout", &self.transaction_timeout)
             .finish_non_exhaustive()
     }
 }
@@ -178,17 +188,29 @@ impl LogStore<PostgresEventStore> {
     /// the tables must exist ([`PostgresStore::migrate`]); the role must run no DDL, have a
     /// connection limit from 1 to `sharing` × [`Database::pool`] and hold the rights eventlog
     /// requires; and `sharing` × [`Database::pool`] + [`RESERVED`] must fit
-    /// [`Database::connections`].
+    /// [`Database::connections`]. Its sessions and operations are bounded by
+    /// [`Database::transaction_timeout`].
     ///
     /// # Errors
-    /// [`StoreError::Backend`] naming what was refused.
+    /// [`StoreError::Backend`] naming what was refused; a transaction bound not from 1 s to 10 s
+    /// before anything connects.
     pub fn open(database: &Database, component: &str, sharing: usize) -> Result<Self, StoreError> {
+        // The longest bound is the default, which `store_wait` and `PUBLISH_WAIT` count.
+        let longest = PoolOptions::default().transaction_timeout;
+        let bound = database.transaction_timeout;
+        if bound < Duration::from_secs(1) || bound > longest {
+            return Err(StoreError::Backend(format!(
+                "a store transaction bound of {bound:?} is not from 1 s to {} s",
+                longest.as_secs()
+            )));
+        }
         let prefix = prefix(component);
         let config = config(database, &prefix)?;
         let place = place(database, &prefix);
         let leased = held().get(&place).copied();
         let options = PoolOptions {
             max_connections: database.pool,
+            transaction_timeout: bound,
             ..PoolOptions::default()
         };
         let runtime = runtime()?;

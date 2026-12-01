@@ -23,6 +23,12 @@ are Spindle's releases.
   the front, every other console route `501`; a flag that needs a host in the process exits 2
   with `--front`. `spindle_ingress::Listener::bind_on`, `Exchange::path`, `Exchange::answered_as`
   and `Exchange::reply` serve it (`story:front-ingress`).
+- The setting `database_transaction_timeout` sets a PostgreSQL store's transaction bound, the
+  server's idle timeout of its sessions and each store operation's deadline, in whole seconds from
+  1 to 10, 10 by default; a value outside that range exits 1 naming it before anything connects.
+  `spindle_kernel::Database::transaction_timeout` carries it, and `PostgresStore::open` refuses a
+  bound outside 1 s to 10 s. It is for tests: the PostgreSQL lane's paused-leader case runs it at
+  3 s and so waits 7 s less (`story:postgres-lane-lease-case-headroom`).
 
 ### Changed
 

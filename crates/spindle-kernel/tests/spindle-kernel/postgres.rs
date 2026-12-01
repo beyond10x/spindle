@@ -794,6 +794,46 @@ fn a_database_url_holding_an_unencoded_at_or_no_host_is_refused() {
     }
 }
 
+/// `story:postgres-lane-lease-case-headroom`: a store's transaction bound, the server's idle
+/// timeout of its sessions and each operation's deadline, is 10 s unless a caller sets it, and the
+/// longest wait of one store operation stays the 2 s for a connection and those 10 s.
+#[test]
+fn the_store_transaction_bound_defaults_to_ten_seconds() {
+    let database = Database::new("postgres://serving@127.0.0.1:1/x");
+    assert_eq!(database.transaction_timeout, Duration::from_secs(10));
+    assert_eq!(
+        spindle_kernel::postgres_store_wait(),
+        Duration::from_secs(12)
+    );
+}
+
+/// `story:postgres-lane-lease-case-headroom`: a transaction bound outside 1 s to 10 s is refused
+/// before anything connects, naming the bound and the range.
+#[test]
+fn a_store_transaction_bound_outside_one_to_ten_seconds_is_refused() {
+    for bound in [
+        Duration::ZERO,
+        Duration::from_millis(999),
+        Duration::from_millis(10_001),
+        Duration::from_secs(11),
+    ] {
+        let mut database = Database::new("postgres://serving@127.0.0.1:1/x");
+        database.transaction_timeout = bound;
+        let message = match PostgresStore::open(&database, "bounded", 1) {
+            Ok(_) => panic!("a bound of {bound:?} is refused"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            message.contains(&format!("{bound:?}")) && message.contains("from 1 s to 10 s"),
+            "{bound:?}: {message}"
+        );
+        assert!(
+            !message.contains("no connection") && !message.contains("unreachable"),
+            "refused before anything connects: {message}"
+        );
+    }
+}
+
 /// The shapes of `apart.match.Match` with its `side` field of `kind`, under `digest`: what a store
 /// records of a specification (`story:spec-change-over-stored-rows`).
 fn shapes(digest: &str, kind: Value) -> Shapes {
