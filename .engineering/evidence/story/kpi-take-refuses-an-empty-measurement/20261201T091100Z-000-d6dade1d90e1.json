@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-01T09:11:00Z",
+  "actor": "human:operator",
+  "artifact": "story:kpi-take-refuses-an-empty-measurement",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46612080435 (PR 151 Gate, PostgreSQL, macOS green on a7787bbd591c9356c45e7b2ee18cf46586048e8f; merged f7bd96632540bbb8d96e090618bd15315438ed8b)"
+  }
+}
