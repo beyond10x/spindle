@@ -16,13 +16,21 @@
 # that answers 618, or a missing file:// source, ends the transfer at once. --retry-all-errors
 # retries every error, and --retry-max-time 120 starts no retry after 120 s.
 #
-# A curl invocation is the word curl at the start of a command: at the line's start after
-# blanks; after $(, (, {, `, |, ||, &, && or ;; after a step's run: in a workflow; or after the
-# shell words if ! then else elif do while until time exec command, alone or in a row (as in
-# if ! curl). Each flag is a whole word on the invocation's own line, its value followed by a
-# blank, a \ or the line's end: flags on a continuation line are not read.
-# Exempt: a probe that carries --write-out '%{http_code}' and --max-time <seconds> on its line,
-# which judges the status itself.
+# Each line is read as shell, on its own: quotes are removed, an unquoted # that starts a word
+# starts a comment, and the line is cut into commands at an unquoted ;, |, ||, &, && (not the &
+# of >&2 or &>), at $( ... ), ` ... `, and at a ( ... ) that starts a command. A command
+# invokes curl when its first word, after these leading words, is curl or a path ending in
+# /curl:
+#   - the shell words if ! then else elif do while until time exec command { and a step's run:
+#     (or - run:) in a workflow;
+#   - assignments NAME=value;
+#   - sudo, env, nice, nohup, stdbuf, xargs and timeout, with their options (and timeout's
+#     duration).
+# Each invocation carries, among its own words on that line, --fail, --retry 5,
+# --retry-all-errors and --retry-max-time 120: flags on a continuation line are not read, nor
+# the flags of another command on the same line.
+# Exempt: a probe whose own words hold --write-out '%{http_code}' and --max-time <seconds>, which
+# judges the status itself.
 set -eu
 
 flags='--fail --retry 5 --retry-all-errors --retry-max-time 120'
@@ -30,49 +38,72 @@ flags='--fail --retry 5 --retry-all-errors --retry-max-time 120'
 # scan <file>...: prints "<file>:<line>: <what is wrong>" for each invocation that lacks the flag
 # set, then one line "invocations <n> probes <n>". Exits 1 when it printed a finding.
 scan() {
-    awk '
-        function invocation(pre) {
-            pre = " " pre
-            sub(/[ \t]+$/, "", pre)
-            while (match(pre, /[ \t;|&({`](if|!|then|else|elif|do|while|until|time|exec|command)$/)) {
-                pre = substr(pre, 1, RSTART)
-                sub(/[ \t]+$/, "", pre)
-            }
-            if (pre ~ /^[ \t]*$/) return 1
-            if (pre ~ /[;|&({`]$/) return 1
-            if (pre ~ /^[ \t]*(- )?run:$/) return 1
-            return 0
+    awk -v tool=curl '
+        BEGIN {
+            sq = sprintf("%c", 39)
+            split("if ! then else elif do while until time exec command { run:", k, " ")
+            for (i in k) keyword[k[i]] = 1
+            split("sudo env nice nohup stdbuf xargs timeout", k, " ")
+            for (i in k) runner[k[i]] = 1
+            split("sudo:-u sudo:-g sudo:-C sudo:-D sudo:-h sudo:-p sudo:-r sudo:-t sudo:-U env:-u env:-C env:-S nice:-n stdbuf:-i stdbuf:-o stdbuf:-e timeout:-s timeout:-k xargs:-I xargs:-n xargs:-P xargs:-L xargs:-d xargs:-s xargs:-E xargs:-a", k, " ")
+            for (i in k) takes[k[i]] = 1
         }
-        function invokes(line,   rest, pre, at) {
-            rest = line
-            pre = ""
-            while (match(rest, /curl([ \t]|$)/)) {
-                at = pre substr(rest, 1, RSTART - 1)
-                if (invocation(at)) return 1
-                pre = at "curl"
-                rest = substr(rest, RSTART + 4)
-            }
-            return 0
+        function add(c) { cur[lv] = cur[lv] c; inword[lv] = 1 }
+        function endword() {
+            if (inword[lv]) { nw[lv]++; word[lv, nw[lv]] = cur[lv] }
+            cur[lv] = ""; inword[lv] = 0
         }
-        {
-            if (!invokes($0)) next
-            n = split($0, t, /[ \t]+/)
-            for (i = 1; i <= n; i++) if (length(t[i]) > 1) sub(/\\$/, "", t[i])
-            fail = 0; retry = ""; all = 0; maxtime = ""; probe_time = 0; bad = ""
-            for (i = 1; i <= n; i++) {
-                if (t[i] == "--fail") fail = 1
-                if (t[i] == "--retry-all-errors") all = 1
-                if (t[i] == "--retry") {
-                    if (t[i + 1] == "5") retry = "5"
-                    else bad = bad " --retry " t[i + 1] ","
+        function endcmd() { endword(); judge(); nw[lv] = 0 }
+        function push(o) {
+            lv++; opener[lv] = o; mode[lv] = "n"; nw[lv] = 0; cur[lv] = ""; inword[lv] = 0
+        }
+        function pop() { endcmd(); lv--; add("_") }
+        # Only shell words so far: a ( here starts a subshell.
+        function at_start(   j) {
+            if (inword[lv]) return 0
+            for (j = 1; j <= nw[lv]; j++) if (!(word[lv, j] in keyword)) return 0
+            return 1
+        }
+        function judge(   j, n, w, o, fail, retry, all, maxtime, probe_time, probe_out, bad, missing, what) {
+            n = nw[lv]
+            j = 1
+            while (j <= n) {
+                w = word[lv, j]
+                if (w in keyword) { j++; continue }
+                if (w == "-" && word[lv, j + 1] == "run:") { j += 2; continue }
+                if (w ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { j++; continue }
+                if (w in runner) {
+                    j++
+                    while (j <= n && word[lv, j] ~ /^-/) {
+                        if ((w ":" word[lv, j]) in takes) j++
+                        j++
+                    }
+                    if (w == "timeout" && j <= n) j++
+                    continue
                 }
-                if (t[i] == "--retry-max-time") {
-                    if (t[i + 1] == "120") maxtime = "120"
-                    else bad = bad " --retry-max-time " t[i + 1] ","
-                }
-                if (t[i] == "--max-time" && t[i + 1] ~ /^[0-9]+$/) probe_time = 1
+                break
             }
-            if (probe_time && index($0, "--write-out '\''%{http_code}'\''") > 0) { probes++; next }
+            if (j > n) return
+            w = word[lv, j]
+            sub(/.*\//, "", w)
+            if (w != tool) return
+            fail = 0; retry = ""; all = 0; maxtime = ""; probe_time = 0; probe_out = 0; bad = ""
+            for (o = j + 1; o <= n; o++) {
+                w = word[lv, o]
+                if (w == "--fail") fail = 1
+                if (w == "--retry-all-errors") all = 1
+                if (w == "--retry") {
+                    if (word[lv, o + 1] == "5") retry = "5"
+                    else bad = bad " --retry " word[lv, o + 1] ","
+                }
+                if (w == "--retry-max-time") {
+                    if (word[lv, o + 1] == "120") maxtime = "120"
+                    else bad = bad " --retry-max-time " word[lv, o + 1] ","
+                }
+                if (w == "--max-time" && word[lv, o + 1] ~ /^[0-9]+$/) probe_time = 1
+                if (w == "--write-out" && word[lv, o + 1] == "%{http_code}") probe_out = 1
+            }
+            if (probe_time && probe_out) { probes++; return }
             invocations++
             missing = ""
             if (!fail) missing = missing " --fail"
@@ -83,9 +114,49 @@ scan() {
                 what = ""
                 if (missing != "") what = "lacks" missing
                 if (bad != "") { sub(/,$/, "", bad); what = what (what == "" ? "" : "; ") "names" bad }
-                print FILENAME ":" FNR ": this curl " what
+                print FILENAME ":" FNR ": this " tool " " what
                 found = 1
             }
+        }
+        {
+            lv = 0; opener[0] = ""; mode[0] = "n"; nw[0] = 0; cur[0] = ""; inword[0] = 0
+            line = $0
+            L = length(line)
+            i = 1
+            while (i <= L) {
+                c = substr(line, i, 1)
+                d = substr(line, i + 1, 1)
+                if (mode[lv] == "d") {
+                    if (c == "\\") { add(d); i += 2; continue }
+                    if (c == "\"") { mode[lv] = "n"; i++; continue }
+                    if (c == "$" && d == "(") { add("$"); push(")"); i += 2; continue }
+                    if (c == "`") { if (opener[lv] == "`") pop(); else push("`"); i++; continue }
+                    add(c); i++; continue
+                }
+                if (c == "\\") { if (i < L) add(d); i += 2; continue }
+                if (c == sq) {
+                    rest = substr(line, i + 1)
+                    e = index(rest, sq)
+                    if (e == 0) { add(rest); i = L + 1; continue }
+                    add(substr(rest, 1, e - 1)); i += e + 1; continue
+                }
+                if (c == "\"") { mode[lv] = "d"; inword[lv] = 1; i++; continue }
+                if (c == "#" && !inword[lv]) break
+                if (c == " " || c == "\t") { endword(); i++; continue }
+                if (c == "$" && d == "(") { add("$"); push(")"); i += 2; continue }
+                if (c == "(" && at_start()) { push(")"); i++; continue }
+                if (c == ")") { if (lv > 0 && opener[lv] == ")") pop(); else endcmd(); i++; continue }
+                if (c == "`") { if (opener[lv] == "`") pop(); else push("`"); i++; continue }
+                if (c == ";" || c == "|") { endcmd(); i++; continue }
+                if (c == "&") {
+                    p = substr(line, i - 1, 1)
+                    if (p == ">" || p == "<" || d == ">") { add(c); i++; continue }
+                    endcmd(); i++; continue
+                }
+                add(c); i++
+            }
+            while (lv > 0) pop()
+            endcmd()
         }
         END {
             print "invocations " (invocations + 0) " probes " (probes + 0)
@@ -93,6 +164,7 @@ scan() {
         }
     ' "$@"
 }
+
 
 # files <root>: the files the check reads, relative to <root>, one per line.
 files() {

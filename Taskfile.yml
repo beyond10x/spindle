@@ -332,7 +332,7 @@ tasks:
       - sh scripts/firecracker-fetch.test.sh
 
   check:every_download_retries_every_error:
-    desc: scripts/check-downloads.sh, on this tree and on copies with one fault each, fails naming path:line for each curl invocation in .github/workflows/ or a scripts/*.sh that is not a test that lacks on its own line --fail, --retry 5, --retry-all-errors or --retry-max-time 120, or names --retry or --retry-max-time with another value; a loopback probe with --write-out '%{http_code}' and --max-time judges its status itself and is exempt
+    desc: scripts/check-downloads.sh, on this tree and on copies with one fault each, fails naming path:line for each curl invocation in .github/workflows/ or a scripts/*.sh that is not a test that lacks on its own line --fail, --retry 5, --retry-all-errors or --retry-max-time 120, or names --retry or --retry-max-time with another value; every command of a line is read, quotes removed and comments dropped, curl behind an assignment, sudo, env, nice, nohup, stdbuf, xargs, timeout or a path included; a loopback probe with --write-out '%{http_code}' and --max-time judges its status itself and is exempt
     cmds:
       - sh scripts/check-downloads.sh check
       - sh scripts/check-downloads.sh test
