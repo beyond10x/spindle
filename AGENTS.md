@@ -147,7 +147,10 @@ local run and the job run the same Firecracker and kernel and the test step make
 call. The fetch, like every `curl` download of the workflows and `scripts/`, retries on any error
 (`--retry 5 --retry-all-errors --retry-max-time 120`; `--retry` alone ends at once on an answer
 such as HTTP 618), held by `check:every_download_retries_every_error`
-(`scripts/check-downloads.sh`). A failed fetch does not stop the test step: the QEMU cases still run and the Firecracker
+(`scripts/check-downloads.sh`). No script under `scripts/` passes `echo` a backslash, held by
+`check:no_script_passes_echo_a_backslash` (`scripts/check-echo.sh`): the forge's `/bin/sh` is
+dash, whose `echo` reads `\047` or `\n` as an escape, and this host's is bash, which prints them as
+they are; `printf '%s\n'` writes the same text on both. A failed fetch does not stop the test step: the QEMU cases still run and the Firecracker
 cases fail naming what is missing; after the test step `scripts/firecracker-fetch.sh --check`,
 which downloads and writes nothing, fails `task check:vm`. To move a pin, change its line in
 `scripts/firecracker-pins`, URL and digest together.

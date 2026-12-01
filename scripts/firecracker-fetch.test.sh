@@ -432,7 +432,7 @@ if [ -x "$work/retry/bin/curl" ]; then
         echo '#!/bin/sh'
         echo "real=$(command -v curl)"
         echo 'st=$0.status.$$'
-        echo '{ { "$real" "$@" 2>&1 1>&3 3>&-; echo $? >"$st"; } | awk '\''{ gsub(/Could not open file/, "Couldn\047t open file"); sub(/^\* /, "== Info: "); print; fflush() }'\'' >&2; } 3>&1'
+        printf '%s\n' '{ { "$real" "$@" 2>&1 1>&3 3>&-; echo $? >"$st"; } | awk '\''{ gsub(/Could not open file/, "Couldn\047t open file"); sub(/^\* /, "== Info: "); print; fflush() }'\'' >&2; } 3>&1'
         echo 's=$(cat "$st"); rm -f "$st"; exit "$s"'
     } >"$d/older/curl"
     chmod 755 "$d/older/curl"

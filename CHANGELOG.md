@@ -31,7 +31,9 @@ are Spindle's releases.
   --retry-max-time 120` in place of `--retry 3`, which retried only a timeout and HTTP 408, 429,
   500, 502, 503 and 504. `task check:every_download_retries_every_error`
   (`scripts/check-downloads.sh`) fails naming `path:line` for a `curl` invocation without that flag
-  set (`story:ci-downloads-retry-every-error`).
+  set, and `task check:no_script_passes_echo_a_backslash` (`scripts/check-echo.sh`) for an `echo`
+  in a script that gets a backslash, which the forge's dash reads as an escape and this host's bash
+  does not (`story:ci-downloads-retry-every-error`).
 
 ## [0.50.0] - 2026-12-01
 

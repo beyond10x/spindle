@@ -23,6 +23,7 @@ tasks:
       - task: check:postgres-options-adversary
       - task: check:the_firecracker_fetch_checks_its_pins
       - task: check:every_download_retries_every_error
+      - task: check:no_script_passes_echo_a_backslash
       - ess specify validate --path ess
       - ess specify validate --path examples/rally/ess
       - task: check:the_observe_domain_validates
@@ -336,6 +337,12 @@ tasks:
     cmds:
       - sh scripts/check-downloads.sh check
       - sh scripts/check-downloads.sh test
+
+  check:no_script_passes_echo_a_backslash:
+    desc: scripts/check-echo.sh, on this tree and on copies with one fault each, fails naming path:line for each echo in a scripts/*.sh whose arguments, after the shell removed the quotes, hold a backslash, which the forge's dash reads as an escape and this host's bash prints as it is; printf with a %s format writes the same text on both
+    cmds:
+      - sh scripts/check-echo.sh check
+      - sh scripts/check-echo.sh test
 
   check:vm:
     desc: The VM tests of both launchers, the ignored ones included, on a host with KVM, after vm:guest-binaries and vm:firecracker (a failed fetch does not stop the test step, where the Firecracker cases then fail naming what is missing; firecracker-fetch.sh --check after it fails check:vm), with SPINDLE_GUEST_BIN_DIR, SPINDLE_FIRECRACKER and SPINDLE_FIRECRACKER_KERNEL set to the files they wrote over any value of the caller; under cargo-nextest on the default profile, which kills a test at 60 s (.config/nextest.toml) and runs every test whatever fails; the step after the build ends within 120 s and prints its ten slowest tests
