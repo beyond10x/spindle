@@ -24,7 +24,23 @@ scope:
 - confidence: cited
   path: crates/spindle-cli/tests/fixtures/split-view
 - confidence: cited
+  path: crates/spindle-cli/tests/fixtures/split-view/domains/grants.yaml
+- confidence: cited
+  path: crates/spindle-cli/tests/fixtures/split-view/domains/resources.yaml
+- confidence: cited
+  path: crates/spindle-cli/tests/fixtures/split-view/environment.toml
+- confidence: cited
+  path: crates/spindle-cli/tests/fixtures/split-view/system.yaml
+- confidence: cited
   path: crates/spindle-cli/tests/spindle-cli
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w56_u1.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/front.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/main.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/split_view.rs
 - confidence: cited
   path: crates/spindle-host/src/host.rs
 - confidence: cited
@@ -32,16 +48,26 @@ scope:
 - confidence: cited
   path: crates/spindle-host/src/lib.rs
 - confidence: cited
+  path: crates/spindle-host/tests/spindle-host/adversary_w56_u1.rs
+- confidence: cited
   path: crates/spindle-host/tests/spindle-host/cross_component_reads.rs
+- confidence: cited
+  path: crates/spindle-host/tests/spindle-host/main.rs
 - confidence: cited
   path: crates/spindle-ingress/src/surface.rs
 - confidence: cited
   path: crates/spindle-ingress/tests/spindle-ingress
 - confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/main.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/split_views.rs
+- confidence: cited
   path: docs/design/spindle.md
 - confidence: cited
+  path: kpi/baseline/test.json
+- confidence: cited
   path: website/docs/concepts/specification.md
-revision: 7
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T12:42:10Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":6}}}
 - {from: "proposed", to: "active", at: "2026-12-01T12:42:10Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":6}}}
@@ -480,3 +506,16 @@ first, and its details follow.
     - that a split `grants` host takes `IssueGrant`, which stores an identity and reads nothing
       of the catalogue.
   - Low for the case of a view whose source another component owns, which no case covers.
+
+## Delivered
+
+Wave 56, unit U1, merged into wave/56 at 4fc56f483 (unit 45adb45ce, adversary cases 74cb08907 merged at 121317419). A host given the set of components it reaches refuses a view whose answer reads an entity owned by a component outside that set, through its source or through a reference (a related field or a filter path), before it reads any row: in `row_of`, `list_of` and `Reader::list_of`, through `reads_reaching` beside `reads`. The surface answers such a view's route `501` with the refusal "view <view> reads <entity>, owned by component <component>, which runs in another process". `run --component` prints one line per refused view before listening and no other `not served` line (D3 B); `run --front` names it in its start lines and `/api/served` and relays the component's `501` unchanged; `admit --component` names it. A one-process run and an embedded host read such a view as before. The cases run on the new `split-view` fixture; no existing fixture changed.
+
+The adversary found no red case. It added seven cases: a single-row read on a split host, a view whose source another component owns (ESS 0.99.2 accepts one; the plan had left it unverified), the trusting component arm and the proving front arm. Two of them fail against mutants the unit's suite let through: the check removed from `row_of`, and the source dropped from the check. ESS refuses paging, sorting or aggregating through a reference, a measure `where:` through one, and a chain of two hops, so none of those reaches the check.
+
+Changed from the plan, during the wave:
+
+- The front cases give `catalogue` an address nothing listens on instead of starting it; no read in those cases reaches it.
+- The guard `a_refused_view_does_not_stop_the_process` asserts `202` for `IssueGrant`, as ESS answers it.
+- One adversary case on a proving front reads the start lines only: `GET /api/served` without a proof answers `403` there, which this story does not change.
+- The workspace test count rose from 2831 to 2846 in the unit; the wave's count is taken once on the integration commit after U2 merges.

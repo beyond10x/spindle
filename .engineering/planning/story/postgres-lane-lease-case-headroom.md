@@ -14,18 +14,26 @@ scope:
 - confidence: cited
   path: crates/spindle-cli/src/database.rs
 - confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w56_u2.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/main.rs
+- confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/postgres.rs
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/postgres/replicas.rs
 - confidence: cited
   path: crates/spindle-kernel/src/postgres.rs
 - confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/adversary_w56_u2.rs
+- confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/main.rs
+- confidence: cited
   path: crates/spindle-kernel/tests/spindle-kernel/postgres.rs
 - confidence: cited
   path: kpi/baseline/test.json
 - confidence: cited
   path: website/docs/concepts/environment-and-admission.md
-revision: 4
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T13:22:26Z", actor: "human:operator", revision: 3, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-12-01T13:22:27Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":7}}}
@@ -398,3 +406,14 @@ Each line is **cited** (read at 13b6ea739) or **inferred**.
   - the server-wide feed watermark, by which one lane test's open write transaction delays every
     other test's feed reads (Why § 2). This story shortens one hold of it and does not change the
     mechanism.
+
+## Delivered
+
+Wave 56, unit U2, merged into wave/56 at 70a3b5825 (unit 0d2bb83cd, adversary cases e3558bd3d merged at 64c89176e, docs fix f3285859c). A PostgreSQL store's transaction bound is the field `Database::transaction_timeout`, 10 s by default, which the server's idle timeout of the store's sessions and each store operation's deadline follow. `PostgresStore::open` refuses a bound outside 1 s to 10 s. The CLI reads it from the setting `database_transaction_timeout`, whole seconds from 1 to 10, and exits 1 naming it before anything connects when the value is malformed or out of range. The stores of `run`, `run --component`, the egress lanes and `state move`'s target apply it; `store migrate` and the lease's connection do not. The PostgreSQL lane's paused-leader case runs the bound at 3 s: 4.154 s on the unit's run of `task check:postgres` (233 passed, the slowest 11.407 s, each within 15 s), against 10.7 to 13.0 s on 13 CI runs and 18.0 s on CI run 46648713164.
+
+The adversary found no red case. It added four cases: the kernel opens a store at 1 s and at 10 s and refuses a bound a nanosecond past either edge; `run` accepts 1, 10 and an empty value and refuses further malformed values before it connects. Two of them fail against range-check mutants the unit's suite let through (1 s refused, 10 refused). Its finding F3: the setting is read where every command reads the database settings, so `store migrate` and the lease's connection exit 1 on a malformed value too; the settings row on the environment page now says so.
+
+Changed from the plan, during the wave:
+
+- The foreign-table-lock case and the pause search stay as they were (D4, D6).
+- The workspace test count rose from 2831 to 2834 in the unit and by four more with the adversary's cases; the wave's count is taken once on the integration commit.

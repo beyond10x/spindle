@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-01T14:22:23Z",
+  "actor": "human:operator",
+  "artifact": "story:cross-component-view-refused",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w56-views at 121317419: 10 acceptance cases red before (spindle-cli 6, spindle-host 3, spindle-ingress 1) and green after; the adversary's 7 cases green, 2 of them fail mutants the unit's suite let through. Local gate on b925d2553: task check 2860 passed (check:kpi only asked to take the count, taken in 1dc927beb), check:postgres 233 passed (slowest 11.385 s, each within 15 s), gate-scripts adversary 194 cases, check:vm 102 passed."
+  }
+}
