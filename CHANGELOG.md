@@ -6,16 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
-## [0.50.0] - 2026-12-01
-
 ### Added
 
-- The setting `database_transaction_timeout` sets a PostgreSQL store's transaction bound, the
-  server's idle timeout of its sessions and each store operation's deadline, in whole seconds from
-  1 to 10, 10 by default; a value outside that range exits 1 naming it before anything connects.
-  `spindle_kernel::Database::transaction_timeout` carries it, and `PostgresStore::open` refuses a
-  bound outside 1 s to 10 s. It is for tests: the PostgreSQL lane's paused-leader case runs it at
-  3 s and so waits 7 s less (`story:postgres-lane-lease-case-headroom`).
 - `run --component <name> --observe` answers `GET /__spindle/metrics`,
   `/__spindle/metrics/families`, `/__spindle/requests` and `/__spindle/topology` for the component
   it runs, where `--observe` beside `--component` exited 2 before; `--observe-requests` and
@@ -32,6 +24,26 @@ are Spindle's releases.
   the components it does not run, with their nodes and every edge to them; one process answers as
   before (`story:component-process-observe`).
 
+### Fixed
+
+- Every `curl` download of CI, the release workflow and `scripts/firecracker-fetch.sh` retries on
+  any error, a non-standard HTTP answer such as 618 included, with `--retry 5 --retry-all-errors
+  --retry-max-time 120` in place of `--retry 3`, which retried only a timeout and HTTP 408, 429,
+  500, 502, 503 and 504. `task check:every_download_retries_every_error`
+  (`scripts/check-downloads.sh`) fails naming `path:line` for a `curl` invocation without that flag
+  set (`story:ci-downloads-retry-every-error`).
+
+## [0.50.0] - 2026-12-01
+
+### Added
+
+- The setting `database_transaction_timeout` sets a PostgreSQL store's transaction bound, the
+  server's idle timeout of its sessions and each store operation's deadline, in whole seconds from
+  1 to 10, 10 by default; a value outside that range exits 1 naming it before anything connects.
+  `spindle_kernel::Database::transaction_timeout` carries it, and `PostgresStore::open` refuses a
+  bound outside 1 s to 10 s. It is for tests: the PostgreSQL lane's paused-leader case runs it at
+  3 s and so waits 7 s less (`story:postgres-lane-lease-case-headroom`).
+
 ### Changed
 
 - In a split run, a view that reads an entity owned by a component in another process, as its
@@ -44,15 +56,6 @@ are Spindle's releases.
   process reads every view as before. `spindle_host::reads_reaching` makes the check, and a
   surface made `Surface::reaching` marks such a view `Unserved::Host`
   (`story:cross-component-view-refused`).
-
-### Fixed
-
-- Every `curl` download of CI, the release workflow and `scripts/firecracker-fetch.sh` retries on
-  any error, a non-standard HTTP answer such as 618 included, with `--retry 5 --retry-all-errors
-  --retry-max-time 120` in place of `--retry 3`, which retried only a timeout and HTTP 408, 429,
-  500, 502, 503 and 504. `task check:every_download_retries_every_error`
-  (`scripts/check-downloads.sh`) fails naming `path:line` for a `curl` invocation without that flag
-  set (`story:ci-downloads-retry-every-error`).
 
 ## [0.49.0] - 2026-12-01
 
