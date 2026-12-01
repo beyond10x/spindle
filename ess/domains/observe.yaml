@@ -203,6 +203,11 @@ types:
       - name: dropped_frames
         type: Integer
         summary: Samples the instance dropped since launch because the control process was slow or gone.
+      - name: queues
+        type: Optional<spindle.observe.QueueReading>
+        summary: >-
+          What waits in the instance when the sample was taken, sent only to a control process
+          that says it reads it; the stream leaves it out.
     invariants:
       - sequence >= 0
       - period_ms > 0
@@ -214,6 +219,49 @@ types:
       summary: The cumulative value of one counter of the catalogue.
     fields:
       - name: name
+        type: String
+      - name: value
+        type: Integer
+    invariants:
+      - value >= 0
+
+  - name: spindle.observe.QueueReading
+    kind: struct
+    naming:
+      summary: >-
+        What waits in one instance, read on its own clock when its sample was taken. An entry is
+        listed from the first sample that finds it above 0, then in every sample, at 0 too.
+    fields:
+      - name: outbox
+        type: Optional<spindle.observe.OutboxReading>
+        summary: The envelopes the instance staged and has not sent; absent until one waited.
+      - name: unacknowledged
+        type: List<spindle.observe.BindingGauge>
+        summary: Per at_least_once binding the instance publishes, its envelopes sent and not yet acknowledged.
+      - name: pending_ticks
+        type: List<spindle.observe.BindingGauge>
+        summary: Per periodic binding whose command the instance accepts, 1 while a tick is pending, else 0.
+
+  - name: spindle.observe.OutboxReading
+    kind: struct
+    naming:
+      summary: The envelopes one instance staged and has not sent, and how long the oldest has waited.
+    fields:
+      - name: envelopes
+        type: Integer
+      - name: oldest_age_us
+        type: Integer
+        summary: The instance's civil time less the instant the oldest was staged, in microseconds; 0 when none waits.
+    invariants:
+      - envelopes >= 0
+      - oldest_age_us >= 0
+
+  - name: spindle.observe.BindingGauge
+    kind: struct
+    naming:
+      summary: One binding's value in a queue reading, the binding by its id.
+    fields:
+      - name: binding
         type: String
       - name: value
         type: Integer

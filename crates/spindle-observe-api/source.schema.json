@@ -111,6 +111,30 @@
       "x-ess-kind": "struct",
       "x-ess-name": "spindle.observe.BindingDelivery"
     },
+    "spindle.observe.BindingGauge": {
+      "additionalProperties": false,
+      "description": "One binding's value in a queue reading, the binding by its id.",
+      "properties": {
+        "binding": {
+          "type": "string"
+        },
+        "value": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "binding",
+        "value"
+      ],
+      "title": "BindingGauge",
+      "type": "object",
+      "x-ess-invariants": [
+        "value >= 0"
+      ],
+      "x-ess-kind": "struct",
+      "x-ess-name": "spindle.observe.BindingGauge"
+    },
     "spindle.observe.BindingKind": {
       "enum": [
         "periodic",
@@ -976,6 +1000,33 @@
       "x-ess-kind": "enum",
       "x-ess-name": "spindle.observe.OperationKind"
     },
+    "spindle.observe.OutboxReading": {
+      "additionalProperties": false,
+      "description": "The envelopes one instance staged and has not sent, and how long the oldest has waited.",
+      "properties": {
+        "envelopes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "oldest_age_us": {
+          "description": "The instance's civil time less the instant the oldest was staged, in microseconds; 0 when none waits.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "envelopes",
+        "oldest_age_us"
+      ],
+      "title": "OutboxReading",
+      "type": "object",
+      "x-ess-invariants": [
+        "envelopes >= 0",
+        "oldest_age_us >= 0"
+      ],
+      "x-ess-kind": "struct",
+      "x-ess-name": "spindle.observe.OutboxReading"
+    },
     "spindle.observe.Payload": {
       "description": "An event payload as JSON text, truncated to at most 1 KiB.",
       "title": "Payload",
@@ -985,6 +1036,38 @@
       ],
       "x-ess-kind": "newtype",
       "x-ess-name": "spindle.observe.Payload"
+    },
+    "spindle.observe.QueueReading": {
+      "additionalProperties": false,
+      "description": "What waits in one instance, read on its own clock when its sample was taken. An entry is listed from the first sample that finds it above 0, then in every sample, at 0 too.",
+      "properties": {
+        "outbox": {
+          "$ref": "#/$defs/spindle.observe.OutboxReading",
+          "description": "The envelopes the instance staged and has not sent; absent until one waited."
+        },
+        "pending_ticks": {
+          "description": "Per periodic binding whose command the instance accepts, 1 while a tick is pending, else 0.",
+          "items": {
+            "$ref": "#/$defs/spindle.observe.BindingGauge"
+          },
+          "type": "array"
+        },
+        "unacknowledged": {
+          "description": "Per at_least_once binding the instance publishes, its envelopes sent and not yet acknowledged.",
+          "items": {
+            "$ref": "#/$defs/spindle.observe.BindingGauge"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "unacknowledged",
+        "pending_ticks"
+      ],
+      "title": "QueueReading",
+      "type": "object",
+      "x-ess-kind": "struct",
+      "x-ess-name": "spindle.observe.QueueReading"
     },
     "spindle.observe.Readiness": {
       "additionalProperties": false,
@@ -1411,6 +1494,10 @@
           "description": "The sampling period the instance runs with, in milliseconds.",
           "minimum": 1,
           "type": "integer"
+        },
+        "queues": {
+          "$ref": "#/$defs/spindle.observe.QueueReading",
+          "description": "What waits in the instance when the sample was taken, sent only to a control process that says it reads it; the stream leaves it out."
         },
         "recent": {
           "description": "The last command answers of the instance, newest first.",
@@ -1904,8 +1991,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:f049014cddf1c828a9b19389dc3b758264c7e0b3982e2aaebcce17b517280fa4",
-    "source_digest": "29c0e29bba6202e12e68d35bfa3f6b8b709b736aabb91a295a8c909e66abc16b",
+    "contract_digest": "slice-sha256/2:107fddac0fcbb67eece7c1c0aa0e404b8d15a4e0f298384760a48b1364bbe605",
+    "source_digest": "2fb56074526cf01410aba70dedf474233f3e89c1a3bd966b703556a2d7fd4f29",
     "specification_version": "v1",
     "system": "spindle"
   }

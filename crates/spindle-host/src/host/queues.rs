@@ -2,13 +2,15 @@
 //! (`story:queue-families`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
 use ess_compiler::EssIr;
 use spindle_channel::Sender;
-use spindle_timer::{Instant, Timer};
+use spindle_telemetry::{BindingGauge, OutboxReading, QueueReading};
+use spindle_timer::{Clock, Instant, Timer};
 
-use super::accepting;
+use super::{Reader, accepting};
 
 /// What waits in a host when it was taken, an immutable value: per component, the envelopes its
 /// outbox and retry queue hold; per `at_least_once` binding, its envelopes sent and not yet
@@ -140,5 +142,105 @@ pub fn queues<'a>(
         outboxes,
         unacknowledged,
         ticks,
+    }
+}
+
+/// What an instance's telemetry frames carry of what waits in it (`story:deployed-queue-gauges`):
+/// a [`Queues`] snapshot read at a clock's instant, as a scrape of a served run reads one, with
+/// each entry listed from the first reading that finds it above 0, then in every reading, at 0
+/// too (`story:queue-families` D5, kept here as a served run's recorder keeps it).
+#[derive(Debug, Default)]
+pub struct QueueListing {
+    outbox: bool,
+    unacknowledged: BTreeSet<String>,
+    ticks: BTreeSet<String>,
+}
+
+impl QueueListing {
+    /// A listing that has listed nothing yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The reading of `queues` at `clock`'s instant: the envelopes of every outbox, and the age
+    /// of the oldest, `clock.wall()` less the instant it was staged in whole microseconds, 0 where
+    /// none waits or that instant is later; per `at_least_once` binding its envelopes sent and not
+    /// acknowledged; per periodic binding 1 where the instant from which it has a tick pending is
+    /// at or before `clock.now()`, else 0. Each entry is listed once a reading found it above 0.
+    pub fn reading(&mut self, queues: &Queues, clock: &dyn Clock) -> QueueReading {
+        let (now, wall) = (clock.now(), clock.wall());
+        let count = |held: usize| u64::try_from(held).unwrap_or(u64::MAX);
+        let envelopes = queues
+            .outboxes
+            .iter()
+            .map(|outbox| count(outbox.envelopes))
+            .fold(0, u64::saturating_add);
+        let oldest_age_us = queues
+            .outboxes
+            .iter()
+            .filter_map(|outbox| wall.duration_since(outbox.oldest?).ok())
+            .map(|age| u64::try_from(age.as_micros()).unwrap_or(u64::MAX))
+            .max()
+            .unwrap_or(0);
+        self.outbox |= envelopes > 0 || oldest_age_us > 0;
+        QueueReading {
+            outbox: self.outbox.then_some(OutboxReading {
+                envelopes,
+                oldest_age_us,
+            }),
+            unacknowledged: listed(
+                &mut self.unacknowledged,
+                queues
+                    .unacknowledged
+                    .iter()
+                    .map(|waiting| (waiting.binding.as_str(), count(waiting.envelopes))),
+            ),
+            pending_ticks: listed(
+                &mut self.ticks,
+                queues.ticks.iter().map(|tick| {
+                    let pending = tick.from.is_some_and(|from| from <= now);
+                    (tick.binding.as_str(), u64::from(pending))
+                }),
+            ),
+        }
+    }
+}
+
+/// The gauges of `values`, one per binding in the order first seen, its values added, each kept
+/// where `listing` holds it or it is above 0, which `listing` then holds.
+fn listed<'a>(
+    listing: &mut BTreeSet<String>,
+    values: impl Iterator<Item = (&'a str, u64)>,
+) -> Vec<BindingGauge> {
+    let mut gauges: Vec<BindingGauge> = Vec::new();
+    for (binding, value) in values {
+        match gauges.iter_mut().find(|gauge| gauge.binding == binding) {
+            Some(gauge) => gauge.value = gauge.value.saturating_add(value),
+            None => gauges.push(BindingGauge {
+                binding: binding.to_owned(),
+                value,
+            }),
+        }
+    }
+    gauges.retain(|gauge| {
+        if gauge.value > 0 {
+            listing.insert(gauge.binding.clone());
+        }
+        listing.contains(&gauge.binding)
+    });
+    gauges
+}
+
+/// The source of a telemetry sender's queue readings (`spindle_telemetry::SenderOptions::
+/// with_queues`) over `reader`: each call reads the snapshot its host last published
+/// ([`Reader::queues`]) at the reader's clock, listed by one [`QueueListing`]. It holds `reader`,
+/// so while it lives the host publishes a snapshot after its calls.
+pub fn queue_source(reader: Reader) -> impl Fn() -> QueueReading + Send + Sync + 'static {
+    let held = Mutex::new((reader, QueueListing::new()));
+    move || {
+        let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+        let (reader, listing) = &mut *held;
+        let queues = reader.queues();
+        listing.reading(&queues, reader.clock())
     }
 }

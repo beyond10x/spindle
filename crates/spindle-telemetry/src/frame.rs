@@ -32,9 +32,12 @@ pub const RECENT_LIMIT: usize = 16;
 /// | [`RECENT_LIMIT`] answers | 128 KiB |
 /// | one histogram: 12 bounds, 13 counts and a sum of up to 20 digits each, and keys | 640 bytes and its name |
 /// | one counter: a value of up to 20 digits, and keys | 48 bytes and its name |
+/// | a queue reading ([`Frame::queues`]): its keys and its outbox's two numbers | 256 bytes |
+/// | one entry of it, per binding and timer: a value of up to 20 digits, and keys | 48 bytes and its name |
 ///
-/// 1 MiB holds that with 720 histograms and 3,500 counters whose names are up to 64 bytes each
-/// (checked at compile time below, and against a built frame in this module's tests); a catalogue
+/// 1 MiB holds that with 720 histograms, 3,500 counters and a queue reading of an entry per
+/// binding and timer of the catalogue below, 110, whose names are up to 64 bytes each (checked at
+/// compile time below, and against a built frame in this module's tests); a catalogue
 /// has two histograms per command it accepts, one per event, two per entity it owns, one per
 /// view whose source entity it owns, which also has three counters (its answered reads, its
 /// refused reads and the rows they returned), and one per binding and timer whose command it
@@ -56,6 +59,10 @@ mod sizing {
     pub const COUNTER: usize = 48 + NAME;
     pub const HISTOGRAMS: usize = 720;
     pub const COUNTERS: usize = 3_500;
+    // A queue reading (`story:deployed-queue-gauges` D5): its fixed part, and one entry per
+    // binding and timer of the example catalogue.
+    pub const READING: usize = 256;
+    pub const GAUGE: usize = 48 + NAME;
     // The example catalogue of the note: its commands, events, entities and views, the outcomes
     // of each command, its bindings and its timers.
     pub const COMMANDS: usize = 180;
@@ -72,6 +79,8 @@ const _: () = assert!(
         + RECENT_LIMIT * sizing::ANSWER
         + sizing::HISTOGRAMS * sizing::HISTOGRAM
         + sizing::COUNTERS * sizing::COUNTER
+        + sizing::READING
+        + (sizing::BINDINGS + sizing::TIMERS) * sizing::GAUGE
         <= FRAME_LIMIT
 );
 
@@ -121,6 +130,48 @@ pub struct Frame {
     pub resources: ResourceReading,
     /// Frames dropped since launch: not written whole to the socket within one period.
     pub dropped_frames: u64,
+    /// What waits in the instance, read on its clock when the frame was taken
+    /// (`story:deployed-queue-gauges`). Sent only to a collector whose launcher named `queues` in
+    /// `SPINDLE_TELEMETRY_READS`, so a collector of an older release, which refuses a field it
+    /// does not know, reads the frames it read before; absent from an older instance's frames.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queues: Option<QueueReading>,
+}
+
+/// What waits in one instance: `spindle.observe.QueueReading`. Each entry is listed from the first
+/// reading that finds it above 0, then in every reading, at 0 too.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueueReading {
+    /// The envelopes the instance staged and has not sent; `None` until one waited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outbox: Option<OutboxReading>,
+    /// Per `at_least_once` binding the instance publishes, its envelopes sent and not yet
+    /// acknowledged.
+    pub unacknowledged: Vec<BindingGauge>,
+    /// Per periodic binding whose command the instance accepts, 1 while a tick is pending, else 0.
+    pub pending_ticks: Vec<BindingGauge>,
+}
+
+/// The envelopes one instance staged and has not sent: `spindle.observe.OutboxReading`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutboxReading {
+    /// How many.
+    pub envelopes: u64,
+    /// The instance's civil time less the instant the oldest was staged, in microseconds; 0 when
+    /// none waits.
+    pub oldest_age_us: u64,
+}
+
+/// One binding's value in a [`QueueReading`]: `spindle.observe.BindingGauge`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BindingGauge {
+    /// The binding id.
+    pub binding: String,
+    /// Its value.
+    pub value: u64,
 }
 
 /// One command an instance executed: `spindle.observe.RecentAnswer`.
@@ -411,6 +462,7 @@ mod tests {
             recent: Vec::new(),
             resources: reading(),
             dropped_frames: 0,
+            queues: None,
         };
         let empty = serde_json::to_vec(&frame).expect("a frame").len();
         frame.instance_id = "x".repeat(bytes - empty);
@@ -458,6 +510,14 @@ mod tests {
             events: (0..8).map(|_| "e".repeat(100)).collect(),
             payload: Some("\u{1}".repeat(PAYLOAD_LIMIT)),
         };
+        let gauge = |prefix: &str, index: usize| BindingGauge {
+            binding: name(prefix, index),
+            value: u64::MAX,
+        };
+        let outbox = OutboxReading {
+            envelopes: u64::MAX,
+            oldest_age_us: u64::MAX,
+        };
         let frame = Frame {
             instance_id: "i".repeat(256),
             sequence: u64::MAX,
@@ -485,6 +545,15 @@ mod tests {
                 memory_share: Some(-1.234_567_890_123_456_7e-300),
             },
             dropped_frames: u64::MAX,
+            queues: Some(QueueReading {
+                outbox: Some(outbox),
+                unacknowledged: (0..sizing::BINDINGS)
+                    .map(|index| gauge("binding", index))
+                    .collect(),
+                pending_ticks: (0..sizing::TIMERS)
+                    .map(|index| gauge("timer", index))
+                    .collect(),
+            }),
         };
         assert!(
             bytes(&answer) <= sizing::ANSWER,
@@ -495,6 +564,15 @@ mod tests {
         assert!(histogram <= sizing::HISTOGRAM, "a histogram: {histogram}");
         let counter = bytes(&frame.counters[0]);
         assert!(counter <= sizing::COUNTER, "a counter: {counter}");
+        // An entry with the comma before it, and the reading's own keys, outbox and `"queues":`.
+        let entry = bytes(&gauge("binding", 0)) + 1;
+        assert!(entry <= sizing::GAUGE, "a queue entry: {entry}");
+        let fixed = bytes(&QueueReading {
+            outbox: Some(outbox),
+            unacknowledged: Vec::new(),
+            pending_ticks: Vec::new(),
+        }) + r#","queues":"#.len();
+        assert!(fixed <= sizing::READING, "a reading's fixed part: {fixed}");
         let whole = bytes(&frame);
         assert!(
             whole <= FRAME_LIMIT,

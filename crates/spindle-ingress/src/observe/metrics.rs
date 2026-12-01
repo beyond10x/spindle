@@ -40,16 +40,21 @@
 //!
 //! The control process of `deploy` writes the families its instances' frames feed (`FRAMED`)
 //! from each instance's last frame, every series with [`PLACEMENT_LABEL`] last
-//! ([`deployment_exposition`], [`deployment_families`]; `story:control-process-metrics`).
+//! ([`deployment_exposition`], [`deployment_families`]; `story:control-process-metrics`), the
+//! queue gauges among them from a frame's reading of what waits in its instance, a binding only
+//! where [`reportable_queues`] lets the instance's component report it
+//! (`story:deployed-queue-gauges`).
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
+use ess_compiler::EssIr;
+use ess_domain::binding::Delivery;
 use spindle_host::{Clock, Queues, Reader};
 use spindle_telemetry::{
     Catalogue, CounterValue, Counters, DURATION_BOUNDS_US, Frame, HistogramValue, Key, Kind,
-    StoreOp,
+    QueueReading, StoreOp,
 };
 
 use super::{Recorder, Traffic};
@@ -435,10 +440,16 @@ fn described<'a>(
 /// the placement document gives the instance whose frame the series was read from.
 pub const PLACEMENT_LABEL: &str = "placement";
 
-/// The families a `spindle-telemetry/1` frame feeds, those [`counted`] writes: the only ones the
-/// control process of `deploy` can write (`story:control-process-metrics` D2). The others a
-/// served run writes are read from its recorder or its host, which a frame does not carry (D12).
-pub(crate) const FRAMED: [&str; 17] = [
+/// The families a `spindle-telemetry/1` frame feeds, those [`counted`] writes and the queue
+/// gauges [`queued`] writes, which a frame's reading carries (`story:deployed-queue-gauges`): the
+/// only ones the control process of `deploy` can write (`story:control-process-metrics` D2). The
+/// others a served run writes are read from its recorder or its host, which a frame does not
+/// carry (D12).
+pub(crate) const FRAMED: [&str; 21] = [
+    "spindle_outbox_envelopes",
+    "spindle_outbox_oldest_age_seconds",
+    "spindle_binding_unacknowledged_envelopes",
+    "spindle_timer_pending_ticks",
     "spindle_commands_total",
     "spindle_command_failures_total",
     "spindle_command_duration_seconds",
@@ -469,9 +480,14 @@ fn framed_families() -> impl Iterator<Item = &'static Family> {
 /// frame, each counted series of each instance, given as its id, its component's catalogue and
 /// its last frame, written per command ([`SeriesMode::PerCommand`]) with [`PLACEMENT_LABEL`]
 /// appended. A frame's counters are read as [`counted`] reads a served run's, so the two write
-/// the same lines for the same counts; an instance with no frame given has no series.
+/// the same lines for the same counts; an instance with no frame given has no series. A frame's
+/// queue reading ([`Frame::queues`]) is written as [`queued`] writes the same values, every entry
+/// it lists, a binding only where `reportable` lets the instance's component report it
+/// (`story:deployed-queue-gauges` D2); a caller leaves out the reading of an instance that no
+/// longer runs (D7).
 pub fn deployment_exposition<'a>(
     instances: impl IntoIterator<Item = (&'a str, &'a Catalogue, &'a Frame)>,
+    reportable: &ReportableQueues,
 ) -> String {
     let mut samples = Samples::of(SeriesMode::PerCommand);
     for (instance, catalogue, frame) in instances {
@@ -483,8 +499,76 @@ pub fn deployment_exposition<'a>(
             &frame.counters,
             &frame.histograms,
         );
+        if let Some(reading) = &frame.queues {
+            read(
+                &mut samples,
+                &catalogue.component,
+                reading,
+                reportable.of(&catalogue.component),
+            );
+        }
     }
     samples.text_of(framed_families())
+}
+
+/// What each component of a specification may report of what waits in it
+/// ([`reportable_queues`]), by component name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReportableQueues {
+    components: BTreeMap<String, Reportable>,
+}
+
+impl ReportableQueues {
+    /// What `component` may report; `None` for a component the specification does not have.
+    pub fn of(&self, component: &str) -> Option<&Reportable> {
+        self.components.get(component)
+    }
+}
+
+/// What one component may report of what waits in it: each binding by its id, with the domain
+/// of the command it invokes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reportable {
+    /// Each `at_least_once` event binding whose event the component publishes: the envelopes it
+    /// sent and that were not acknowledged.
+    pub unacknowledged: BTreeMap<String, String>,
+    /// Each periodic binding whose command the component accepts: its pending tick.
+    pub pending_ticks: BTreeMap<String, String>,
+}
+
+/// What each component of `ir` may report of what waits in it, as a host labels its queue
+/// snapshot (`spindle_host::queues`): the one derivation the control process of `deploy` writes
+/// an instance's reading through (`story:deployed-queue-gauges` D2).
+pub fn reportable_queues(ir: &EssIr) -> ReportableQueues {
+    let components = ir
+        .components()
+        .values()
+        .map(|component| {
+            let mut reportable = Reportable::default();
+            for binding in ir.bindings().values() {
+                let name = binding.name.as_str().to_owned();
+                let domain = || ir.command(&binding.command).domain.name().to_string();
+                match binding.cause.event() {
+                    Some(event) => {
+                        if binding.delivery == Delivery::AtLeastOnce
+                            && component.publishes.contains(event)
+                        {
+                            reportable.unacknowledged.insert(name, domain());
+                        }
+                    }
+                    None => {
+                        if binding.cause.periodic().is_some()
+                            && component.accepts.contains(&binding.command)
+                        {
+                            reportable.pending_ticks.insert(name, domain());
+                        }
+                    }
+                }
+            }
+            (component.name.as_str().to_owned(), reportable)
+        })
+        .collect();
+    ReportableQueues { components }
 }
 
 /// What the control process of `deploy` answers at `GET /__spindle/metrics/families`: the
@@ -924,47 +1008,34 @@ pub(crate) fn exposition(recorder: &Recorder, host: &Reader, rows: Vec<(String, 
 fn queued(samples: &mut Samples, recorder: &Recorder, queues: &Queues, clock: &dyn Clock) {
     let (now, wall) = (clock.now(), clock.wall());
     let count = |held: usize| u64::try_from(held).unwrap_or(u64::MAX);
-    let mut gauges: Vec<(&'static str, Vec<&str>, u64, Value)> = Vec::new();
+    let mut gauges: Vec<Gauge<'_>> = Vec::new();
     for outbox in &queues.outboxes {
-        let envelopes = count(outbox.envelopes);
         let age_us = outbox
             .oldest
             .and_then(|oldest| wall.duration_since(oldest).ok())
             .map_or(0, |age| u64::try_from(age.as_micros()).unwrap_or(u64::MAX));
-        gauges.push((
-            "spindle_outbox_envelopes",
-            vec![&outbox.component],
-            envelopes,
-            Value::Number(envelopes),
-        ));
-        gauges.push((
-            "spindle_outbox_oldest_age_seconds",
-            vec![&outbox.component],
+        gauges.extend(outbox_gauges(
+            &outbox.component,
+            count(outbox.envelopes),
             age_us,
-            Value::Seconds(age_us),
         ));
     }
     for waiting in &queues.unacknowledged {
-        let envelopes = count(waiting.envelopes);
-        gauges.push((
-            "spindle_binding_unacknowledged_envelopes",
-            vec![
-                &waiting.component,
-                &waiting.domain,
-                "binding",
-                &waiting.binding,
-            ],
-            envelopes,
-            Value::Number(envelopes),
+        gauges.push(binding_gauge(
+            UNACKNOWLEDGED,
+            &waiting.component,
+            &waiting.domain,
+            &waiting.binding,
+            count(waiting.envelopes),
         ));
     }
     for tick in &queues.ticks {
-        let pending = u64::from(tick.from.is_some_and(|from| from <= now));
-        gauges.push((
-            "spindle_timer_pending_ticks",
-            vec![&tick.component, &tick.domain, "binding", &tick.binding],
-            pending,
-            Value::Number(pending),
+        gauges.push(binding_gauge(
+            PENDING_TICKS,
+            &tick.component,
+            &tick.domain,
+            &tick.binding,
+            u64::from(tick.from.is_some_and(|from| from <= now)),
         ));
     }
     let series = gauges
@@ -975,6 +1046,96 @@ fn queued(samples: &mut Samples, recorder: &Recorder, queues: &Queues, clock: &d
         })
         .collect();
     for (family, labels, sample) in recorder.observed_queues(series) {
+        samples.add(family, &labels, sample);
+    }
+}
+
+/// The family of the unacknowledged envelopes of a binding.
+const UNACKNOWLEDGED: &str = "spindle_binding_unacknowledged_envelopes";
+/// The family of a periodic binding's pending tick.
+const PENDING_TICKS: &str = "spindle_timer_pending_ticks";
+
+/// One queue gauge: its family, its label values, its value and the sample it is written as.
+type Gauge<'a> = (&'static str, Vec<&'a str>, u64, Value);
+
+/// The two gauges of `component`'s outbox: `envelopes` waiting, the oldest `age_us` old.
+fn outbox_gauges(component: &str, envelopes: u64, age_us: u64) -> [Gauge<'_>; 2] {
+    [
+        (
+            "spindle_outbox_envelopes",
+            vec![component],
+            envelopes,
+            Value::Number(envelopes),
+        ),
+        (
+            "spindle_outbox_oldest_age_seconds",
+            vec![component],
+            age_us,
+            Value::Seconds(age_us),
+        ),
+    ]
+}
+
+/// The gauge of `family` for `binding` of `component`, invoking a command of `domain`, at `value`.
+fn binding_gauge<'a>(
+    family: &'static str,
+    component: &'a str,
+    domain: &'a str,
+    binding: &'a str,
+    value: u64,
+) -> Gauge<'a> {
+    (
+        family,
+        vec![component, domain, "binding", binding],
+        value,
+        Value::Number(value),
+    )
+}
+
+/// Adds the queue gauges of `reading`, an instance of `component`'s reading of what waits in it,
+/// to `samples`: every entry it lists, as [`queued`] writes the same values, a binding only where
+/// `reportable`, what `component` may report, names it, with the domain it gives.
+fn read(
+    samples: &mut Samples,
+    component: &str,
+    reading: &QueueReading,
+    reportable: Option<&Reportable>,
+) {
+    let mut gauges: Vec<Gauge<'_>> = Vec::new();
+    if let Some(outbox) = &reading.outbox {
+        gauges.extend(outbox_gauges(
+            component,
+            outbox.envelopes,
+            outbox.oldest_age_us,
+        ));
+    }
+    if let Some(reportable) = reportable {
+        for (family, listed, named) in [
+            (
+                UNACKNOWLEDGED,
+                &reading.unacknowledged,
+                &reportable.unacknowledged,
+            ),
+            (
+                PENDING_TICKS,
+                &reading.pending_ticks,
+                &reportable.pending_ticks,
+            ),
+        ] {
+            for gauge in listed {
+                if let Some(domain) = named.get(&gauge.binding) {
+                    gauges.push(binding_gauge(
+                        family,
+                        component,
+                        domain,
+                        &gauge.binding,
+                        gauge.value,
+                    ));
+                }
+            }
+        }
+    }
+    for (family, labels, _, sample) in gauges {
         samples.add(family, &labels, sample);
     }
 }
@@ -1741,8 +1902,12 @@ mod tests {
                 memory_share: None,
             },
             dropped_frames: 0,
+            queues: None,
         };
-        let framed = deployment_exposition([("table-0", &catalogue, &frame)]);
+        let framed = deployment_exposition(
+            [("table-0", &catalogue, &frame)],
+            &super::ReportableQueues::default(),
+        );
 
         let samples = |text: &str| {
             text.lines()
@@ -1821,7 +1986,20 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(listed.len(), FRAMED.len());
-        let typed = deployment_exposition([])
+        // story:deployed-queue-gauges: the four queue gauges are among them.
+        assert_eq!(listed.len(), 21, "{listed:?}");
+        for gauge in [
+            "spindle_outbox_envelopes",
+            "spindle_outbox_oldest_age_seconds",
+            "spindle_binding_unacknowledged_envelopes",
+            "spindle_timer_pending_ticks",
+        ] {
+            assert!(
+                listed.contains(&(gauge.to_owned(), "gauge".to_owned())),
+                "{gauge}: {listed:?}"
+            );
+        }
+        let typed = deployment_exposition([], &super::ReportableQueues::default())
             .lines()
             .filter_map(|line| line.strip_prefix("# TYPE "))
             .map(|rest| {
@@ -2113,6 +2291,182 @@ mod tests {
             assert!(
                 !fresh.contains("spindle_binding_unacknowledged_envelopes{"),
                 "a series never found non-zero is not written:\n{fresh}"
+            );
+        }
+
+        /// story:deployed-queue-gauges D2: what each component may report, derived from the
+        /// specification: an `at_least_once` binding whose event it publishes, a periodic binding
+        /// whose command it accepts, each with the domain of the command it invokes.
+        #[test]
+        fn reportable_queues_names_what_each_component_may_report() {
+            use std::collections::BTreeMap;
+
+            use crate::reportable_queues;
+
+            let binding =
+                |name: &str, domain: &str| BTreeMap::from([(name.to_owned(), domain.to_owned())]);
+            let notice = reportable_queues(&notice());
+            let source = notice.of(SOURCE).expect("notice-source is a component");
+            assert_eq!(source.unacknowledged, binding("pin-post", "notice.sink"));
+            assert!(source.pending_ticks.is_empty(), "{source:?}");
+            let sink = notice.of(SINK).expect("notice-sink is a component");
+            assert!(
+                sink.unacknowledged.is_empty() && sink.pending_ticks.is_empty(),
+                "{sink:?}"
+            );
+
+            let rally = spindle_spec::load(&root().join("examples/rally/ess"))
+                .expect("rally compiles")
+                .ir;
+            let rally = reportable_queues(&rally);
+            let table = rally.of("rally-table").expect("rally-table is a component");
+            assert_eq!(table.pending_ticks, binding("tick", "rally.table"));
+            for component in ["rally-table", "rally-player-west", "rally-player-east"] {
+                let reportable = rally
+                    .of(component)
+                    .unwrap_or_else(|| panic!("{component} is a component"));
+                assert!(
+                    reportable.unacknowledged.is_empty(),
+                    "{component}: every rally event binding is at_most_once: {reportable:?}"
+                );
+                if component != "rally-table" {
+                    assert!(reportable.pending_ticks.is_empty(), "{reportable:?}");
+                }
+            }
+        }
+
+        /// story:deployed-queue-gauges D2, D4: the control process writes an instance's reading
+        /// as a served run writes the same snapshot, `placement` appended, and only the bindings
+        /// the instance's component may report.
+        #[test]
+        fn a_frame_reading_is_written_as_a_served_run_writes_its_queues() {
+            use spindle_host::{Outboxed, PendingTick, QueueListing, Unacknowledged};
+            use spindle_telemetry::{BindingGauge, Frame, ResourceReading};
+
+            use crate::{ReportableQueues, deployment_exposition, reportable_queues};
+
+            let notice_ir = notice();
+            let rally_ir = spindle_spec::load(&root().join("examples/rally/ess"))
+                .expect("rally compiles")
+                .ir;
+            let clock = ManualClock::new();
+            let staged = clock.wall();
+            let pending = clock.now();
+            clock.advance(Duration::from_secs(3));
+            let instances = [
+                (
+                    "notice-source-0",
+                    SOURCE,
+                    &notice_ir,
+                    Queues {
+                        outboxes: vec![Outboxed {
+                            component: SOURCE.to_owned(),
+                            envelopes: 2,
+                            oldest: Some(staged),
+                        }],
+                        unacknowledged: vec![Unacknowledged {
+                            component: SOURCE.to_owned(),
+                            domain: "notice.sink".to_owned(),
+                            binding: "pin-post".to_owned(),
+                            envelopes: 3,
+                        }],
+                        ticks: Vec::new(),
+                    },
+                ),
+                (
+                    "rally-table-0",
+                    "rally-table",
+                    &rally_ir,
+                    Queues {
+                        outboxes: Vec::new(),
+                        unacknowledged: Vec::new(),
+                        ticks: vec![PendingTick {
+                            component: "rally-table".to_owned(),
+                            domain: "rally.table".to_owned(),
+                            binding: "tick".to_owned(),
+                            from: Some(pending),
+                        }],
+                    },
+                ),
+            ];
+            let mut expected = Vec::new();
+            let (mut text, mut unreportable) = (String::new(), String::new());
+            for (instance, component, ir, snapshot) in &instances {
+                let served = written(&Recorder::new(16), snapshot, &clock);
+                for line in served.lines().filter(|line| !line.starts_with('#')) {
+                    let (labels, value) = line.rsplit_once("} ").expect("a labelled sample");
+                    expected.push(format!(r#"{labels},placement="{instance}"}} {value}"#));
+                }
+                let mut reading = QueueListing::new().reading(snapshot, &clock);
+                for listed in [&mut reading.unacknowledged, &mut reading.pending_ticks] {
+                    listed.push(BindingGauge {
+                        binding: "no-such-binding".to_owned(),
+                        value: 1,
+                    });
+                }
+                let frame = Frame {
+                    instance_id: (*instance).to_owned(),
+                    sequence: 0,
+                    at: "2026-12-01T10:00:00Z".to_owned(),
+                    period_ms: 1000,
+                    counters: Vec::new(),
+                    histograms: Vec::new(),
+                    recent: Vec::new(),
+                    resources: ResourceReading {
+                        cpu_seconds: 0.0,
+                        memory_bytes: 0,
+                        cpu_share: None,
+                        memory_share: None,
+                    },
+                    dropped_frames: 0,
+                    queues: Some(reading),
+                };
+                let catalogue = spindle_telemetry::catalogue(ir, component).expect("a component");
+                text.push_str(&deployment_exposition(
+                    [(*instance, &catalogue, &frame)],
+                    &reportable_queues(ir),
+                ));
+                unreportable.push_str(&deployment_exposition(
+                    [(*instance, &catalogue, &frame)],
+                    &ReportableQueues::default(),
+                ));
+            }
+            assert_eq!(
+                expected.len(),
+                4,
+                "the served run writes four series: {expected:?}"
+            );
+            for line in [
+                r#"spindle_binding_unacknowledged_envelopes{component="notice-source",domain="notice.sink",kind="binding",name="pin-post",placement="notice-source-0"} 3"#,
+                r#"spindle_timer_pending_ticks{component="rally-table",domain="rally.table",kind="binding",name="tick",placement="rally-table-0"} 1"#,
+            ] {
+                has(&text, line);
+            }
+            let gauges = text
+                .lines()
+                .filter(|line| {
+                    [
+                        "spindle_outbox_",
+                        "spindle_binding_unacknowledged_envelopes{",
+                        "spindle_timer_pending_ticks{",
+                    ]
+                    .iter()
+                    .any(|family| line.starts_with(family))
+                })
+                .map(str::to_owned)
+                .collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(
+                gauges,
+                expected
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<_>>(),
+                "{text}"
+            );
+            assert!(!text.contains("no-such-binding"), "{text}");
+            assert!(
+                !unreportable.contains("spindle_binding_unacknowledged_envelopes{")
+                    && !unreportable.contains("spindle_timer_pending_ticks{"),
+                "a binding no component may report is not written:\n{unreportable}"
             );
         }
 

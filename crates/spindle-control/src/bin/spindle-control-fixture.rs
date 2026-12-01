@@ -2,7 +2,9 @@
 //! <environment>`.
 //!
 //! It runs the component in `SPINDLE_COMPONENT` alone on `spindle-host`, on memory stores, and
-//! sends its counters to `SPINDLE_TELEMETRY` every `period_ms` (setting, 1000 by default). It
+//! sends its counters to `SPINDLE_TELEMETRY` every `period_ms` (setting, 1000 by default); where
+//! `SPINDLE_TELEMETRY_READS` names `queues`, each frame also carries its host's queue reading, or
+//! the one the setting `queue_reading` gives as JSON (`story:deployed-queue-gauges` D8). It
 //! links to its peers as `play --component` does: it listens at `SPINDLE_LISTEN`, on the listener
 //! handed over in `SPINDLE_LISTEN_FD` where there is one, and connects to
 //! `SPINDLE_PEER_<PEER>`, and a link that closes later does not end it. With
@@ -12,15 +14,15 @@
 //! `ingress_token` and a loopback `Host`, as `play --component` serves them; with `start_after_ms`
 //! it takes its link listener and that ingress no sooner than that long after it started, saying
 //! so on its console. With
-//! `exit_after_ms` it exits 0 that long after it started; otherwise it runs until it is signalled,
-//! and at most ten minutes.
+//! `exit_after_ms` it exits 0 that long after it started, once one more frame was sent (at most
+//! 5 s); otherwise it runs until it is signalled, and at most ten minutes.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, json};
 use spindle_host::{Host, SystemClock};
-use spindle_telemetry::{Endpoint, Sender, SenderOptions};
+use spindle_telemetry::{QueueReading, Sender, SenderOptions};
 
 /// The longest the fixture runs, so a test that forgets it never leaves it running.
 const AT_MOST: Duration = Duration::from_secs(600);
@@ -28,6 +30,8 @@ const AT_MOST: Duration = Duration::from_secs(600);
 const LINK_WITHIN: Duration = Duration::from_secs(30);
 /// How long one wait for a request takes.
 const POLL: Duration = Duration::from_millis(10);
+/// How long an instance told to exit waits for one more frame to be sent.
+const FINAL_FRAME_WITHIN: Duration = Duration::from_secs(5);
 
 fn setting(name: &str) -> Option<String> {
     std::env::var(format!("SPINDLE_SETTING_{}", name.to_ascii_uppercase())).ok()
@@ -62,17 +66,25 @@ fn main() {
     let period = setting("period_ms")
         .and_then(|millis| millis.parse().ok())
         .map_or(Duration::from_secs(1), Duration::from_millis);
-    let _sender = std::env::var("SPINDLE_TELEMETRY").ok().map(|endpoint| {
-        let endpoint: Endpoint = endpoint.parse().expect("a telemetry endpoint");
-        let counters = host
-            .shared_counters(&component)
-            .expect("the component has counters");
-        Sender::start(
-            counters,
-            SenderOptions::new(instance.clone(), endpoint, period),
-        )
-        .expect("the sender starts")
-    });
+    let sender = SenderOptions::from_env()
+        .expect("the telemetry variables")
+        .map(|mut options| {
+            options.period = period;
+            if options.reads_queues {
+                options = match setting("queue_reading") {
+                    Some(text) => {
+                        let reading: QueueReading =
+                            serde_json::from_str(&text).expect("queue_reading is a queue reading");
+                        options.with_queues(move || reading.clone())
+                    }
+                    None => options.with_queues(spindle_host::queue_source(host.reader())),
+                };
+            }
+            let counters = host
+                .shared_counters(&component)
+                .expect("the component has counters");
+            Sender::start(counters, options).expect("the sender starts")
+        });
 
     let start_after = setting("start_after_ms")
         .and_then(|millis| millis.parse().ok())
@@ -131,6 +143,10 @@ fn main() {
         .map(Duration::from_millis);
     while started.elapsed() < AT_MOST {
         if exit_after.is_some_and(|after| started.elapsed() >= after) {
+            // One more frame first, so the collector holds what this instance last counted.
+            if let Some(sender) = &sender {
+                sender.wait_until_sent(sender.sent() + 1, FINAL_FRAME_WITHIN);
+            }
             return;
         }
         let _ = host.accept(&links);

@@ -396,7 +396,9 @@ fn is_file_name(id: &str) -> bool {
 }
 
 /// The variables an instance of `plan` runs with: [`ENV_INSTANCE_ID`], [`ENV_COMPONENT`],
-/// [`ENV_LISTEN`], `SPINDLE_TELEMETRY` when there is an endpoint, one
+/// [`ENV_LISTEN`], `SPINDLE_TELEMETRY` when there is an endpoint and beside it
+/// `SPINDLE_TELEMETRY_READS=queues`, the optional frame fields a collector of this build reads
+/// (`story:deployed-queue-gauges`), one
 /// `SPINDLE_SETTING_<NAME>` per setting and one `SPINDLE_PEER_<COMPONENT>` per peer component,
 /// its addresses comma-separated in plan order. The process launcher sets them for its child; a
 /// microVM launcher hands them to the guest's init.
@@ -442,6 +444,11 @@ pub fn launch_variables(
             spindle_telemetry::ENV_TELEMETRY.to_owned(),
             endpoint.to_string(),
             "the telemetry endpoint",
+        )?;
+        set(
+            spindle_telemetry::ENV_TELEMETRY_READS.to_owned(),
+            spindle_telemetry::READS_QUEUES.to_owned(),
+            "the fields the telemetry collector reads",
         )?;
     }
     for (name, value) in &plan.settings {

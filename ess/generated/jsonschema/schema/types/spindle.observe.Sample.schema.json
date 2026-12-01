@@ -5,10 +5,34 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:f718dcb21752b274712e2c6118103567087a7ec0f8719a6891b10fa61c99610c",
+    "contract_digest": "slice-sha256/2:7868138c3ccdd6eff039f3e544cae568ddaeea5703fba420c95b536193da0100",
     "regenerate": "ess generate"
   },
   "$defs": {
+    "spindle.observe.BindingGauge": {
+      "title": "BindingGauge",
+      "description": "One binding's value in a queue reading, the binding by its id.",
+      "x-ess-name": "spindle.observe.BindingGauge",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "binding": {
+          "type": "string"
+        },
+        "value": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "binding",
+        "value"
+      ],
+      "additionalProperties": false,
+      "x-ess-invariants": [
+        "value >= 0"
+      ]
+    },
     "spindle.observe.CounterValue": {
       "title": "CounterValue",
       "description": "The cumulative value of one counter of the catalogue.",
@@ -67,6 +91,33 @@
       ],
       "additionalProperties": false
     },
+    "spindle.observe.OutboxReading": {
+      "title": "OutboxReading",
+      "description": "The envelopes one instance staged and has not sent, and how long the oldest has waited.",
+      "x-ess-name": "spindle.observe.OutboxReading",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "envelopes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "oldest_age_us": {
+          "description": "The instance's civil time less the instant the oldest was staged, in microseconds; 0 when none waits.",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "envelopes",
+        "oldest_age_us"
+      ],
+      "additionalProperties": false,
+      "x-ess-invariants": [
+        "envelopes >= 0",
+        "oldest_age_us >= 0"
+      ]
+    },
     "spindle.observe.Payload": {
       "title": "Payload",
       "description": "An event payload as JSON text, truncated to at most 1 KiB.",
@@ -76,6 +127,38 @@
       "x-ess-invariants": [
         "value.utf8_bytes <= 1024"
       ]
+    },
+    "spindle.observe.QueueReading": {
+      "title": "QueueReading",
+      "description": "What waits in one instance, read on its own clock when its sample was taken. An entry is listed from the first sample that finds it above 0, then in every sample, at 0 too.",
+      "x-ess-name": "spindle.observe.QueueReading",
+      "x-ess-kind": "struct",
+      "type": "object",
+      "properties": {
+        "outbox": {
+          "$ref": "#/$defs/spindle.observe.OutboxReading",
+          "description": "The envelopes the instance staged and has not sent; absent until one waited."
+        },
+        "unacknowledged": {
+          "description": "Per at_least_once binding the instance publishes, its envelopes sent and not yet acknowledged.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/spindle.observe.BindingGauge"
+          }
+        },
+        "pending_ticks": {
+          "description": "Per periodic binding whose command the instance accepts, 1 while a tick is pending, else 0.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/spindle.observe.BindingGauge"
+          }
+        }
+      },
+      "required": [
+        "unacknowledged",
+        "pending_ticks"
+      ],
+      "additionalProperties": false
     },
     "spindle.observe.RecentAnswer": {
       "title": "RecentAnswer",
@@ -195,6 +278,10 @@
           "description": "Samples the instance dropped since launch because the control process was slow or gone.",
           "type": "integer",
           "minimum": 0
+        },
+        "queues": {
+          "$ref": "#/$defs/spindle.observe.QueueReading",
+          "description": "What waits in the instance when the sample was taken, sent only to a control process that says it reads it; the stream leaves it out."
         }
       },
       "required": [

@@ -74,6 +74,7 @@ const _: () = assert!(
 const _: () = assert!(
     START_WITHIN.as_millis() + 2 * DROP_GRACE.as_millis() < KILL.as_millis(),
     "run_component_reads_not_ready_until_linked, a_second_specification_runs_split, \
+     a_component_process_sends_its_queues_to_its_collector, \
      run_component_accepts_the_launcher_environment, a_missing_peer_is_named, \
      a_networked_component_without_an_ingress_is_named, a_served_flag_with_component_is_refused \
      and link_within_is_checked_only_with_component each wait under one deadline and drop at \
@@ -749,6 +750,62 @@ fn a_second_specification_runs_split() {
         }
     };
     assert_eq!(shelved, 1, "shelf counted {counted}");
+}
+
+/// story:deployed-queue-gauges D1: `shelf` of `notes` launched as `deploy` launches it, with a
+/// telemetry endpoint and its link listener handed over; its launcher says the collector reads
+/// `queues`, so the first frame it sends carries its reading. No `pad` runs: the sender starts
+/// before the links are awaited.
+#[test]
+fn a_component_process_sends_its_queues_to_its_collector() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let socket = relative_to_the_crate(dir.path()).join("telemetry.sock");
+    let collector = UnixListener::bind(&socket).expect("the collector listens");
+    collector
+        .set_nonblocking(true)
+        .expect("a non-blocking collector");
+    let (shelf_link, shelf_address) = bound();
+    let (_pad_link, pad_address) = bound();
+    let mut launcher = ProcessLauncher::new(dir.path().join("consoles"))
+        .with_telemetry(&socket)
+        .expect("the endpoint fits");
+    let shelf_plan = plan(NOTES, "shelf", shelf_address, &[("pad", pad_address)]);
+    launcher.hand(&shelf_plan.instance_id, shelf_link, None);
+    let shelf = launcher.launch(&shelf_plan).expect("the shelf starts");
+
+    let deadline = Instant::now() + START_WITHIN;
+    let stream = loop {
+        match collector.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(
+                    Instant::now() < deadline,
+                    "shelf never connected to its collector:\n{}",
+                    console(shelf.as_ref())
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("accept: {error}"),
+        }
+    };
+    stream.set_nonblocking(false).expect("a blocking stream");
+    stream
+        .set_read_timeout(Some(
+            deadline
+                .saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(1)),
+        ))
+        .expect("a read timeout");
+    let frame = FrameReader::new(BufReader::new(stream))
+        .next_frame()
+        .unwrap_or_else(|error| panic!("a frame: {error}\n{}", console(shelf.as_ref())))
+        .expect("a frame before shelf ends");
+    assert_eq!(frame.instance_id, "shelf-0");
+    assert!(
+        frame.queues.is_some(),
+        "shelf's first frame carries no queues: {frame:?}\n{}",
+        console(shelf.as_ref())
+    );
 }
 
 /// story:run-one-component, acceptance 3 (D4): `pad` started with its link listener and its

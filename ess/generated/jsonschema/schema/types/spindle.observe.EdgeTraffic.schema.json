@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:42d3c7e75ea6623c4a9bc842c02e12136642e3cb97660884cd0d5c079b2d0a00",
+    "contract_digest": "slice-sha256/2:31ef45a3fb25d2efccc6d9ff1a2c7b09425eb640acd4b667647830710d8c1e76",
     "regenerate": "ess generate"
   },
   "$defs": {

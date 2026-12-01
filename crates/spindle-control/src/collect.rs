@@ -338,6 +338,7 @@ mod tests {
                 memory_share: None,
             },
             dropped_frames: 0,
+            queues: None,
         };
         let mut line = serde_json::to_vec(&frame).expect("a frame serialises");
         line.push(b'\n');

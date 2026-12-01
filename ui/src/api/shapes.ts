@@ -161,6 +161,25 @@ export const sampleShape: Shape<Sample> = {
     },
   },
   dropped_frames: number,
+  queues: {
+    type: 'object',
+    optional: true,
+    fields: {
+      outbox: {
+        type: 'object',
+        optional: true,
+        fields: { envelopes: number, oldest_age_us: number },
+      },
+      unacknowledged: {
+        type: 'array',
+        of: { type: 'object', fields: { binding: text, value: number } },
+      },
+      pending_ticks: {
+        type: 'array',
+        of: { type: 'object', fields: { binding: text, value: number } },
+      },
+    },
+  },
 };
 
 export const stateChangeShape: Shape<StateChange> = {

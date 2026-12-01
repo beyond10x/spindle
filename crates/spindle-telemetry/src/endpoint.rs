@@ -14,6 +14,15 @@ use crate::vsock::VsockStream;
 
 /// The variable a launcher gives an instance its endpoint in.
 pub const ENV_TELEMETRY: &str = "SPINDLE_TELEMETRY";
+/// The variable a launcher names, comma-separated, the optional frame fields its collector reads
+/// in, beside [`ENV_TELEMETRY`]: an instance sends such a field only where this names it, so a
+/// collector of an older release, which refuses a field it does not know, is never sent one. An
+/// instance ignores a word it does not know.
+pub const ENV_TELEMETRY_READS: &str = "SPINDLE_TELEMETRY_READS";
+/// The word of [`ENV_TELEMETRY_READS`] that asks for [`crate::Frame::queues`], and every optional
+/// field a collector of this build reads: a launcher of this build sets it, since the launcher and
+/// [`crate::FrameReader`] ship in one build (`story:deployed-queue-gauges`).
+pub const READS_QUEUES: &str = "queues";
 /// The variable that sets the sample period, in milliseconds; [`DEFAULT_PERIOD`] without it.
 pub const ENV_TELEMETRY_PERIOD_MS: &str = "SPINDLE_TELEMETRY_PERIOD_MS";
 /// The sample period when none is set.

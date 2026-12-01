@@ -695,3 +695,61 @@ fn tick_lag_reads_the_injected_clock() {
     );
     assert_eq!(lag.sum_us, 250_000);
 }
+
+/// story:deployed-queue-gauges D3, D4: a telemetry frame's queue reading, on the instance's
+/// clock: an entry is listed from the first reading that finds it above 0, then at 0 too, and one
+/// never above 0 is not listed.
+#[test]
+fn a_queue_reading_lists_an_entry_from_its_first_value() {
+    use spindle_host::{Clock, Outboxed, PendingTick, QueueListing, Queues, Unacknowledged};
+    use spindle_telemetry::{BindingGauge, OutboxReading};
+
+    let clock = ManualClock::new();
+    let snapshot = |envelopes: usize, staged: bool, pending: bool| Queues {
+        outboxes: vec![Outboxed {
+            component: "notice-source".to_owned(),
+            envelopes,
+            oldest: staged.then(|| clock.wall()),
+        }],
+        unacknowledged: vec![Unacknowledged {
+            component: "notice-source".to_owned(),
+            domain: "notice.sink".to_owned(),
+            binding: "pin-post".to_owned(),
+            envelopes: 0,
+        }],
+        ticks: vec![PendingTick {
+            component: "notice-source".to_owned(),
+            domain: "notice.source".to_owned(),
+            binding: "beat".to_owned(),
+            from: pending.then(|| clock.now()),
+        }],
+    };
+    let first = snapshot(3, true, true);
+    clock.advance(Duration::from_secs(7));
+    let mut listing = QueueListing::new();
+    let reading = listing.reading(&first, &clock);
+    assert_eq!(
+        reading.outbox,
+        Some(OutboxReading {
+            envelopes: 3,
+            oldest_age_us: 7_000_000,
+        })
+    );
+    let tick = |value: u64| BindingGauge {
+        binding: "beat".to_owned(),
+        value,
+    };
+    assert_eq!(reading.pending_ticks, [tick(1)]);
+    assert!(reading.unacknowledged.is_empty(), "{reading:?}");
+
+    let idle = listing.reading(&snapshot(0, false, false), &clock);
+    assert_eq!(
+        idle.outbox,
+        Some(OutboxReading {
+            envelopes: 0,
+            oldest_age_us: 0,
+        })
+    );
+    assert_eq!(idle.pending_ticks, [tick(0)]);
+    assert!(idle.unacknowledged.is_empty(), "{idle:?}");
+}
