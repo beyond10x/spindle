@@ -1,6 +1,6 @@
 # Wave 54
 
-**In progress.** Planned by the coordinator on 2026-11-30. One feature story of `epic:split-run`
+**Delivered.** Planned by the coordinator on 2026-11-30. One feature story of `epic:split-run`
 and two stories of `epic:kpi-ratchet`: U1 is a budget defect of the Gate's workspace test step,
 which measured 100.2 s against its band edge of 106.8 s and its budget of 120 s on 33363af34; U2
 refuses a measurement directory with no figure of its job; U3 delivers the events a component

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:test-step-headroom
 kind: story
-status: active
+status: implemented
 title: The Gate's workspace test step keeps 30 s of headroom under its 120 s budget
 relations:
 - serves: vision:spindle
@@ -118,10 +118,11 @@ scope:
   path: website/docs/concepts/capabilities.md
 - confidence: cited
   path: website/docs/concepts/environment-and-admission.md
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T16:58:55Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":9}}}
 - {from: "proposed", to: "active", at: "2026-11-30T16:58:55Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"review_outcome":9}}}
+- {from: "active", to: "implemented", at: "2026-12-01T09:10:59Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"test_result":2,"review_outcome":10}}}
 ---
 # The Gate's workspace test step keeps 30 s of headroom under its 120 s budget
 
