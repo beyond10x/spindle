@@ -456,6 +456,14 @@ impl Store for Counted {
     fn continue_dead_letter_ids(&mut self, after: u64) -> Result<(), StoreError> {
         self.store.continue_dead_letter_ids(after)
     }
+
+    fn delivery_position(&mut self) -> Result<Option<u64>, StoreError> {
+        self.store.delivery_position()
+    }
+
+    fn delivered(&mut self, position: u64) -> Result<(), StoreError> {
+        self.store.delivered(position)
+    }
 }
 
 #[cfg(all(test, feature = "sqlite"))]

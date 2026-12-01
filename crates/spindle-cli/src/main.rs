@@ -284,6 +284,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             clock,
             decisions,
             answer_default,
+            state,
             ..
         } if split.flags.component.is_some() => component::run(
             &component::Linking {
@@ -292,6 +293,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 component: split.flags.component.as_deref().unwrap_or_default(),
                 listen: split.flags.listen,
                 link_within: split.link_within,
+                state: state.as_deref(),
+                settle_within: component::settle_within()?,
                 causes: component::Causes::Answered {
                     decisions: decisions.as_deref(),
                     answer_default,
@@ -415,6 +418,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 component: &component,
                 listen,
                 link_within,
+                state: None,
+                settle_within: component::settle_within()?,
                 causes: component::Causes::Refused,
             },
             target_score,

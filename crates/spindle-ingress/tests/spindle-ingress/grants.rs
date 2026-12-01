@@ -24,7 +24,7 @@ use ess_compiler::EssIr;
 use serde_json::{Map, Value, json};
 use spindle_capability::Environment;
 use spindle_host::{Host, ManualClock};
-use spindle_ingress::{BODY_LIMIT, Caller, Listener, Request, Surface};
+use spindle_ingress::{BODY_LIMIT, Caller, Limits, Listener, Request, Surface};
 
 const COMPONENT: &str = "ledger";
 const CLERK: &str = "vault.ledger.Clerk";
@@ -34,8 +34,12 @@ const ALL: &str = "vault.ledger.AllEntries";
 const SWEEP: &str = "vault.ledger.SweepEntry";
 const FORM: &str = "application/x-www-form-urlencoded";
 
-const STEPS: usize = 50;
-const WAIT: Duration = Duration::from_millis(200);
+/// How many times [`served`] waits [`WAIT`] for its request, 10 s in all. A request the listener
+/// answers itself, as a refusal before the grant check, is never handed, so each costs one wait:
+/// short, so a case of many such requests does not wait out 200 ms for each
+/// (`story:test-step-headroom`).
+const STEPS: usize = 1000;
+const WAIT: Duration = Duration::from_millis(10);
 const HEADER: &str = "x-vault-caller";
 const SECRET: &str = "proxy-secret";
 
@@ -423,7 +427,12 @@ fn the_transport_limits_stay_before_the_grant_check() {
     assert_eq!(status, 413, "a body over the limit: {body}");
 
     let ir = ir();
-    let listener = Listener::bind(0, surface(&ir, Some(VISITOR))).expect("the listener binds");
+    // The body read bound at 1 s, where a served run keeps 10 s (`story:test-step-headroom`).
+    let limited = surface(&ir, Some(VISITOR)).limited(Limits {
+        body_read: Duration::from_secs(1),
+        ..Limits::DEFAULT
+    });
+    let listener = Listener::bind(0, limited).expect("the listener binds");
     let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a state directory");
     let mut host = Host::new(ir, &in_memory(), Arc::new(ManualClock::new()), state.path())
         .unwrap_or_else(|error| panic!("the host admits the ledger: {error}"));
@@ -441,8 +450,8 @@ fn the_transport_limits_stay_before_the_grant_check() {
     );
     let (status, body) = served(&listener, &mut host, announced);
     assert_eq!(status, 413, "a body announced over the limit: {body}");
-    // Ten bytes announced and none sent: the listener refuses the request once `BODY_READ`
-    // passes, before the host is handed anything.
+    // Ten bytes announced and none sent: the listener refuses the request once the body read
+    // bound passes, before the host is handed anything.
     let late = format!(
         "POST /notes/1 HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\nContent-Length: \
          10\r\nContent-Type: application/json\r\n\r\n"

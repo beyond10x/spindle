@@ -44,25 +44,57 @@ use ess_compiler::EssIr;
 use serde_json::{Value, json};
 use spindle_capability::{Admission, Environment};
 use spindle_channel::{Channel, ChannelError, Frame, Receiver, Router};
-use spindle_kernel::Decider;
+use spindle_kernel::{Decider, Store};
 use spindle_telemetry::Counters;
 use spindle_timer::{Clock, Instant};
 
-use super::{DELIVERY_LIMIT, Deliveries, Host, HostError, Opening, Report, Retries, Stores};
+use super::{
+    DELIVERY_LIMIT, Deliveries, Host, HostError, Opening, Report, Retries, Stores,
+    published_anywhere,
+};
 use crate::admission::{Placements, Refusal};
 
 /// The channel implementation a one-component host carries bindings on.
 const TCP: &str = "tcp";
 /// The largest message either end of a link sends or accepts.
 const MAX_MESSAGE: usize = 16 * 1024 * 1024;
-/// How long one message may take to write.
-const WRITE_WITHIN: Duration = Duration::from_secs(5);
+/// How long one message may take to write where the host is given no other bound: the default
+/// of [`LinkSettings::write_within`].
+pub const WRITE_WITHIN: Duration = Duration::from_secs(5);
 /// How long an accepted connection may take to say `hello`.
 const HELLO_WITHIN: Duration = Duration::from_secs(5);
-/// How long a call waits for what it led to elsewhere to settle.
-const SETTLE_WITHIN: Duration = Duration::from_secs(10);
+/// How long a call waits for what it led to elsewhere to settle where the host is given no other
+/// bound: the default of [`LinkSettings::settle_within`].
+pub const SETTLE_WITHIN: Duration = Duration::from_secs(10);
 /// How often a waiting call reads its links again.
 const SETTLE_POLL: Duration = Duration::from_micros(200);
+
+/// The bounds a one-component host holds its links to ([`Host::component`],
+/// [`Host::set_link_settings`]), each its product default unless given
+/// (`story:test-step-headroom`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkSettings {
+    /// How long a call waits for what it led to on the other components to settle; past it the
+    /// call fails naming each peer that has not settled. [`SETTLE_WITHIN`] by default.
+    pub settle_within: Duration,
+    /// How long one message may take to write to a peer; past it the link is broken.
+    /// [`WRITE_WITHIN`] by default.
+    pub write_within: Duration,
+}
+
+impl LinkSettings {
+    /// [`SETTLE_WITHIN`] and [`WRITE_WITHIN`].
+    pub const DEFAULT: Self = Self {
+        settle_within: SETTLE_WITHIN,
+        write_within: WRITE_WITHIN,
+    };
+}
+
+impl Default for LinkSettings {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
 
 /// Which end of the connection this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +122,8 @@ struct Link {
     ended: bool,
     closed: Option<String>,
     violated: bool,
+    /// How long one message may take to write ([`LinkSettings::write_within`]).
+    write_within: Duration,
 }
 
 impl Link {
@@ -98,6 +132,7 @@ impl Link {
         side: Side,
         peer: Option<String>,
         end_from: Option<String>,
+        write_within: Duration,
     ) -> std::io::Result<Self> {
         stream.set_nodelay(true)?;
         stream.set_nonblocking(true)?;
@@ -114,6 +149,7 @@ impl Link {
             ended: false,
             closed: None,
             violated: false,
+            write_within,
         })
     }
 
@@ -140,7 +176,7 @@ impl Link {
         let written = self
             .stream
             .set_nonblocking(false)
-            .and_then(|()| self.stream.set_write_timeout(Some(WRITE_WITHIN)))
+            .and_then(|()| self.stream.set_write_timeout(Some(self.write_within)))
             .and_then(|()| self.stream.write_all(&bytes));
         let restored = self.stream.set_nonblocking(true);
         if let Err(error) = written.and(restored) {
@@ -358,6 +394,7 @@ pub(super) struct Remote {
     refused: Vec<String>,
     ended: bool,
     stop: Option<Box<dyn Fn() -> bool + Send>>,
+    settings: LinkSettings,
 }
 
 impl Remote {
@@ -459,7 +496,15 @@ impl Host {
         state: &Path,
         component: &str,
     ) -> Result<Self, HostError> {
-        Self::open_component(ir, environment, clock, state, component, None)
+        Self::open_component(
+            ir,
+            environment,
+            clock,
+            state,
+            component,
+            None,
+            Stores::new(),
+        )
     }
 
     /// [`Host::component`], with every `external:` cause of the component answered by
@@ -476,11 +521,39 @@ impl Host {
         component: &str,
         decider: Box<dyn Decider + Send>,
     ) -> Result<Self, HostError> {
-        Self::open_component(ir, environment, clock, state, component, Some(decider))
+        Self::open_component(
+            ir,
+            environment,
+            clock,
+            state,
+            component,
+            Some(decider),
+            Stores::new(),
+        )
     }
 
-    /// [`Host::component`] and [`Host::component_deciding`]: `decider` answers the component's
-    /// external causes, and without one each is refused.
+    /// [`Host::component`], or [`Host::component_deciding`] where `decider` is given, where the
+    /// component's state, bound to an implementation this host has no store of its own for, is
+    /// kept in the store `stores` holds for it, as [`Host::supplied`] keeps it: the PostgreSQL
+    /// store `run --component` opens for a component bound to `postgres`.
+    ///
+    /// # Errors
+    /// As [`Host::component`], and [`HostError::Unsupported`] for a state bound to an
+    /// implementation `stores` holds no store for.
+    pub fn component_supplied(
+        ir: EssIr,
+        environment: &Environment,
+        clock: Arc<dyn Clock>,
+        state: &Path,
+        component: &str,
+        decider: Option<Box<dyn Decider + Send>>,
+        stores: Stores,
+    ) -> Result<Self, HostError> {
+        Self::open_component(ir, environment, clock, state, component, decider, stores)
+    }
+
+    /// [`Host::component`], [`Host::component_deciding`] and [`Host::component_supplied`]:
+    /// `decider` answers the component's external causes, and without one each is refused.
     fn open_component(
         ir: EssIr,
         environment: &Environment,
@@ -488,6 +561,7 @@ impl Host {
         state: &Path,
         component: &str,
         decider: Option<Box<dyn Decider + Send>>,
+        stores: Stores,
     ) -> Result<Self, HostError> {
         let requirements = spindle_capability::derive(&ir, Some(component)).ok_or_else(|| {
             HostError::Unsupported(format!("{} declares no component {component}", ir.system()))
@@ -512,7 +586,7 @@ impl Host {
             Opening {
                 decider,
                 retries: Retries::Retried,
-                stores: Stores::new(),
+                stores,
                 durations: BTreeMap::new(),
             },
         )?;
@@ -533,6 +607,7 @@ impl Host {
             refused: Vec::new(),
             ended: false,
             stop: None,
+            settings: LinkSettings::DEFAULT,
         });
         Ok(host)
     }
@@ -554,6 +629,34 @@ impl Host {
             }
         }
         peers
+    }
+
+    /// The bounds this host holds its links to: [`LinkSettings::DEFAULT`] until
+    /// [`Host::set_link_settings`] gives others, and on a host of every component, which has no
+    /// link.
+    pub fn link_settings(&self) -> LinkSettings {
+        self.remote
+            .as_ref()
+            .map_or(LinkSettings::DEFAULT, |remote| remote.settings)
+    }
+
+    /// Holds this host's links to `settings` from now on, the links already open included. On a
+    /// host of every component, which has no link, it does nothing.
+    pub fn set_link_settings(&mut self, settings: LinkSettings) {
+        let Some(remote) = &mut self.remote else {
+            return;
+        };
+        remote.settings = settings;
+        let links = remote
+            .outgoing
+            .values()
+            .chain(remote.incoming.values().map(|(link, _)| link));
+        for link in links {
+            held(link).write_within = settings.write_within;
+        }
+        for (link, _) in &mut remote.pending {
+            link.write_within = settings.write_within;
+        }
     }
 
     /// Makes a waiting call give up with [`HostError::Stopped`] once `stop` holds.
@@ -623,6 +726,7 @@ impl Host {
             Side::Opened,
             Some(peer.to_owned()),
             remote.end_from.clone(),
+            remote.settings.write_within,
         )
         .map_err(|error| failed(error.to_string()))?;
         link.write(&json!({ "hello": { "from": remote.me, "to": peer } }))
@@ -657,9 +761,13 @@ impl Host {
         loop {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    if let Ok(link) =
-                        Link::new(stream, Side::Accepted, None, remote.end_from.clone())
-                    {
+                    if let Ok(link) = Link::new(
+                        stream,
+                        Side::Accepted,
+                        None,
+                        remote.end_from.clone(),
+                        remote.settings.write_within,
+                    ) {
                         remote.pending.push((link, Instant::now()));
                     }
                 }
@@ -807,6 +915,7 @@ impl Host {
 
     /// [`Host::settle`] where one component runs: runs what arrives and, when `waiting`, returns
     /// only once every envelope sent before the call has settled (see the module documentation).
+    /// Once it settled, it saves the delivery cursor where it is kept ([`Self::save_delivery`]).
     /// It publishes the queue snapshot as it returns, whatever it answers.
     pub(super) fn settle_remote(
         &mut self,
@@ -814,9 +923,106 @@ impl Host {
         deliveries: &mut Deliveries,
         waiting: bool,
     ) -> Result<(), HostError> {
-        let settled = self.settle_links(report, deliveries, waiting);
+        let settled = self
+            .settle_links(report, deliveries, waiting)
+            .and_then(|()| self.save_delivery());
         self.publish_queues();
         settled
+    }
+
+    /// Stages again, for its `at_least_once` bindings, each event the store of the component
+    /// running here committed after its delivery cursor, sends them and waits until they settle,
+    /// as a call does; then saves the cursor (`story:committed-events-survive-restart`). From
+    /// then on the cursor is kept: each call that settles after the component published, with
+    /// nothing staged and no `at_least_once` envelope unacknowledged, saves the store's head as
+    /// the cursor ([`Self::save_delivery`]). A store that holds no cursor yet, as one a served run
+    /// or an earlier release wrote, saves its head and stages nothing (D4). An event no component
+    /// publishes is skipped, as [`Host::execute`] skips it; one whose bindings are all
+    /// `at_most_once` stages nothing. Called once every link is up, before the component takes a
+    /// request or a tick, on a store that outlives the run: the cursor is the only record of what
+    /// a peer acknowledged, so a store that does not stay is never asked. The whole backlog
+    /// settles under one settle bound ([`LinkSettings::settle_within`]) and the cursor is saved
+    /// only after it: a backlog the peers do not run within the bound fails each start and is
+    /// sent again by the next, until the bound is raised.
+    ///
+    /// # Errors
+    /// [`HostError::Store`] where the store cannot read its events or keep its cursor, and as
+    /// [`Host::deliver`] answers while the envelopes settle.
+    pub fn replay_unsent(&mut self) -> Result<Report, HostError> {
+        /// How many events one read of the log answers at most.
+        const PAGE: usize = 256;
+        if self.remote.is_none() {
+            return Err(Remote::missing());
+        }
+        let wall = self.clock.wall();
+        for component in self.components.values_mut() {
+            component.cursor = true;
+            // A read of the feed answers every event this process committed, and a feed that
+            // withholds (PostgreSQL's, while a write transaction older than an event is open
+            // anywhere on the server) need not answer what an earlier run committed. So each
+            // path appends a cursor first: the reads after it answer every event committed
+            // before it.
+            let Some(mut after) = component.store.delivery_position()? else {
+                let head = component.store.events_head()?;
+                component.store.delivered(head)?;
+                let head = component.store.events_head()?;
+                component.store.delivered(head)?;
+                continue;
+            };
+            component.store.delivered(after)?;
+            loop {
+                let page = component.store.events_after(after, PAGE)?;
+                let Some(last) = page.last() else {
+                    break;
+                };
+                after = last.position;
+                let whole = page.len() < PAGE;
+                component.position += 1;
+                component.published = true;
+                for committed in page {
+                    if !published_anywhere(&self.ir, &committed.event.name) {
+                        continue;
+                    }
+                    component.sender.restage(
+                        component.position,
+                        spindle_channel::Event {
+                            name: committed.event.name,
+                            fields: committed.event.payload,
+                        },
+                        wall,
+                    )?;
+                }
+                component.sender.mark_durable(component.position);
+                component.sender.flush(wall)?;
+                if whole {
+                    break;
+                }
+            }
+        }
+        let mut report = Report::default();
+        self.settle_remote(&mut report, &mut Deliveries::default(), true)?;
+        Ok(report)
+    }
+
+    /// Saves the head of the store of each component running here whose delivery cursor is kept
+    /// ([`Self::replay_unsent`], or a served host that opened a store holding one), that
+    /// published since its last save and holds nothing staged and no `at_least_once` envelope
+    /// unacknowledged: every envelope its events led to was acknowledged (D3). One head read and
+    /// one append per settled call that published.
+    pub(super) fn save_delivery(&mut self) -> Result<(), HostError> {
+        for component in self.components.values_mut() {
+            if !component.cursor
+                || !component.published
+                || component.sender.staged() > 0
+                || component.sender.unacknowledged() > 0
+            {
+                continue;
+            }
+            let head = component.store.events_head()?;
+            component.store.delivered(head)?;
+            component.published = false;
+        }
+        Ok(())
     }
 
     /// [`Host::settle_remote`], before its snapshot is published.
@@ -906,7 +1112,8 @@ impl Host {
             if remote.stop.as_ref().is_some_and(|stop| stop()) {
                 return Err(HostError::Stopped);
             }
-            if started.elapsed() >= SETTLE_WITHIN {
+            let settle_within = remote.settings.settle_within;
+            if started.elapsed() >= settle_within {
                 let unsettled = target
                     .iter()
                     .filter(|(peer, place)| {
@@ -919,7 +1126,7 @@ impl Host {
                     .collect::<Vec<_>>();
                 return Err(HostError::Peer {
                     peer: unsettled.join(", "),
-                    reason: format!("settled nothing it owes within {SETTLE_WITHIN:?}"),
+                    reason: format!("settled nothing it owes within {settle_within:?}"),
                 });
             }
             if !delivered {

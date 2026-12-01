@@ -53,7 +53,7 @@ runtime runtime.notes.store_calls gate count lower exact 0
 runtime runtime.bulk_write.log_calls gate count lower exact 0
 test test.workspace.tests gate count higher exact 0
 test test.workspace.skipped gate count lower exact 0
-test test.workspace.step_ms gate ms lower sampled p40
+test test.workspace.step_ms gate ms lower sampled p51
 test test.workspace.slowest_ms gate ms lower sampled p111
 test test.postgres.run_ms postgres ms lower sampled p35
 build build.gate.test_build_ms gate ms lower sampled p59

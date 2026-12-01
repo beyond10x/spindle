@@ -915,3 +915,48 @@ fn a_mapping_naming_what_the_model_does_not_declare_exits_1() {
         "person_id",
     ]);
 }
+
+/// `story:test-step-headroom` (D2): how long one fetch of the key set may take is the mapping's
+/// `fetch_seconds`, 1 to 60, and 10 where the mapping names none. A mapping without it fetches
+/// its keys and listens; one outside the range stops the run before listening, naming the field,
+/// the range and the default.
+#[test]
+fn the_key_fetch_bound_defaults_to_ten_seconds() {
+    let signer = Signer::new("k1");
+    let jwks = Jwks::serving(vec![signer.jwk()]);
+    let plain = Mapping::new(&jwks.url(), 300);
+    let served = token_run(&plain, &[]);
+    assert_eq!(
+        call(
+            &served,
+            LOG,
+            Some(&signer.sign(&claims("auditor", None))),
+            None
+        )
+        .0,
+        200,
+        "a mapping without fetch_seconds fetches its keys"
+    );
+    drop(served);
+    for (fetch, named) in [(0, "fetch_seconds is 0"), (61, "fetch_seconds is 61")] {
+        let mapping = Mapping::new(&jwks.url(), 300);
+        let text = std::fs::read_to_string(&mapping.path).expect("the mapping");
+        let text = text.replacen(
+            "refresh_seconds = 300\n",
+            &format!("refresh_seconds = 300\nfetch_seconds = {fetch}\n"),
+            1,
+        );
+        std::fs::write(&mapping.path, text).expect("the mapping is rewritten");
+        let Err(stopped) = serve(&["--caller-token", &mapping.path]) else {
+            panic!("fetch_seconds = {fetch}: run listened");
+        };
+        assert_eq!(stopped.code, Some(1), "{stopped:?}");
+        assert!(stopped.stdout.is_empty(), "{stopped:?}");
+        stopped.line_with(&[
+            "--caller-token",
+            named,
+            "outside 1 to 60",
+            "10 where the mapping names none",
+        ]);
+    }
+}

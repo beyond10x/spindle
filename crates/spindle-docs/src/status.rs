@@ -213,6 +213,13 @@ pub const CAPABILITIES: &[Capability] = &[
         "crates/spindle-cli/tests/spindle-cli/dead_letters.rs::an_exhausted_command_is_kept_as_a_dead_letter",
     ),
     shipped(
+        "Bindings",
+        "Unacknowledged events delivered after a restart",
+        "run --component keeps its state with --state on sqlite, or in its PostgreSQL tables, and after a crash and restart stages each event its store committed whose at_least_once envelopes were not acknowledged again, before its ingress reads ready. Its store keeps the delivery cursor in its own log; a store without one replays nothing. An at_most_once event not sent before the crash is lost, and periodic bindings start anew.",
+        "/docs/concepts/components-and-bindings",
+        "crates/spindle-cli/tests/spindle-cli/split_restart.rs::an_unsent_event_is_delivered_after_restart",
+    ),
+    shipped(
         "Rally",
         "Every component in one process",
         "b10x-spindle play runs the three rally components in one process with in-process channels until a side wins.",

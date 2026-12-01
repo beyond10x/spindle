@@ -5,8 +5,12 @@
 //! append group of the file recorded (one `request_id`) are one append group again, each stream
 //! at the version its first event there follows. So every stream keeps its versions, and with
 //! them the version a later commit of an instance names and the entity's version a scan answers.
-//! Event ids, `recorded_at` and the feed's positions are new; Spindle reads none of them. The
-//! command's actor, subject, request, trace, cause and `occurred_at` are kept.
+//! Event ids, `recorded_at` and the feed's positions are new. The delivery cursor
+//! ([`DELIVERED`], `story:committed-events-survive-restart`) names a position of the file's feed,
+//! so it is not copied: the moved store holds no cursor, and its first `run --component` saves its
+//! head and replays nothing. The egress cursors (`egress:<name>`) are copied as they are and name
+//! positions of the file's feed. The command's actor, subject, request, trace, cause and
+//! `occurred_at` are kept.
 //!
 //! A write of 0.7.0 to 0.10.0, whose `spindle.written` event names no instances (schema 1), is
 //! copied with that event naming the instances the write left (schema [`WRITTEN_SCHEMA`]), as
@@ -37,7 +41,7 @@ use tokio_postgres::error::SqlState;
 
 use crate::postgres::{Database, PostgresStore, prefix, session};
 use crate::sqlite::{
-    DEAD_LETTERS, ENTITY, Log, MARKS, PREFIX, REMOVED, SPECIFICATION, TENANT, WRITTEN,
+    DEAD_LETTERS, DELIVERED, ENTITY, Log, MARKS, PREFIX, REMOVED, SPECIFICATION, TENANT, WRITTEN,
     WRITTEN_SCHEMA, Written, backend, meta,
 };
 use crate::store::StoreError;
@@ -142,7 +146,7 @@ impl Source {
     }
 
     /// Every group the file recorded, in commit order, to `visit`: the events of one
-    /// `request_id`, in their order.
+    /// `request_id`, in their order. The delivery cursor's stream ([`DELIVERED`]) is left out.
     fn each_group(
         &self,
         visit: &mut dyn FnMut(&[RecordedEvent]) -> Result<(), StoreError>,
@@ -152,6 +156,9 @@ impl Source {
         let mut pending: Vec<RecordedEvent> = Vec::new();
         self.log
             .each_event(&self.runtime, &self.tenant, &mut |event: RecordedEvent| {
+                if (event.stream_type.as_str(), event.stream_id.as_str()) == DELIVERED {
+                    return Ok(());
+                }
                 if pending
                     .last()
                     .is_some_and(|last| last.request_id != event.request_id)

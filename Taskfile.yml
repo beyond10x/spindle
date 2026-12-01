@@ -557,7 +557,7 @@ tasks:
       - sh scripts/kpi-catalogue.adversary-test.sh {{.TASK_EXE}}
 
   check:kpi:
-    desc: 'spindle-kpi check holds the measurements in MEASURED (default target/kpi/measured) of the job JOB (default gate) and the lanes LANES (default runtime,test,build, the lanes the Gate measures inside task check) against each lane''s enum, catalogue ess/kpi/<lane>.json and baseline kpi/baseline/<lane>.json, a lane without a baseline file not held; the baseline against the one on KPI_AGAINST when set, else main, else origin/main; the measurements of COMMIT when given, else HEAD. Exit 1 on worse, improved-not-taken, missing, baseline-worse-without-decision, stale or unmatched'
+    desc: 'spindle-kpi check holds the measurements in MEASURED (default target/kpi/measured) of the job JOB (default gate) and the lanes LANES (default runtime,test,build, the lanes the Gate measures inside task check) against each lane''s enum, catalogue ess/kpi/<lane>.json and baseline kpi/baseline/<lane>.json, a lane without a baseline file not held; the baseline against the one on KPI_AGAINST when set, else main, else origin/main; the measurements of COMMIT when given, else HEAD. Exit 1 on worse, improved-not-taken, missing, baseline-worse-without-decision, stale or unmatched; exit 2 when MEASURED does not exist or holds no measurement of a figure of JOB in the lanes held (a directory downloaded for a run on a build node sits in the tree, outside target/ and outside every path .gitignore names, for example kpi-measured/)'
     vars:
       JOB: '{{.JOB | default "gate"}}'
       LANES: '{{.LANES | default "runtime,test,build"}}'
@@ -578,7 +578,7 @@ tasks:
       - cargo run -q --locked -p spindle-kpi -- measure lock Cargo.lock --packages build.lock.packages --duplicates build.lock.duplicates
 
   kpi:take:
-    desc: 'spindle-kpi take writes the measured exact values of LANES (default runtime,test,build; of the job JOB alone when given) from MEASURED (default target/kpi/measured) into kpi/baseline/<lane>.json, creating a lane''s file when absent; a better value replaces the old one, a worse one only with AUTHORIZED_BY=<decision id>, which it records; a stale measurement (not of COMMIT, default HEAD, or on CI of another run) is refused'
+    desc: 'spindle-kpi take writes the measured exact values of LANES (default runtime,test,build; of the job JOB alone when given) from MEASURED (default target/kpi/measured) into kpi/baseline/<lane>.json, creating a lane''s file when absent; a better value replaces the old one, a worse one only with AUTHORIZED_BY=<decision id>, which it records; a stale measurement (not of COMMIT, default HEAD, or on CI of another run) is refused, and so (exit 2) is a MEASURED that does not exist or holds no measurement of a figure of LANES (and JOB); it ends with a line naming MEASURED, the figures measured and the entries taken; a directory downloaded for a run on a build node sits in the tree, outside target/ and outside every path .gitignore names (for example kpi-measured/ at the root, removed after the take)'
     vars:
       LANES: '{{.LANES | default "runtime,test,build"}}'
       MEASURED: '{{.MEASURED | default "target/kpi/measured"}}'

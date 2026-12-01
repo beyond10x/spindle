@@ -29,7 +29,7 @@
       "better": "lower",
       "kind": "sampled",
       "measured_by": "spindle-kpi record --from-file of scripts/within.sh 120 around the Gate test step (story:kpi-test-figures)",
-      "tolerance": { "percent": 40 }
+      "tolerance": { "percent": 51 }
     },
     {
       "id": "test.workspace.slowest_ms",

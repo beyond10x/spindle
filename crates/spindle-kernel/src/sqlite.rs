@@ -123,6 +123,13 @@ const EGRESS: &str = "egress:";
 /// The event of an egress cursor's stream: `{"position": <n>}`, the position of the last write
 /// whose events were posted to the call.
 const EGRESS_MARK: &str = "spindle.egress";
+/// The stream of the store's delivery cursor ([`Store::delivered`]), of the type [`MARKS`] is of:
+/// each of its events is one [`DELIVERED_MARK`], the last the cursor. No published event: a read
+/// of the events committed skips it.
+pub(crate) const DELIVERED: (&str, &str) = ("spindle:log", "delivered");
+/// The event of [`DELIVERED`]: `{"position": <n>}`, the position up to which every
+/// `at_least_once` envelope the component sent was acknowledged.
+const DELIVERED_MARK: &str = "spindle.delivered";
 /// The stream of the store's dead letters ([`Store::keep_dead_letter`]): one [`DEAD_LETTER`]
 /// event for each, its id the event's version plus the greatest `after` of the [`CONTINUED`]
 /// events before it, and one [`REPLAYED`] event for each taken ([`Store::take_dead_letter`]).
@@ -970,6 +977,39 @@ impl<L: Log> Store for LogStore<L> {
         .map_err(backend)
     }
 
+    /// The `position` of the last event of the stream [`DELIVERED`], `None` for none.
+    fn delivery_position(&mut self) -> Result<Option<u64>, StoreError> {
+        let Some((version, last)) = self.last(&self.delivered_stream()?)? else {
+            return Ok(None);
+        };
+        last.data
+            .get("position")
+            .and_then(Value::as_u64)
+            .map(Some)
+            .ok_or_else(|| {
+                StoreError::Backend(format!(
+                    "the delivery cursor at version {version} names no position"
+                ))
+            })
+    }
+
+    /// Appends one [`DELIVERED_MARK`] event to the stream [`DELIVERED`], as an append group of
+    /// its own.
+    fn delivered(&mut self, position: u64) -> Result<(), StoreError> {
+        let mark = NewEvent::new(
+            DELIVERED_MARK,
+            SCHEMA,
+            serde_json::json!({"position": position}),
+        )
+        .map_err(backend)?;
+        self.append(vec![StreamAppend {
+            stream: self.delivered_stream()?,
+            expected: Expected::Any,
+            events: vec![mark],
+        }])
+        .map_err(backend)
+    }
+
     /// Appends one [`DEAD_LETTER`] event to the stream [`DEAD_LETTERS`], as an append group of
     /// its own; its id is the event's version in that stream past the ids the stream was told to
     /// continue before it ([`CONTINUED`]).
@@ -1051,6 +1091,12 @@ impl<L: Log> LogStore<L> {
     /// The egress cursor stream of the call `call` ([`EGRESS`]).
     fn egress_stream(&self, call: &str) -> Result<StreamId, StoreError> {
         StreamId::new(self.tenant.clone(), MARKS.0, format!("{EGRESS}{call}")).map_err(backend)
+    }
+
+    /// The stream [`DELIVERED`] of the store's tenant.
+    fn delivered_stream(&self) -> Result<StreamId, StoreError> {
+        let (kind, id) = DELIVERED;
+        StreamId::new(self.tenant.clone(), kind, id).map_err(backend)
     }
 }
 
@@ -2106,12 +2152,12 @@ impl<L: Log> LogStore<L> {
                     }
                     continue;
                 }
-                if stream == MARKS
-                    || stream == SPECIFICATION
-                    || stream == DEAD_LETTERS
+                // Every reserved stream of the log but the one carrying the events no row write
+                // carries is no published event: the marks, the specification, the dead letters,
+                // each egress cursor and the delivery cursor, and any added later.
+                if (event.stream_type == MARKS.0 && stream != PUBLISHED)
                     || event.name == ROW
                     || event.name == REMOVED
-                    || (event.stream_type == MARKS.0 && event.stream_id.starts_with(EGRESS))
                 {
                     continue;
                 }
@@ -4272,10 +4318,16 @@ mod tests {
     /// error at the ceiling names the ceiling and the time the read really waited.
     #[test]
     fn a_feed_read_asks_again_a_bound_after_each_answer() {
-        let (bound, ceiling, asking) = (
-            Duration::from_millis(150),
-            Duration::from_millis(800),
-            Duration::from_millis(100),
+        let (bound, asking) = (Duration::from_millis(150), Duration::from_millis(100));
+        // Two asks take a bound, an answer, a bound, at most one pause of the read (100 ms) and
+        // an answer: 600 ms. The ceiling leaves 1.4 s past that, so a runner that stalls the
+        // read (macOS CI stalled it by about 0.5 s, leaving room for one ask under a 0.8 s
+        // ceiling) still sees the second ask.
+        let ceiling = Duration::from_secs(2);
+        let two_asks = bound + asking + bound + Duration::from_millis(100) + asking;
+        assert!(
+            ceiling >= two_asks + Duration::from_millis(1_400),
+            "the ceiling {ceiling:?} leaves room for two asks ({two_asks:?})"
         );
         let (store, _withheld, _older, position) = withholding_asked(bound, ceiling, asking);
         let failed = store.published(None);
@@ -4285,7 +4337,7 @@ mod tests {
         let text = error.to_string();
         for named in [
             format!("position {position}"),
-            "after 0.8 s".to_owned(),
+            format!("after {} s", ceiling.as_secs_f64()),
             "an older transaction held it back".to_owned(),
             "waited ".to_owned(),
         ] {

@@ -565,6 +565,54 @@ fn a_component_publishes_only_its_own_events() {
     assert_eq!(sink.staged(), 0);
 }
 
+/// `story:committed-events-survive-restart`, D2: restaging `ReportFiled`, which `keep-copy`
+/// (`at_least_once`) and `note-copy` (`at_most_once`) both bind, stages the one envelope of
+/// `keep-copy`, where publishing it stages both; restaging an event `desk` does not publish stages
+/// none and is no error.
+#[test]
+fn restage_stages_only_at_least_once_bindings() {
+    let restart = router(&manifest().join("../spindle-cli/tests/fixtures/restart"));
+    let filed = event("restart.desk.ReportFiled", json!({ "report_id": "r-1" }));
+    let (near, far) = in_process::pair();
+    let mut desk = Sender::new("desk", restart.clone()).expect("desk exists");
+    desk.connect("archive", near);
+    let mut archive = Receiver::new("archive", far);
+
+    let staged = desk
+        .restage(1, filed.clone(), SystemTime::UNIX_EPOCH)
+        .expect("restaged");
+    assert_eq!(staged, 1, "one envelope, keep-copy's");
+    assert_eq!(desk.staged(), 1);
+    desk.mark_durable(1);
+    assert_eq!(desk.flush(SystemTime::now()).expect("sent"), 1);
+    let sent = archive
+        .receive(PATIENCE)
+        .expect("open")
+        .expect("the envelope arrives");
+    assert_eq!(sent.binding, "keep-copy");
+    assert_eq!(sent.delivery, Delivery::AtLeastOnce);
+    assert_eq!(sent.command.fields["report_id"], json!("r-1"));
+    assert!(archive.receive(QUIET).expect("open").is_none());
+
+    let foreign = event("restart.archive.CopyKept", json!({ "report_id": "r-1" }));
+    assert_eq!(
+        desk.restage(2, foreign, SystemTime::UNIX_EPOCH)
+            .expect("an event desk does not publish is no error"),
+        0
+    );
+    assert_eq!(desk.staged(), 0);
+
+    let mut published = Sender::new("desk", restart).expect("desk exists");
+    published.connect("archive", in_process::pair().0);
+    assert_eq!(
+        published
+            .publish(1, filed, SystemTime::UNIX_EPOCH)
+            .expect("published"),
+        2,
+        "publish stages both bindings"
+    );
+}
+
 #[test]
 fn dropping_retries_carries_a_retry_binding_as_drop() {
     let retried = router(&manifest().join("../spindle-cli/tests/fixtures/retried"));

@@ -408,12 +408,17 @@ fn a_committed_event_reaches_the_webhook() {
     assert_eq!(webhook.received().len(), 1, "{:?}", webhook.received());
 }
 
+/// The webhook is down for 1 s and the call's `backoff_cap_ms` is 300 ms, where a call that names
+/// none pauses up to 5 s (`story:test-step-headroom`).
 #[test]
 fn an_event_committed_while_the_webhook_is_down_is_posted_when_it_returns() {
     let started = Instant::now();
     let webhook = Webhook::start(503);
     let directory = scratch();
     let environment = environment(directory.path(), "sqlite", &webhook.url(), &[OPENED]);
+    let mut text = std::fs::read_to_string(&environment).expect("the environment");
+    text.push_str("backoff_cap_ms = 300\n");
+    std::fs::write(&environment, text).expect("the cap is written");
     let served = listening(run(
         SPEC,
         Path::new(BINDING),
@@ -422,7 +427,7 @@ fn an_event_committed_while_the_webhook_is_down_is_posted_when_it_returns() {
     ));
     served.open("t1");
     webhook.wait_for_any();
-    let answering = Instant::now() + Duration::from_secs(5);
+    let answering = Instant::now() + Duration::from_secs(1);
     std::thread::sleep(answering.saturating_duration_since(Instant::now()));
     webhook.answer_with(200);
 
@@ -440,7 +445,7 @@ fn an_event_committed_while_the_webhook_is_down_is_posted_when_it_returns() {
     );
     assert!(
         started.elapsed() < Duration::from_secs(20),
-        "the backoff is capped at 5 s: {:?}",
+        "the backoff is capped at 300 ms: {:?}",
         started.elapsed()
     );
 }

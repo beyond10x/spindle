@@ -7,10 +7,9 @@ use std::path::{Path, PathBuf};
 use ess_compiler::refs::{CommandRef, OutcomeRef};
 use ess_conformance::interpret::Interpreted;
 use ess_conformance::{
-    AdmittedSuite, ConformanceTarget, EventObservationRequest, ExternalOutcomeControl,
-    ImplementationIdentity, ObservedEvent, RedeliveryRequest, ScenarioContext, ScenarioId,
-    SemanticCommandRequest, SemanticCommandResult, SemanticViewRequest, SemanticViewResult,
-    TargetError,
+    ConformanceTarget, EventObservationRequest, ExternalOutcomeControl, ImplementationIdentity,
+    ObservedEvent, RedeliveryRequest, ScenarioContext, ScenarioId, SemanticCommandRequest,
+    SemanticCommandResult, SemanticViewRequest, SemanticViewResult, TargetError,
 };
 use ess_domain::command::OutcomeName;
 use ess_primitives::ids::CorrelationId;
@@ -226,9 +225,7 @@ impl ConformanceTarget for Planted {
 /// known-failures declaration, every executed scenario passed, and the committed counts held, the
 /// executed set and the totals both.
 fn gate_passes(target: &impl ConformanceTarget) -> bool {
-    let loaded = spindle_spec::load(&root().join("ess")).expect("ess/ loads");
-    let synthesis = spindle_conformance::synthesize(&loaded).expect("the suite synthesises");
-    let suite = AdmittedSuite::from_suite(&synthesis.suite).expect("the suite is admitted");
+    let suite = crate::suite_fixture::ess().admitted();
     let committed = Counts::committed(
         &std::fs::read_to_string(root().join("conformance.toml")).expect("the committed counts"),
     )

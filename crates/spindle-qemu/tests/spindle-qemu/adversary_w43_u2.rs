@@ -33,8 +33,9 @@ const LINE: usize = 6000;
 /// How long the test server holds the probe's line unread.
 const HOLD: Duration = Duration::from_secs(1);
 
-/// How long the probe lingers for the acknowledgement of its end of stream (`LINGER`).
-const LINGER: Duration = Duration::from_secs(5);
+/// How long the probe lingers for the acknowledgement of its end of stream where a case names
+/// it with `--linger`, not the default 5 s (`story:test-step-headroom`).
+const LINGER: Duration = Duration::from_secs(1);
 
 fn probe_binary() -> String {
     std::env::var("SPINDLE_QEMU_PROBE_UNDER_TEST")
@@ -156,7 +157,7 @@ fn received(stream: &TcpStream) -> usize {
 /// A calling probe whose line the test server holds unread behind a small window, replied to
 /// and with the server's end of stream sent; returns the probe, its stdout once it printed the
 /// reply, and the server's side.
-fn held_call() -> (Probe, BufReader<ChildStdout>, TcpStream) {
+fn held_call(flags: &[&str]) -> (Probe, BufReader<ChildStdout>, TcpStream) {
     let listener = listener_with_a_small_window();
     let address = listener
         .local_addr()
@@ -165,6 +166,7 @@ fn held_call() -> (Probe, BufReader<ChildStdout>, TcpStream) {
     let message = "x".repeat(LINE);
     let mut child = Command::new(probe_binary())
         .args(["call", &address, &message, "--within", "5"])
+        .args(flags)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -267,7 +269,7 @@ fn a_calling_probe_sends_its_end_of_stream_before_it_reports_the_close() {
 /// with a linger of 0) passes the unit's cases: on loopback the acknowledgement is there at once.
 #[test]
 fn a_calling_probe_runs_until_its_end_of_stream_is_acknowledged() {
-    let (mut probe, mut stdout, stream) = held_call();
+    let (mut probe, mut stdout, stream) = held_call(&[]);
 
     let early = probe.exit_within(HOLD);
     let held = received(&stream);
@@ -313,10 +315,10 @@ fn a_calling_probe_runs_until_its_end_of_stream_is_acknowledged() {
 
 /// D2: once it has the reply, `call` ends OK in every case and names why its close was not
 /// acknowledged. The unit tests this only on `close_acknowledged` with a scripted reader. About
-/// 5 s: the probe's `LINGER`.
+/// 1 s: the probe's linger, named with `--linger`.
 #[test]
 fn a_calling_probe_ends_ok_naming_an_end_of_stream_never_acknowledged() {
-    let (mut probe, mut stdout, stream) = held_call();
+    let (mut probe, mut stdout, stream) = held_call(&["--linger", "1"]);
     let shut = Instant::now();
 
     let status = probe.exit_within(LINGER + Duration::from_secs(3));
@@ -348,7 +350,7 @@ fn a_calling_probe_ends_ok_naming_an_end_of_stream_never_acknowledged() {
          of {LINGER:?} had passed; stdout:\n{rest}"
     );
     let lines = rest.lines().collect::<Vec<_>>();
-    let prefix = "end of stream not acknowledged: the acknowledgement did not arrive within 5s, ";
+    let prefix = "end of stream not acknowledged: the acknowledgement did not arrive within 1s, ";
     assert!(
         matches!(
             lines.as_slice(),

@@ -418,11 +418,14 @@ fn a_baseline_that_does_not_parse_or_holds_a_broken_spread_is_refused() {
     tree.commit("lane");
     tree.baseline("test", vec![json!({ "id": "s.a", "value": "ten" })]);
     tree.check("test").refused().says("kpi/baseline/test.json");
+    // A measurement of the figure, so the refusal below is the unknown field's, not the one of an
+    // empty measurement directory (story:kpi-take-refuses-an-empty-measurement).
+    tree.record("s.a", 10);
     tree.baseline(
         "test",
         vec![json!({ "id": "s.a", "value": 10, "extra": 1 })],
     );
-    tree.check("test").refused();
+    tree.check("test").refused().says("extra");
     let spread = |min: i64, median: i64, max: i64| {
         json!({ "id": "s.a", "value": median, "spread": {
             "runs": 3, "median": median, "min": min, "max": max, "first_run": "1", "last_run": "3" } })
@@ -573,7 +576,8 @@ fn hold_the_step(name: &str, catalogue: &str, baseline: &str, step: i64) -> crat
 
 /// story:kpi-sampled-band-holds-runner-spread: the Gate of pull request 146 (run 46405613602)
 /// failed attempt 1 on 103033 against the band of 18336e24e (its two files copied into
-/// `tests/samples/kpi-18336e24e/`); the workspace's rebanded files hold it, up to their edge 106819.
+/// `tests/samples/kpi-18336e24e/`); wave 53's rebanded files of 33363af34 (copied into
+/// `tests/samples/kpi-33363af34/`) hold it, up to their edge 106819.
 #[test]
 fn the_rebanded_step_holds_the_slow_runner_that_failed_pull_request_146() {
     let old_catalogue = include_str!("../samples/kpi-18336e24e/ess-kpi-test.json");
@@ -582,11 +586,23 @@ fn the_rebanded_step_holds_the_slow_runner_that_failed_pull_request_146() {
         .fails(&[("worse", "test.workspace.step_ms")])
         .says("kpi: worse test.workspace.step_ms: 103033 against the baseline 76299, lower is better, band 20601");
 
-    let catalogue = workspace("ess/kpi/test.json");
-    let baseline = workspace("kpi/baseline/test.json");
-    hold_the_step("step-now", &catalogue, &baseline, 103_033).ok();
-    hold_the_step("step-edge", &catalogue, &baseline, 106_819).ok();
-    hold_the_step("step-over", &catalogue, &baseline, 106_820)
+    let catalogue = include_str!("../samples/kpi-33363af34/ess-kpi-test.json");
+    let baseline = include_str!("../samples/kpi-33363af34/kpi-baseline-test.json");
+    hold_the_step("step-33363af34", catalogue, baseline, 103_033).ok();
+    hold_the_step("step-33363af34-edge", catalogue, baseline, 106_819).ok();
+    hold_the_step("step-33363af34-over", catalogue, baseline, 106_820)
         .fails(&[("worse", "test.workspace.step_ms")])
         .says("106820 against the baseline 76299, lower is better, band 30520");
+}
+
+/// story:test-step-headroom: the workspace's files, seeded from wave 54's 20 Gate attempts
+/// (baseline 65200, band 51 %), hold the step up to their edge 98452 and fail it at 98453.
+#[test]
+fn the_seeded_step_holds_up_to_its_edge() {
+    let catalogue = workspace("ess/kpi/test.json");
+    let baseline = workspace("kpi/baseline/test.json");
+    hold_the_step("step-edge", &catalogue, &baseline, 98_452).ok();
+    hold_the_step("step-over", &catalogue, &baseline, 98_453)
+        .fails(&[("worse", "test.workspace.step_ms")])
+        .says("kpi: worse test.workspace.step_ms: 98453 against the baseline 65200, lower is better, band 33252");
 }

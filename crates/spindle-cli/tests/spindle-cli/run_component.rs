@@ -1011,13 +1011,13 @@ fn a_networked_component_without_an_ingress_is_named() {
 }
 
 /// Every flag of `run` that `--component` refuses, with a value it would take (D3, D6): those
-/// only a served run reads, `--scenario`, `--state`, and those whose work a component run does
-/// not do (`--stdin`, `--drop-retries`, `--clock`, `--mint-seed`). `--decisions` and
-/// `--answer-default` are taken: a component run answers its external causes as a served run
-/// does (`story:run-component-answers-external-causes`).
-const REFUSED_WITH_COMPONENT: [&[&str]; 27] = [
+/// only a served run reads, `--scenario`, and those whose work a component run does not do
+/// (`--stdin`, `--drop-retries`, `--clock`, `--mint-seed`). `--decisions` and `--answer-default`
+/// are taken: a component run answers its external causes as a served run does
+/// (`story:run-component-answers-external-causes`); so is `--state`, which keeps the component's
+/// state across runs (`story:committed-events-survive-restart`, `split_restart.rs`).
+const REFUSED_WITH_COMPONENT: &[&[&str]] = &[
     &["--port", "0"],
-    &["--state", "state"],
     &["--scenario", "scenario.yaml"],
     &["--http", "binding.yaml"],
     &["--address", "127.0.0.1"],
@@ -1052,10 +1052,11 @@ const REFUSED_WITH_COMPONENT: [&[&str]; 27] = [
     &["--log-format", "text"],
 ];
 
-/// story:run-one-component, acceptance 5 (D3): `run --component` with `--port`, with `--state`
-/// and with `--scenario` each exits 2 naming the conflict, `--component` given as a flag or read
-/// from `SPINDLE_COMPONENT`; and every other flag of [`REFUSED_WITH_COMPONENT`] is refused by the
-/// command line as a conflict with `--component`.
+/// story:run-one-component, acceptance 5 (D3): `run --component` with `--port`, with
+/// `--scenario` and with `--http` each exits 2 naming the conflict, `--component` given as a flag
+/// or read from `SPINDLE_COMPONENT`; and every other flag of [`REFUSED_WITH_COMPONENT`] is refused
+/// by the command line as a conflict with `--component`. `--state` left the list with
+/// `story:committed-events-survive-restart`.
 #[test]
 fn a_served_flag_with_component_is_refused() {
     let deadline = Instant::now() + START_WITHIN;
@@ -1096,7 +1097,7 @@ fn a_served_flag_with_component_is_refused() {
             assert!(stdout.is_empty(), "{arguments:?}: nothing ran: {stdout}");
         }
     }
-    for flag in REFUSED_WITH_COMPONENT {
+    for flag in REFUSED_WITH_COMPONENT.iter().copied() {
         let mut arguments = vec!["b10x-spindle", "run", "spec", "--environment", "env.toml"];
         arguments.extend_from_slice(flag);
         spindle_cli::cli::Cli::try_parse_from(&arguments)
@@ -1176,6 +1177,29 @@ fn link_within_is_checked_only_with_component() {
     }
 }
 
+/// `story:committed-events-survive-restart`: `run --help` says that a restart starts each
+/// periodic binding anew and keeps no pending tick (ESS's `lifetime: host_instance`), and that
+/// `--state` with `--component` keeps the component's state and replays its unacknowledged
+/// `at_least_once` events.
+#[test]
+fn ticks_restart_as_a_new_activation() {
+    let Err(help) = spindle_cli::cli::Cli::try_parse_from(["b10x-spindle", "run", "--help"]) else {
+        panic!("--help answers the help");
+    };
+    let help = help
+        .to_string()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for said in [
+        "A restart starts each periodic binding anew and keeps no pending tick",
+        "With `--state`, the component keeps its state",
+        "replays each event its store committed whose `at_least_once` envelopes were not acknowledged",
+    ] {
+        assert!(help.contains(said), "run --help says {said:?}:\n{help}");
+    }
+}
+
 /// story:run-one-component, acceptance 6 (D4): with every variable `deploy` sets for an instance in
 /// its environment (`SPINDLE_INSTANCE_ID`, `SPINDLE_COMPONENT`, `SPINDLE_LISTEN`,
 /// `SPINDLE_TELEMETRY`, `SPINDLE_PEER_<COMPONENT>`, `SPINDLE_LISTEN_FD`, `SPINDLE_INGRESS_FD`, the
@@ -1244,4 +1268,80 @@ fn run_component_accepts_the_launcher_environment() {
             "{instance} listens at {address}:\n{texts}"
         );
     }
+}
+
+/// `story:test-step-headroom` (D2): `run --component` reads how long a peer waits for what its
+/// command led to elsewhere from the setting `settle_within` (`SPINDLE_SETTING_SETTLE_WITHIN`,
+/// whole seconds, at least 1); without it the bound is the host's `SETTLE_WITHIN`, 10 s. Two
+/// relay pairs run side by side (`adversary_w48_u1`), each `probe` asking a desk that holds its
+/// answer [`HELD`]: the `front` with the setting at 1 fails its `Kick` within 3 s, the `front`
+/// without it waits the answer out and answers it `2xx`. A setting that is not a whole number of
+/// seconds, at least 1, stops the run naming its variable.
+#[test]
+fn a_component_reads_its_settle_bound_from_the_setting() {
+    use super::adversary_w48_u1::{Desk, RELAY, TOKEN, document, kick, split_pair_with};
+    /// How long each desk holds its first answer: past a settle bound of 1 s, well inside 10 s.
+    const HELD: Duration = Duration::from_millis(1500);
+    const VARIABLE: &str = "SPINDLE_SETTING_SETTLE_WITHIN";
+    assert_eq!(spindle_host::SETTLE_WITHIN, Duration::from_secs(10));
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
+    let short_desk = Desk::start(HELD, false);
+    let default_desk = Desk::start(HELD, false);
+    let short = document(&dir, "short.toml", "tcp", &short_desk.url(), 20_000);
+    let default = document(&dir, "default.toml", "tcp", &default_desk.url(), 20_000);
+    let pair = |environment: String, settings: &'static [(&'static str, &'static str)]| {
+        std::thread::spawn(move || {
+            let (front, probe, ingress) = split_pair_with(&environment, settings);
+            let asked = Instant::now();
+            let answered = kick(ingress, Some(TOKEN), "k1", START_WITHIN);
+            (answered, asked.elapsed(), front, probe)
+        })
+    };
+    let short = pair(short, &[(VARIABLE, "1")]);
+    let default = pair(default, &[]);
+    let refused = finished(
+        spindle(
+            &[
+                "run",
+                RELAY,
+                "--environment",
+                &document(&dir, "refused.toml", "tcp", &default_desk.url(), 1000),
+            ],
+            &[
+                ("SPINDLE_COMPONENT", "front".to_owned()),
+                ("SPINDLE_LISTEN", "127.0.0.1:0".to_owned()),
+                ("SPINDLE_PEER_PROBE", "127.0.0.1:9".to_owned()),
+                ("SPINDLE_SETTING_INGRESS", "127.0.0.1:9".to_owned()),
+                ("SPINDLE_SETTING_INGRESS_TOKEN", TOKEN.to_owned()),
+                (VARIABLE, "0".to_owned()),
+            ],
+        ),
+        START_WITHIN,
+    );
+    let ((status, body), waited, front, _probe) = short.join().expect("the pair with the setting");
+    assert_eq!(
+        status,
+        501,
+        "with {VARIABLE}=1 front fails the request it waited on past 1 s ({waited:?}): {body}; \
+         front:\n{}",
+        front.err()
+    );
+    assert!(
+        waited < Duration::from_secs(3),
+        "with {VARIABLE}=1 the Kick is failed within 3 s, not {waited:?}"
+    );
+    let ((status, body), waited, front, _probe) =
+        default.join().expect("the pair without the setting");
+    assert!(
+        (200..300).contains(&status),
+        "without {VARIABLE} front waits out a call of {HELD:?} ({waited:?}): {status} {body}; \
+         front:\n{}",
+        front.err()
+    );
+    let (code, _, stderr) = refused;
+    assert_eq!(code, Some(1), "{VARIABLE}=0: {stderr}");
+    assert!(
+        stderr.contains(VARIABLE) && stderr.contains("at least 1"),
+        "{VARIABLE}=0 is refused naming it: {stderr}"
+    );
 }

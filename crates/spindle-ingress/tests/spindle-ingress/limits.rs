@@ -527,3 +527,12 @@ fn a_tls_client_that_never_reads_its_answers_does_not_hold_the_cap() {
     );
     drop(stuck);
 }
+
+/// The body read time is a bound of [`Limits`] (`story:test-step-headroom`, D2): a surface given
+/// none reads each body within `BODY_READ`, 10 s, as before.
+#[test]
+fn the_default_body_read_is_ten_seconds() {
+    assert_eq!(Limits::DEFAULT.body_read, spindle_ingress::BODY_READ);
+    assert_eq!(spindle_ingress::BODY_READ, Duration::from_secs(10));
+    assert_eq!(Limits::default().body_read, Duration::from_secs(10));
+}

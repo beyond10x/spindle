@@ -1,0 +1,55 @@
+domain: restart.archive
+summary: A copy and a note of each report filed, each kept once.
+entities:
+  - name: restart.archive.Copy
+    identity:
+      name: report_id
+      type: String
+    fields: []
+    lifecycle:
+      initial: Kept
+      states: [Kept]
+      terminal: [Kept]
+  - name: restart.archive.Note
+    identity:
+      name: report_id
+      type: String
+    fields: []
+    lifecycle:
+      initial: Noted
+      states: [Noted]
+      terminal: [Noted]
+commands:
+  - name: restart.archive.KeepCopy
+    input:
+      - name: report_id
+        type: String
+    outcomes:
+      - name: kept
+        creates: restart.archive.Copy
+        instance: report_id
+        emits: [restart.archive.CopyKept]
+        payload:
+          restart.archive.CopyKept: {report_id: input.report_id}
+        summary: The copy is kept.
+  - name: restart.archive.NoteCopy
+    input:
+      - name: report_id
+        type: String
+    outcomes:
+      - name: noted
+        creates: restart.archive.Note
+        instance: report_id
+        emits: [restart.archive.CopyNoted]
+        payload:
+          restart.archive.CopyNoted: {report_id: input.report_id}
+        summary: The note is kept.
+events:
+  - name: restart.archive.CopyKept
+    fields:
+      - name: report_id
+        type: String
+  - name: restart.archive.CopyNoted
+    fields:
+      - name: report_id
+        type: String

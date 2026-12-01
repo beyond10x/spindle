@@ -1,0 +1,53 @@
+format: ess/34
+system: restart
+version: v1
+summary: Reports filed over the network, each copied by a second component through one binding delivered at least once and one delivered at most once.
+domains:
+  - restart.desk
+  - restart.archive
+components:
+  - component: desk
+    summary: Files reports for callers outside the process.
+    owns:
+      domains:
+        - restart.desk
+    accepts:
+      commands:
+        - restart.desk.FileReport
+    publishes:
+      events:
+        - restart.desk.ReportFiled
+    reached_by: network
+  - component: archive
+    summary: Keeps a copy and a note of each report filed; only the bindings reach it.
+    owns:
+      domains:
+        - restart.archive
+    accepts:
+      commands:
+        - restart.archive.KeepCopy
+        - restart.archive.NoteCopy
+    publishes:
+      events:
+        - restart.archive.CopyKept
+        - restart.archive.CopyNoted
+    reached_by: in_process
+bindings:
+  - id: keep-copy
+    when:
+      event: restart.desk.ReportFiled
+    invoke:
+      command: restart.archive.KeepCopy
+    mapping:
+      report_id: event.report_id
+    delivery: at_least_once
+    on_failure: drop
+  - id: note-copy
+    when:
+      event: restart.desk.ReportFiled
+    invoke:
+      command: restart.archive.NoteCopy
+    mapping:
+      report_id: event.report_id
+    delivery: at_most_once
+    on_failure: drop

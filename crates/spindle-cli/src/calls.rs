@@ -91,6 +91,9 @@ pub(crate) struct Call {
     /// The request target: path and query.
     target: Uri,
     timeout: Duration,
+    /// The longest pause between two posts of one event to this call
+    /// ([`HttpCall::backoff_cap_ms`]).
+    backoff_cap: Duration,
     /// `Bearer <secret>`, where the table names a secret.
     authorization: Option<HeaderValue>,
     /// How an `https://` call verifies its server; `None` for a loopback `http://` call.
@@ -309,9 +312,15 @@ impl Call {
             host,
             target,
             timeout: Duration::from_millis(declared.timeout_ms),
+            backoff_cap: Duration::from_millis(declared.backoff_cap_ms),
             authorization,
             tls,
         })
+    }
+
+    /// The longest pause between two posts of one event to this call, as `[egress]` retries it.
+    pub(crate) fn backoff_cap(&self) -> Duration {
+        self.backoff_cap
     }
 
     /// Sends `question` and reads whether the cause holds from the reply; gives it up, answering

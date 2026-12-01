@@ -106,6 +106,9 @@ mod metrics;
 mod mint;
 mod observe;
 mod observe_panel;
+#[path = "../../../spindle-conformance/tests/support/once.rs"]
+#[allow(dead_code)]
+mod once_per_run;
 mod outcome_bodies;
 mod outcome_scoped_refusal;
 mod periodic_bindings;
@@ -127,10 +130,14 @@ mod served_operations;
 mod served_world;
 mod spec_change;
 mod split_causes;
+mod split_restart;
 mod state_lock;
 mod state_move;
 mod stdin_bindings;
 mod stdin_lines;
+#[path = "../../../spindle-conformance/tests/support/suite.rs"]
+#[allow(dead_code)]
+mod suite_fixture;
 mod tls_cause;
 mod toolchain;
 mod topology;

@@ -68,7 +68,8 @@ fn utf8(path: &Path) -> &str {
 fn run_spec(dir: &Path, spec: &str) -> (Output, Value, Value) {
     let report = dir.join("report.json");
     let results = dir.join("results.json");
-    let output = conform(&[
+    let suite = supplied(spec);
+    let mut arguments = vec![
         spec,
         "--environment",
         LAPTOP,
@@ -76,9 +77,38 @@ fn run_spec(dir: &Path, spec: &str) -> (Output, Value, Value) {
         utf8(&report),
         "--results",
         utf8(&results),
-    ]);
+    ];
+    if let Some(suite) = &suite {
+        arguments.extend(["--suite", suite.as_str()]);
+    }
+    let output = conform(&arguments);
     (output, read_json(&report), read_json(&results))
 }
+
+/// Where `spec` is `ess/`, or the copy [`skipping_spec`] or [`failing_spec`] writes, the suite
+/// of the test run's fixture, made once per run, to pass with `--suite` as `task
+/// check:conformance` passes the suite it synthesised (`story:test-step-headroom`). Another
+/// specification is synthesised by the run itself.
+fn supplied(spec: &str) -> Option<String> {
+    let suite = if spec == SPEC {
+        crate::suite_fixture::ess()
+    } else {
+        let path = Path::new(spec);
+        let name = path.file_name()?.to_str()?;
+        if !COPIES.contains(&name) {
+            return None;
+        }
+        let store = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join("conformance-suite-copies")
+            .join(name);
+        crate::suite_fixture::library_of(path, &store)
+    };
+    Some(utf8(&suite.path()).to_owned())
+}
+
+/// The names of the copies of `ess/` whose suites the fixture holds; each is written alike by
+/// every test that writes it.
+const COPIES: [&str; 2] = ["skipping-ess", "failing-ess"];
 
 /// [`run_spec`] on `ess/`.
 fn run_ess(dir: &Path) -> (Output, Value, Value) {
@@ -328,27 +358,22 @@ fn task<'a>(taskfile: &'a str, name: &str) -> Vec<&'a str> {
 fn the_synthesis_refusals_are_listed() {
     let output = conform(&[SPEC, "--environment", LAPTOP]);
     let printed = stdout(&output);
-    let loaded = spindle_spec::load(&root().join(SPEC)).expect("ess/ loads");
-    let synthesis = spindle_conformance::synthesize(&loaded).expect("the suite synthesises");
+    let refusals = crate::suite_fixture::ess().refusals;
     let listed = printed
         .lines()
         .filter(|line| line.starts_with("refused: refusal["))
         .count();
-    assert_eq!(listed, synthesis.refusals.len(), "{printed}");
-    for refusal in &synthesis.refusals {
-        let first = refusal.to_string();
-        let first = first.lines().next().expect("a refusal line");
-        assert!(
-            first.contains(&format!("refusal[{}]", refusal.code())),
-            "{first}"
-        );
+    assert_eq!(listed, refusals.len(), "{printed}");
+    for (code, refusal) in &refusals {
+        let first = refusal.lines().next().expect("a refusal line");
+        assert!(first.contains(&format!("refusal[{code}]")), "{first}");
         assert!(
             printed.contains(&format!("refused: {first}")),
             "{first} is printed: {printed}"
         );
     }
     assert!(
-        printed.contains(&format!("{} refusal(s)", synthesis.refusals.len())),
+        printed.contains(&format!("{} refusal(s)", refusals.len())),
         "{printed}"
     );
 }
@@ -478,6 +503,7 @@ fn a_refused_authored_scenario_exits_1_with_a_supplied_suite() {
 fn gate(dir: &Path, spec: &str, counts: &str, known: Option<&Path>) -> Output {
     let report = dir.join("gate-report.json");
     let accounting = dir.join("gate-accounting.json");
+    let suite = supplied(spec);
     let mut arguments = vec![
         spec,
         "--environment",
@@ -487,6 +513,9 @@ fn gate(dir: &Path, spec: &str, counts: &str, known: Option<&Path>) -> Output {
         "--report",
         utf8(&report),
     ];
+    if let Some(suite) = &suite {
+        arguments.extend(["--suite", suite.as_str()]);
+    }
     if let Some(known) = known {
         arguments.extend(["--known-failing", utf8(known)]);
         arguments.extend(["--accounting-out", utf8(&accounting)]);

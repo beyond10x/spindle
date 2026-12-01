@@ -27,13 +27,20 @@ mod conversions;
 mod escalation;
 mod establish;
 mod explore;
+mod fixture;
 mod forcing;
 mod gate;
 mod grants;
 mod held_null;
 mod input_list_quantifier;
+#[path = "../support/once.rs"]
+#[allow(dead_code)]
+mod once_per_run;
 mod payload_conversions;
 mod refusal;
 mod retry;
+#[path = "../support/suite.rs"]
+#[allow(dead_code)]
+mod suite_fixture;
 mod supplied;
 mod view_paging;

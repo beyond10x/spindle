@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
 use spindle_capability::Environment;
 use spindle_host::{Host, ManualClock};
-use spindle_ingress::{Answer, Console, HEADER_READ, HTTP_LOOPBACK, Listener, Surface};
+use spindle_ingress::{Answer, Console, HEADER_READ, HTTP_LOOPBACK, Limits, Listener, Surface};
 
 const COMPONENT: &str = "ledger";
 const HEADER: &str = "x-vault-caller";
@@ -444,15 +444,23 @@ fn stalled_handshakes_do_not_hold_the_accept_loop() {
     );
 }
 
-/// A client that opens TCP and sends nothing is closed once [`HEADER_READ`] has passed, not later
-/// and not never.
+/// A client that opens TCP and sends nothing is closed once the surface's head read time has
+/// passed, not later and not never. A served run's is [`HEADER_READ`], 10 s; here the surface
+/// is served with it at 1 s (`story:test-step-headroom`).
 #[test]
 fn a_stalled_handshake_is_closed_at_the_header_read_bound() {
-    let served = serve();
+    const BOUND: Duration = Duration::from_secs(1);
+    assert_eq!(HEADER_READ, Limits::DEFAULT.head_read);
+    let served = serve_on(IpAddr::V4(Ipv4Addr::LOCALHOST), |ir| {
+        console_surface(ir).limited(Limits {
+            head_read: BOUND,
+            ..Limits::DEFAULT
+        })
+    });
     let address = served.listener.local_addr();
     let mut silent = stalled(address, &PARTIAL_HELLO);
     silent
-        .set_read_timeout(Some(HEADER_READ * 2))
+        .set_read_timeout(Some(BOUND + PROMPT))
         .expect("a read timeout");
     let started = Instant::now();
     let mut read = Vec::new();
@@ -463,8 +471,8 @@ fn a_stalled_handshake_is_closed_at_the_header_read_bound() {
         "a stalled handshake was still open after {took:?}"
     );
     assert!(
-        took >= HEADER_READ - Duration::from_secs(1) && took < HEADER_READ + PROMPT,
-        "a stalled handshake was closed after {took:?}, not at {HEADER_READ:?}"
+        took >= BOUND - Duration::from_millis(200) && took < BOUND + PROMPT,
+        "a stalled handshake was closed after {took:?}, not at {BOUND:?}"
     );
 }
 
