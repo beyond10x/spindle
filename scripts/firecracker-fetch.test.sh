@@ -408,6 +408,41 @@ else
     fail "retry: a release source missing at the first attempt was not fetched on a retry: $(cat "$d.log")"
 fi
 
+# --- Adversary, wave 57 U2 round 1 ---------------------------------------------------------------
+# adversary_the_retry_case_holds_on_the_runners_curl: the retry case's own wrapper, on a curl that
+# writes --trace-ascii as curl 8.10.1 and older do. The gate job runs this test on ubuntu-24.04,
+# whose curl is 8.5. There an info line starts "== Info: ", not "* " (src/tool_cb_dbg.c), and a
+# missing file:// source reads "Couldn't open file", not "Could not open file" (lib/file.c). The
+# real curl runs under a shim that rewords its stderr that way, line by line.
+
+cases=$((cases + 1))
+d=$work/retry-runner-curl
+release "$d" 9.9.9 "firecracker retried"
+printf 'a guest kernel\n' >"$d/vmlinux-6.1.1"
+adv_pins "$d/pins" "$d/firecracker-v9.9.9-x86_64.tgz" "$d/vmlinux-6.1.1"
+mv "$d/firecracker-v9.9.9-x86_64.tgz" "$d/firecracker-v9.9.9-x86_64.tgz.later"
+mkdir -p "$d/bin" "$d/older"
+if [ -x "$work/retry/bin/curl" ]; then
+    cp "$work/retry/bin/curl" "$d/bin/curl"
+    {
+        echo '#!/bin/sh'
+        echo "real=$(command -v curl)"
+        echo 'st=$0.status.$$'
+        echo '{ { "$real" "$@" 2>&1 1>&3 3>&-; echo $? >"$st"; } | awk '\''{ gsub(/Could not open file/, "Couldn\047t open file"); sub(/^\* /, "== Info: "); print; fflush() }'\'' >&2; } 3>&1'
+        echo 's=$(cat "$st"); rm -f "$st"; exit "$s"'
+    } >"$d/older/curl"
+    chmod 755 "$d/older/curl"
+    started=$(date +%s)
+    if PATH="$d/bin:$PATH" REAL_CURL=$d/older/curl RETRY_TRACE_DIR=$d sh "$fetch" "$d/pins" "$d/out" >"$d.log" 2>&1; then
+        [ "$("$d/out/firecracker" 2>&1)" = "firecracker retried" ] ||
+            fail "adversary_the_retry_case_holds_on_the_runners_curl: the fetch exited 0 and $d/out/firecracker is not the release's binary: $(cat "$d.log")"
+    else
+        fail "adversary_the_retry_case_holds_on_the_runners_curl: on curl 8.5's trace wording the source never appeared and the fetch failed after $(($(date +%s) - started)) s: $(cat "$d.log"); trace: $(head -n 4 "$d/firecracker-v9.9.9-x86_64.tgz.trace" 2>&1)"
+    fi
+else
+    fail "adversary_the_retry_case_holds_on_the_runners_curl: the retry case left no wrapper at $work/retry/bin/curl"
+fi
+
 rm -rf "$work"
 if [ "$failures" -ne 0 ]; then
     echo "firecracker-fetch-test: $failures of $cases case(s) failed" >&2

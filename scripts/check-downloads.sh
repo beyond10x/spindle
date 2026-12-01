@@ -243,6 +243,55 @@ if [ "${1:-}" = test ]; then
     n=$(line_of "$probes" '"$livez") || true')
     edited adversary_a_probe_without_max_time_is_refused "$probes" "${n}s/ --max-time 5//" "$n"
 
+    # --- Adversary, wave 57 U2 round 1 ---------------------------------------------------------
+    # A call that lacks --fail alone: every case above lacks a retry flag as well, so the check
+    # would pass them all if it no longer asked for --fail.
+    n=$(line_of "$ci" '--output "$RUNNER_TEMP/task.tar.gz"')
+    edited adversary_a_curl_without_fail_alone_is_refused "$ci" "${n}s/ --fail / /" "$n"
+    # Every listed position, each line without --retry-all-errors: the cases above reach only
+    # line start, $(, ;, if, !, then, while and run:.
+    appended adversary_curl_after_every_listed_position_is_read scripts/within.sh \
+        "for u in a; do $c --fail --retry 5 --retry-max-time 120 --output f file:///absent; done" \
+        "if false; then :; else $c --fail --retry 5 --retry-max-time 120 --output f file:///absent; fi" \
+        "if false; then :; elif $c --fail --retry 5 --retry-max-time 120 --output f file:///absent; then :; fi" \
+        "until $c --fail --retry 5 --retry-max-time 120 --output f file:///absent; do :; done" \
+        "time $c --fail --retry 5 --retry-max-time 120 --output f file:///absent" \
+        "exec $c --fail --retry 5 --retry-max-time 120 --output f file:///absent" \
+        "command $c --fail --retry 5 --retry-max-time 120 --output f file:///absent" \
+        "true | $c --fail --retry 5 --retry-max-time 120 --output f file:///absent" \
+        "true && $c --fail --retry 5 --retry-max-time 120 --output f file:///absent" \
+        "false || $c --fail --retry 5 --retry-max-time 120 --output f file:///absent" \
+        "true & $c --fail --retry 5 --retry-max-time 120 --output f file:///absent" \
+        "{ $c --fail --retry 5 --retry-max-time 120 --output f file:///absent; }" \
+        "( $c --fail --retry 5 --retry-max-time 120 --output f file:///absent )" \
+        "x=\`$c --fail --retry 5 --retry-max-time 120 --output f file:///absent\`"
+    # The probe exemption needs both --max-time and --write-out '%{http_code}'.
+    appended adversary_a_download_with_max_time_alone_is_refused scripts/within.sh \
+        "$c --max-time 300 --output f file:///absent" \
+        "$c --max-time 5 --write-out '%{size_download}' --output f file:///absent"
+    # Two downloads on one line, the flag set on the first only: the second does not retry.
+    appended adversary_a_second_curl_on_one_line_is_read scripts/within.sh \
+        "$c --fail --retry 5 --retry-all-errors --retry-max-time 120 --output a file:///absent-a && $c --fail --output b file:///absent-b" \
+        "if ! $c --fail --retry 5 --retry-all-errors --retry-max-time 120 --output a file:///absent; then $c --fail --output a file:///mirror; fi"
+    # A download behind an assignment, a command that runs its arguments, or a path.
+    appended adversary_curl_after_a_prefix_is_read scripts/within.sh \
+        "GH_TOKEN=x $c --fail --output f file:///absent" \
+        "sudo $c --fail --output f file:///absent" \
+        "env $c --fail --output f file:///absent" \
+        "timeout 60 $c --fail --output f file:///absent" \
+        "echo file:///absent | xargs $c --fail --output f" \
+        "/usr/bin/$c --fail --output f file:///absent"
+    # A comment and an echo that name the command are not invocations: the check passes them.
+    cases=$((cases + 1))
+    name=adversary_a_line_that_only_names_curl_passes
+    copy "$name"
+    printf '%s\n' "# Fetch the pins ($c retries on any error)." \
+        "echo \"the download failed; $c said no\" >&2" >>"$work/$name/scripts/within.sh"
+    if ! check "$work/$name" >"$work/$name.out" 2>&1; then
+        echo "check-downloads: FAIL: case $name: a comment and an echo that name the command are refused: $(cat "$work/$name.out")" >&2
+        failures=$((failures + 1))
+    fi
+
     # The five probes of release-linux-binary.sh, as they are, pass as probes.
     cases=$((cases + 1))
     mkdir -p "$work/the_probes_pass/scripts"
