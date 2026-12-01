@@ -8,6 +8,7 @@ mod database;
 mod decisions;
 mod deploy;
 mod egress;
+mod front;
 mod lines;
 mod listener_tls;
 mod log;
@@ -285,6 +286,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             decisions,
             answer_default,
             state,
+            trusted_caller_header,
+            proxy_secret,
             ..
         } if split.flags.component.is_some() => component::run(
             &component::Linking {
@@ -299,6 +302,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     decisions: decisions.as_deref(),
                     answer_default,
                 },
+                trusting: component::trusting(
+                    trusted_caller_header.as_deref(),
+                    proxy_secret.trusted_caller_secret.as_deref(),
+                )?,
             },
             ticks::starts_bindings(ticks::Mode::of(
                 true,
@@ -353,8 +360,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
             mint_seed,
             log_format,
             scenario: None,
-            split: _,
+            split,
         } => execute(&Execute {
+            front: split
+                .flags
+                .front
+                .then_some(split.flags.front_secret.as_deref()),
             spec: &spec,
             environment: &environment,
             state: state.as_deref(),
@@ -421,6 +432,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 state: None,
                 settle_within: component::settle_within()?,
                 causes: component::Causes::Refused,
+                trusting: None,
             },
             target_score,
             match_id: &match_id,
@@ -786,6 +798,9 @@ fn answering(
 
 /// The arguments of `run` without `--scenario`.
 struct Execute<'a> {
+    /// `--front`, with the file of `--front-secret` where given: the run serves the components
+    /// reached over the network as a front of their processes ([`front`]).
+    front: Option<Option<&'a Path>>,
     spec: &'a Path,
     environment: &'a Path,
     state: Option<&'a Path>,
@@ -839,6 +854,7 @@ struct Execute<'a> {
 
 fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
     let Execute {
+        front: fronting,
         spec,
         environment,
         state,
@@ -985,6 +1001,34 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
              it would be ignored"
         );
     }
+    // The front sends the caller it proved to each component beside its own secret, and has one
+    // only where it proves a caller (`story:front-ingress`, D2).
+    let front_secret = match fronting {
+        None => None,
+        Some(file) => {
+            let source = callers
+                .first()
+                .map(|caller| format!("--fixed-actor {}", caller.actor))
+                .or_else(|| caller_header.map(|header| format!("--trusted-caller-header {header}")))
+                .or_else(|| {
+                    caller_token.map(|mapping| format!("--caller-token {}", mapping.display()))
+                });
+            match (source, file) {
+                (Some(_), Some(path)) => Some(front::secret(path)?),
+                (Some(source), None) => bail!(
+                    "--front with {source} needs --front-secret <FILE>: each component trusts \
+                     the caller the front sends only beside that secret"
+                ),
+                (None, Some(path)) => bail!(
+                    "--front-secret {} is given, and the front has no caller source \
+                     (--fixed-actor, --trusted-caller-header, --caller-token), so it sends no \
+                     caller and the secret would be ignored",
+                    path.display()
+                ),
+                (None, None) => None,
+            }
+        }
+    };
     let loaded = spindle_spec::load(spec)?;
     let requirements = spindle_capability::derive(&loaded.ir, None)
         .with_context(|| format!("deriving the capabilities of {}", spec.display()))?;
@@ -1004,6 +1048,49 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
     let networked = bindings
         .iter()
         .find(|binding| binding.capability.as_str() == Capability::INGRESS_NETWORK);
+    // A front runs no component, so it opens no state, posts no event and answers no external
+    // cause: it branches off here (`story:front-ingress`).
+    if fronting.is_some() {
+        let Some(ingress) = networked else {
+            bail!(
+                "nothing in {} requires ingress.network, so --front has no component to forward \
+                 to",
+                spec.display()
+            );
+        };
+        if ingress.implementation != spindle_ingress::HTTP_LOOPBACK {
+            bail!(
+                "ingress.network is bound to `{}` on {}; this build serves `{}` only",
+                ingress.implementation,
+                parsed.name,
+                spindle_ingress::HTTP_LOOPBACK
+            );
+        }
+        let components = serve::networked(&loaded.ir);
+        let tokens = caller_token
+            .map(|path| token::Verifier::start(path, &loaded.ir).map(|verifier| (path, verifier)))
+            .transpose()?;
+        let address = address.unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+        return front::serve(
+            loaded.ir,
+            front::Fronting {
+                components,
+                address,
+                port: port.unwrap_or(0),
+                ingress: ingress.implementation.as_str(),
+                console: tokens.is_none() && spindle_cli::cli::console_served(console, address),
+                callers: callers.clone(),
+                caller_header,
+                proxy_secret,
+                secret_header,
+                tokens,
+                tls: listening_tls,
+                front_secret,
+                drain,
+                limits,
+            },
+        );
+    }
     // `CLOUDSPEC_ESS_STATE_DIR` is a served run's `--state` where a component keeps state in
     // `sqlite`; `--state` given wins, and elsewhere it is named and ignored
     // (`story:run-reads-cloudspec-events-environment`, D4).

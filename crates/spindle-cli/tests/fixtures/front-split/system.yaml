@@ -1,0 +1,32 @@
+format: ess/34
+system: porch
+version: v1
+summary: Visits recorded for the person each request proves, and ledger entries anyone may make, each kept by its own component.
+domains:
+  - porch.visit
+  - porch.ledger
+components:
+  - component: desk
+    summary: Records visits for callers outside the process.
+    owns:
+      domains:
+        - porch.visit
+    accepts:
+      commands:
+        - porch.visit.RecordVisit
+    publishes:
+      events:
+        - porch.visit.VisitRecorded
+    reached_by: network
+  - component: ledger
+    summary: Makes ledger entries for any caller.
+    owns:
+      domains:
+        - porch.ledger
+    accepts:
+      commands:
+        - porch.ledger.MakeEntry
+    publishes:
+      events:
+        - porch.ledger.EntryMade
+    reached_by: network

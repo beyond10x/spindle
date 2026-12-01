@@ -69,7 +69,7 @@ Recorded in `approval-record:e4-postgres-store-acceptance`.
 | 2 | `story:events-read-from-store` | 1 (the same `Store` port, `sqlite.rs`) |
 | 3 | `story:run-one-component` | none |
 | 4 | `story:committed-events-survive-restart` | 3, 2 (events: the `Store` read it owns) |
-| 4 | `story:front-ingress` | 3, `story:http-caller-proves-actor`; needs Timo's acceptance |
+| 4 | `story:front-ingress` | 3, `story:http-caller-proves-actor`; accepted by the owner on 2026-11-30 |
 | 5 | `story:cross-component-view-refused` | 3, 4 (front ingress) |
 | 4 | `story:periodic-bindings-in-run` | 3; host context fields from the setting `host_context_<field>` (wave 46 D1) |
 | 5 | `story:deploy-launches-any-model` | 3, 4 (periodic bindings) |
@@ -108,7 +108,7 @@ enter a specification (AGENTS.md: no technical words in a specification).
 - High availability, several instances of one component, ownership leases with fencing
   (`docs/design/spindle.md:415`, M5).
 
-## Needs Timo's acceptance
+## Accepted by the owner
 
 `story:front-ingress`: a new process in front of the components changes how a split run is
-reached.
+reached. Accepted on 2026-11-30 with the trusted proxy (D2 A of the story); the caller source is added to `architecture-decision-record:http-caller-proof`.
