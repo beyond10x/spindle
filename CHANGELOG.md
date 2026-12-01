@@ -6,6 +6,28 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- The setting `database_transaction_timeout` sets a PostgreSQL store's transaction bound, the
+  server's idle timeout of its sessions and each store operation's deadline, in whole seconds from
+  1 to 10, 10 by default; a value outside that range exits 1 naming it before anything connects.
+  `spindle_kernel::Database::transaction_timeout` carries it, and `PostgresStore::open` refuses a
+  bound outside 1 s to 10 s. It is for tests: the PostgreSQL lane's paused-leader case runs it at
+  3 s and so waits 7 s less (`story:postgres-lane-lease-case-headroom`).
+
+### Changed
+
+- In a split run, a view that reads an entity owned by a component in another process, as its
+  source or through a reference (a related field or a filter path), is refused by name before any
+  row is read, whatever the stores hold: `unsupported: view <view> reads <entity>, owned by
+  component <component>, which runs in another process`. Its route answers `501` with that text
+  where it answered rows, an empty list or a `501` naming the wrong cause. `run --component` and
+  `admit --component` print one `not served` line for each such view; `run --front` prints them,
+  lists the view `"served": false` in `GET /api/served`, and passes the component's `501` on. One
+  process reads every view as before. `spindle_host::reads_reaching` makes the check, and a
+  surface made `Surface::reaching` marks such a view `Unserved::Host`
+  (`story:cross-component-view-refused`).
+
 ## [0.49.0] - 2026-12-01
 
 ### Added

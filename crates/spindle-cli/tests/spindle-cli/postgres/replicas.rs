@@ -8,7 +8,8 @@
 //! The fixture `tests/fixtures/ingress` serves `board` (`PUT /tasks/{task_id}`,
 //! `POST /tasks/{task_id}/close`, `GET /tasks`); each closed task is recorded by `ledger` through
 //! a binding. Both components keep their state in PostgreSQL, each case in a schema of its own,
-//! with a lease of 2 s. Every case reaches a database, so each is ignored without
+//! with a lease of 2 s; the paused-leader case also runs the store's transaction bound at 3 s
+//! (`database_transaction_timeout`). Every case reaches a database, so each is ignored without
 //! `SPINDLE_TEST_DATABASE_URL`; `task check:postgres` runs them.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -908,10 +909,16 @@ fn inside_a_transaction(schema: &str) -> bool {
         != "0"
 }
 
-/// A leader paused inside a write keeps its lease row locked until the store's idle timeout of
-/// 10 s ends its transaction, so the standby takes over by the lease's end, those 10 s and one
-/// ask of the standby (an ask waits up to a third of the lease, and the next comes a third later).
-const PAUSED_TAKEOVER: Duration = Duration::from_millis(2_000 + 10_000 + 1_334);
+/// The store's transaction bound the paused-leader case runs, in seconds
+/// (`database_transaction_timeout`): above the store's 2 s lock wait, as the product's 10 s is
+/// (`story:postgres-lane-lease-case-headroom`, D3).
+const PAUSED_BOUND: &str = "3";
+
+/// A leader paused inside a write keeps its lease row locked until the store's idle timeout,
+/// [`PAUSED_BOUND`], ends its transaction, so the standby takes over by the lease's end, those 3 s
+/// and one ask of the standby (an ask waits up to a third of the lease, and the next comes a third
+/// later).
+const PAUSED_TAKEOVER: Duration = Duration::from_millis(2_000 + 3_000 + 1_334);
 
 #[test]
 #[ignore = "needs SPINDLE_TEST_DATABASE_URL, a loopback PostgreSQL: task check:postgres"]
@@ -919,7 +926,14 @@ fn a_leader_paused_inside_a_write_is_taken_over_whole_within_the_lease_and_the_i
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
     let environment = environment(directory.path());
     let schema = schema();
-    let (mut leader, standby) = leader_and_standby(&environment, &schema);
+    let bounded = || {
+        let mut command = run(&environment, &schema);
+        command.env("SPINDLE_SETTING_DATABASE_TRANSACTION_TIMEOUT", PAUSED_BOUND);
+        command
+    };
+    let mut leader = Replica::start(bounded());
+    leader.ready_by(Instant::now() + ANSWER);
+    let standby = Replica::start(bounded());
     let (status, answer) = leader.open("t1");
     assert_eq!(status, 201, "{answer}");
 

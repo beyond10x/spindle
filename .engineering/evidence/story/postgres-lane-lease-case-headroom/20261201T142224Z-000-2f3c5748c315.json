@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-01T14:22:24Z",
+  "actor": "human:operator",
+  "artifact": "story:postgres-lane-lease-case-headroom",
+  "kind": "story",
+  "revision": 6,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w56-pglease at f3285859c: the paused-leader case red before (no takeover within its 6.3 s window with the 10 s bound) and green at 4.2 s after; the kernel cases red before (no field transaction_timeout) and the CLI malformed-setting case red before and green after; the adversary's 4 edge cases green, 2 of them fail range-check mutants. Local gate on b925d2553: task check 2860 passed (check:kpi only asked to take the count, taken in 1dc927beb), check:postgres 233 passed (slowest 11.385 s, each within 15 s), gate-scripts adversary 194 cases, check:vm 102 passed."
+  }
+}

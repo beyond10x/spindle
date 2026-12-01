@@ -1,0 +1,40 @@
+domain: access.resources
+summary: Resources, each with a name.
+types:
+  - name: access.resources.ResourceId
+    kind: newtype
+    of: String
+entities:
+  - name: access.resources.Resource
+    identity:
+      name: resource_id
+      type: access.resources.ResourceId
+    fields:
+      - name: name
+        type: String
+    lifecycle:
+      initial: Active
+      states: [Active]
+      terminal: [Active]
+commands:
+  - name: access.resources.AddResource
+    input:
+      - name: resource_id
+        type: access.resources.ResourceId
+      - name: name
+        type: String
+    outcomes:
+      - name: added
+        creates: access.resources.Resource
+        instance: resource_id
+        sets:
+          name: input.name
+        emits: [access.resources.ResourceAdded]
+        payload:
+          access.resources.ResourceAdded: {resource_id: input.resource_id}
+        summary: The resource is kept.
+events:
+  - name: access.resources.ResourceAdded
+    fields:
+      - name: resource_id
+        type: access.resources.ResourceId

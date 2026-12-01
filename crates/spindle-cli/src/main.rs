@@ -1666,7 +1666,10 @@ fn unsupported_outcomes(ir: &spindle_spec::EssIr, component: Option<&str>) -> Ve
 /// component reached over the network, as `run` prints it at startup
 /// ([`spindle_ingress::Route::not_served`]): the routes ESS derives, read without serving. A
 /// command is named by [`unsupported_outcomes`] instead. Where the routes cannot be derived, the
-/// one line saying why: `run` refuses to listen for the same reason.
+/// one line saying why: `run` refuses to listen for the same reason. The views are read by a host
+/// running every component, as `run` reads them in one process, or `component` alone, as
+/// `run --component` reads them ([`spindle_host::reads_reaching`]): a view that reads an entity
+/// another component owns is named (`story:cross-component-view-refused`).
 fn unserved_views(ir: &spindle_spec::EssIr, component: Option<&str>) -> Vec<String> {
     let components: Vec<String> = serve::networked(ir)
         .into_iter()
@@ -1675,7 +1678,11 @@ fn unserved_views(ir: &spindle_spec::EssIr, component: Option<&str>) -> Vec<Stri
     if components.is_empty() {
         return Vec::new();
     }
-    match spindle_ingress::Surface::new(ir, &components, None) {
+    let reached: std::collections::BTreeSet<String> = every_component(ir)
+        .into_iter()
+        .filter(|name| component.is_none_or(|component| component == name))
+        .collect();
+    match spindle_ingress::Surface::reaching(&reached).fixing_callers(ir, &components, None, &[]) {
         Ok(surface) => surface
             .unserved()
             .into_iter()

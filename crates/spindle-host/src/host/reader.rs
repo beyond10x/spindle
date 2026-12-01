@@ -15,7 +15,7 @@ use spindle_timer::{Clock, Instant};
 use super::rows::Shared;
 use super::{
     Cursor, History, HistoryCursor, HostError, Listed, Page, Published, Queues, listing, owner_of,
-    readable, viewed_by,
+    readable, viewed_by, within,
 };
 use crate::admission::Placements;
 
@@ -421,6 +421,9 @@ impl Reader {
     /// The rows [`Reader::listed_with`] answers, read without counting the read.
     fn list_of(&self, view: &str, parameters: &Map<String, Value>) -> Result<Listed, HostError> {
         let listing = listing(&self.ir, self.clock.as_ref(), view, parameters)?;
+        within(&self.ir, view, listing.declared, |component| {
+            self.components.contains_key(component)
+        })?;
         let read = read_from(&self.ir, listing.declared, listing.owner.clone())?;
         let readings = read
             .into_iter()
