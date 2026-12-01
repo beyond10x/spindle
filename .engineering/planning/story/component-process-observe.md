@@ -18,6 +18,8 @@ scope:
 - confidence: cited
   path: CHANGELOG.md
 - confidence: cited
+  path: README.md
+- confidence: cited
   path: crates/spindle-cli/src/cli.rs
 - confidence: cited
   path: crates/spindle-cli/src/component.rs
@@ -25,6 +27,14 @@ scope:
   path: crates/spindle-cli/src/main.rs
 - confidence: cited
   path: crates/spindle-cli/tests/spindle-cli
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w57_u1.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/component_observe.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/main.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/run_component.rs
 - confidence: cited
   path: crates/spindle-host/src/host.rs
 - confidence: cited
@@ -36,16 +46,22 @@ scope:
 - confidence: cited
   path: crates/spindle-ingress/src/observe/topology.rs
 - confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w57_u1.rs
+- confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/main.rs
+- confidence: cited
   path: crates/spindle-ingress/tests/spindle-ingress/topology.rs
 - confidence: cited
   path: docs/design/observe.md
+- confidence: cited
+  path: kpi/baseline/test.json
 - confidence: cited
   path: website/docs/concepts/observe.md
 - confidence: cited
   path: website/docs/examples/rally.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 7
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T14:54:51Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"review_outcome":10}}}
 - {from: "proposed", to: "active", at: "2026-12-01T14:54:51Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"review_outcome":10}}}
@@ -655,3 +671,16 @@ No fixture is added or changed: `split-view`, `notes`, rally, `adversary-served-
       split command settles (`cli.rs:366-368`).
   - Low: the times of the two rally cases, which no run has measured; they start three and four
     processes, as the delivered rally cases do.
+
+## Delivered
+
+Wave 57, unit U1, merged into wave/57 at 00f87fe01 (unit fba5d459b, adversary cases 4bee21a16 merged at 276b80caf, round 2 fddebc1cc). A process of `run --component` takes `--observe`, `--observe-requests` and `--observe-series`, which exited 2 beside `--component` before, and answers `/__spindle/metrics`, `/__spindle/metrics/families`, `/__spindle/requests` and `/__spindle/topology` for its own component. A component reached over the network answers them on its ingress, behind the ingress's token and `Host` check and, where it trusts a front, the proxy's secret. A component reached in process only answers them on `--observe-listen <ADDR>`, a loopback listener guarded by `ingress_token` that routes no command, view or console route; its listening line names the bound address in `"observing"`. Its metrics count only its own commands and its external answers, through one recorder shared by the decider and the surface; its topology holds only its own component's domains, commands, bindings and edges; its host times its own admission in `spindle_admission_duration_seconds`. A one-process `run` and `deploy` answer as before.
+
+The adversary found one red case (F1): an in-process component given the `ingress` setting and `--observe-listen` started without binding the observe address. Round 2 refuses that combination at start, exit 1 naming `--observe-listen` and `SPINDLE_SETTING_INGRESS`, and `surfaced` and `observed_where` read one check. Round 2 also names the observe address in the listening line (F4). The adversary's other cases pin the order of the four start checks (F3) and a rally topology that keeps only its own component's bindings, which a mutant the unit's suite let through fails (F2).
+
+Changed from the plan, during the wave:
+
+- The `not served` lines are printed when the ingress binds, as before, and still come before the listening line.
+- `--observe-listen` beside the ingress setting is refused at start (round 2, F1), which D2 left implicit.
+- `README.md` gains one paragraph, as `AGENTS.md` asks.
+- The workspace test count rose from 2860 to 2884 in the unit; the wave's count is taken once on the integration commit after U2 merges.

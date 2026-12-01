@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-01T16:33:26Z",
+  "actor": "human:operator",
+  "artifact": "story:component-process-observe",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w57-observe at fddebc1cc: 17 acceptance cases red before (the observe flags refused beside --component, a topology holding another component, no admission sample) and green after; the adversary's 6 cases green after round 2, its one red case (F1) fixed there, plus one case for the observe address (F4). Local gate on 292e9eed0: task check 2884 passed with the test step at 48.1 s of 120 s and 0 KPI violations over 19 figures, check:postgres 233 passed (slowest 11.449 s, each within 15 s), gate-scripts adversary 194 cases, check:vm 102 passed."
+  }
+}

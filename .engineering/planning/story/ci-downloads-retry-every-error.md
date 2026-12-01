@@ -26,7 +26,7 @@ scope:
   path: scripts/firecracker-fetch.sh
 - confidence: cited
   path: scripts/firecracker-fetch.test.sh
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T15:34:00Z", actor: "human:operator", revision: 3, decided_on: {"recorded":{"review_outcome":7}}}
 - {from: "proposed", to: "active", at: "2026-12-01T15:34:00Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"review_outcome":7}}}
@@ -332,3 +332,16 @@ Each line is **cited** (read at 5e8eac381) or **inferred**.
   - a per-transfer `--max-time` or `--connect-timeout` against a transfer that hangs;
   - whether `check:vm` should stop after a failed fetch (`AGENTS.md:147-149`, by design);
   - a mirror or cache of the pinned archives.
+
+## Delivered
+
+Wave 57, unit U2, merged into wave/57 at 9e505713e (unit a7b4f2384, adversary cases f88a55327 merged at 72fcdfcb2, round 2 2220d6753). The 19 pinned `curl` downloads of `.github/workflows/ci.yml` (11), `.github/workflows/release.yml` (7) and `scripts/firecracker-fetch.sh:98` take `--retry 5 --retry-all-errors --retry-max-time 120` in place of `--retry 3`, which retried only 408, 429, 500, 502, 503 and 504; an answer such as the HTTP 618 that failed release.yml run 46655737344 and ci.yml run 46672816339 on 2026-12-01 is retried. `scripts/check-downloads.sh`, run by `task check:every_download_retries_every_error`, reads every workflow and non-test script as shell and fails naming `path:line` for a download without that flag set; the five loopback probes of `scripts/release-linux-binary.sh` pass it. Its test mode has 21 cases. `scripts/firecracker-fetch.test.sh` gains a case on a `file://` source missing at the first attempt, red on the base script after one attempt and green after.
+
+The adversary found four red cases. The fetch test's retry case waited for curl 8.22's trace wording, which curl 8.10.1 and older write otherwise (8.5 runs the Gate); round 2 counts curl's failed-attempt lines on stderr and reads no wording. The check read only the first `curl` of a line, missed a `curl` behind an assignment, `env`, `sudo`, `timeout`, `xargs` or a path, and refused a comment or an echo that only names `curl`; round 2 reads each line as shell, split into commands. Three more of its cases catch four mutants of the check the unit's cases let through. `CHANGELOG.md` names the answers `--retry` retried.
+
+Changed from the plan, during the wave:
+
+- The fetch case watches curl's stderr, not a `--trace-ascii` file, which curl writes only at exit; it checks one or more failed attempts followed by exit 0.
+- The check reads a command after `(`, `{`, a backtick, `&` and a workflow's `run:` too, and refuses a second `--retry` or `--retry-max-time` value on one line.
+- No crate test was added; the workspace test count does not move with this unit.
+- The proof that the flags work on every runner image is the pull request's CI run.
