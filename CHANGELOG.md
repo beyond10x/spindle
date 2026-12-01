@@ -36,6 +36,19 @@ are Spindle's releases.
   `at_most_once` event not sent before a crash is lost, and a restart starts each periodic binding
   anew. The replay settles its whole backlog under one `settle_within` bound
   (`story:committed-events-survive-restart`).
+- `run --front` serves a split run's whole surface from one process: it runs no component, serves
+  every command and view route of the components reached over the network, and forwards each
+  request on a thread of its own to the component's ingress at `SPINDLE_INGRESS_OF_<COMPONENT>`
+  with the token of `SPINDLE_SETTING_INGRESS_TOKEN`, a missing one exiting 1 naming each. It
+  proves the caller with a served run's caller flags and refuses an unproven or ungranted request
+  itself; the caller goes on in `Spindle-Caller` beside the secret of `--front-secret`, which
+  `run --component --trusted-caller-header Spindle-Caller --trusted-caller-secret <FILE>` trusts
+  (the trusted-caller flags are now taken with `--component`). The answer is the component's
+  status and body bytes; an unreachable component answers `503` `committed: false`, one that gave
+  no answer `502` `committed: "unknown"`. `GET /api/model` and `GET /api/served` are answered by
+  the front, every other console route `501`; a flag that needs a host in the process exits 2
+  with `--front`. `spindle_ingress::Listener::bind_on`, `Exchange::path`, `Exchange::answered_as`
+  and `Exchange::reply` serve it (`story:front-ingress`).
 
 ### Changed
 

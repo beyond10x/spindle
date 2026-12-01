@@ -1015,7 +1015,9 @@ fn a_networked_component_without_an_ingress_is_named() {
 /// (`--stdin`, `--drop-retries`, `--clock`, `--mint-seed`). `--decisions` and `--answer-default`
 /// are taken: a component run answers its external causes as a served run does
 /// (`story:run-component-answers-external-causes`); so is `--state`, which keeps the component's
-/// state across runs (`story:committed-events-survive-restart`, `split_restart.rs`).
+/// state across runs (`story:committed-events-survive-restart`, `split_restart.rs`), and so are
+/// `--trusted-caller-header` and `--trusted-caller-secret`, by which a component trusts the caller
+/// a front sends it (`story:front-ingress`, D2, `front.rs`).
 const REFUSED_WITH_COMPONENT: &[&[&str]] = &[
     &["--port", "0"],
     &["--scenario", "scenario.yaml"],
@@ -1033,8 +1035,6 @@ const REFUSED_WITH_COMPONENT: &[&[&str]] = &[
     ],
     &["--fixed-actor", "notes.Writer"],
     &["--fixed-caller", "{}", "--fixed-actor", "notes.Writer"],
-    &["--trusted-caller-header", "X-Caller"],
-    &["--trusted-caller-secret", "secret"],
     &["--caller-token", "token.toml"],
     &["--observe"],
     &["--observe-requests", "5", "--observe"],

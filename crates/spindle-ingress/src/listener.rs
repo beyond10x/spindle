@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
+use ess_compiler::EssIr;
 use ess_http::Operation;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
@@ -135,10 +136,49 @@ impl Exchange {
         &self.pending.body
     }
 
+    /// The request's path, without the query string and still percent-encoded, as it arrived
+    /// (`story:front-ingress`).
+    pub fn path(&self) -> &str {
+        &self.pending.path
+    }
+
+    /// Who a request for a command or view is answered as, on the model `ir` the surface was made
+    /// from: the caller it proves where its route proves one, the route's fixed caller otherwise,
+    /// or none; or the refusal a served run answers before anything is read, run or written,
+    /// checked as a served run checks it: no caller proven `403` naming no actor, a grant that does
+    /// not name the operation `403` naming the actor, an operation this ingress does not route
+    /// `501`, and a path variable that does not read `400`. `None` for a console route, the
+    /// metrics or the topology. A front of a split run checks each request so before it forwards
+    /// it (`story:front-ingress`, D3).
+    pub fn answered_as(&self, ir: &EssIr) -> Option<Result<Option<Caller>, Answer>> {
+        let route = self.route()?;
+        Some(
+            crate::answer::answered_as(
+                ir,
+                route,
+                self.pending.proven.as_ref(),
+                self.pending.carried(route),
+            )
+            .map(|(caller, _)| caller.cloned()),
+        )
+    }
+
     /// Sends `answer` to the caller; a caller that has gone away is not an error.
     pub fn respond(self, answer: Answer) {
         let answered = Answered::of(&answer);
         let _ = self.reply.send((answer.into(), answered));
+    }
+
+    /// Sends `response` to the caller, its status and body as given: a front of a split run
+    /// relays a component's answer so, byte for byte (`story:front-ingress`). A caller that has
+    /// gone away is not an error.
+    pub fn reply(self, response: Reply) {
+        let answered = if response.status < 400 {
+            Answered::model(None, Vec::new())
+        } else {
+            Answered::ingress()
+        };
+        let _ = self.reply.send((response, answered));
     }
 
     /// Answers the request on `host` and sends the answer: a command or view as
@@ -570,6 +610,43 @@ impl Listener {
             None,
             Some(reader),
             Some(tokio_rustls::TlsAcceptor::from(tls)),
+        )
+    }
+
+    /// As [`Listener::bind_reading_on`], over TLS where `tls` is given
+    /// ([`Listener::bind_reading_on_tls`]), without a host's reader: every request for a route,
+    /// the reads included, arrives on [`Listener::next`]. Off loopback the same surfaces are
+    /// served, the same way. A front of a split run, which holds no host and forwards each request
+    /// on a thread of its own, serves so (`story:front-ingress`).
+    ///
+    /// # Errors
+    /// As [`Listener::bind_reading_on`] and [`Listener::bind_reading_on_tls`].
+    pub fn bind_on(
+        ip: IpAddr,
+        port: u16,
+        surface: Surface,
+        tls: Option<Arc<rustls::ServerConfig>>,
+    ) -> io::Result<Self> {
+        if exposed(ip) && surface.verifies_tokens() && tls.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{ip} is not loopback, and a surface verifying bearer tokens is served there \
+                     only over TLS, so no token crosses the network in the clear"
+                ),
+            ));
+        }
+        let surface = if exposed(ip) && !surface.verifies_tokens() {
+            surface.requiring_secret()
+        } else {
+            surface
+        };
+        Self::serve_over(
+            SocketAddr::new(ip, port),
+            surface,
+            None,
+            None,
+            tls.map(tokio_rustls::TlsAcceptor::from),
         )
     }
 

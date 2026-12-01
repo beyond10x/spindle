@@ -287,7 +287,7 @@ impl Pending {
 
     /// The input the path carries for `route`: what the router read, or on a route whose
     /// requests prove their caller the path itself, still unread.
-    fn carried<'a>(&'a self, route: &Route) -> Carried<'a> {
+    pub(crate) fn carried<'a>(&'a self, route: &Route) -> Carried<'a> {
         if route.proves() {
             Carried::Unread(&self.path)
         } else {

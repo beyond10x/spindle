@@ -96,6 +96,7 @@ mod fixed_caller;
 mod fixed_callers;
 mod form_query;
 mod format_range;
+mod front;
 mod http_cause;
 mod ingress;
 mod json_logs;
