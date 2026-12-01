@@ -5,8 +5,10 @@
 //! Settings are read as every setting is, `SPINDLE_SETTING_<NAME>`: `database_url` (required),
 //! `database_ca`, `database_schema` (`public`), `database_pool` (4), `database_connections`
 //! (required with `database_ca`: the database's connection budget available to this deployment,
-//! not the serving role's `CONNECTION LIMIT`) and `database_lease` (not given by default: the
-//! seconds a lease is held from its last renewal). A URL is never printed: it holds a password.
+//! not the serving role's `CONNECTION LIMIT`), `database_lease` (not given by default: the seconds
+//! a lease is held from its last renewal) and `database_transaction_timeout` (10: a store's
+//! transaction bound, in whole seconds from 1 to 10, for tests that wait it out). A URL is never
+//! printed: it holds a password.
 //!
 //! Several `run` processes of one specification given `database_lease` may share one database
 //! (`story:several-writers-one-postgres`): each takes the lease of every component's tables in
@@ -148,6 +150,9 @@ pub(crate) fn database() -> Result<Database> {
         database.pool = pool;
     }
     database.connections = count("database_connections")?;
+    if let Some(bound) = transaction_timeout(database.transaction_timeout)? {
+        database.transaction_timeout = bound;
+    }
     Ok(database)
 }
 
@@ -282,6 +287,27 @@ fn lease_term() -> Result<Option<Duration>> {
             "database_lease ({}) is {seconds}, above the longest lease, {} seconds (a day)",
             variable("database_lease"),
             spindle_kernel::LEASE_MAX.as_secs()
+        ),
+    }
+}
+
+/// `database_transaction_timeout`: a store's transaction bound, in whole seconds from 1 to
+/// `longest`, the store's default ([`Database::new`]), which is also the most it may be; `None`
+/// where it is not given. A test knob, not a tuning range: a lower bound only makes slow writes
+/// fail sooner.
+fn transaction_timeout(longest: Duration) -> Result<Option<Duration>> {
+    let name = "database_transaction_timeout";
+    let Some(text) = setting(name)? else {
+        return Ok(None);
+    };
+    match text.parse::<u64>() {
+        Ok(seconds) if (1..=longest.as_secs()).contains(&seconds) => {
+            Ok(Some(Duration::from_secs(seconds)))
+        }
+        _ => bail!(
+            "{name} ({}) is {text:?}, not a whole number of seconds from 1 to {}",
+            variable(name),
+            longest.as_secs()
         ),
     }
 }

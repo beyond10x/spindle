@@ -541,6 +541,7 @@ The environment document holds only the implementation. The database comes from 
 | `database_pool` | connections per component; 4 by default. Reads run at most `database_pool` - 1 at a time (1 with a pool of 1), so one connection is always left for writes; a read over that waits its turn |
 | `database_connections` | the database's connection budget available to this deployment: at least components x `database_pool` + 1. Not the serving role's `CONNECTION LIMIT`. Required with `database_ca` |
 | `database_lease` | how long, in whole seconds, a process holds the lease of each component's tables from its last renewal, a whole number from 1 to 86400 (a day); not given by default. Only with it does a run take the leases, lead or stand by ([several processes on one store](#several-processes-on-one-store)): two processes on one store without it both write, so replicas must set it. The lease takes one connection of the serving role beyond components x `database_pool`. A process standing by asks for the leases every third of it |
+| `database_transaction_timeout` | a store's transaction bound, in whole seconds from 1 to 10; 10 by default. The server ends a store's session idle that long inside a transaction, and each store operation gives up after it. For tests that wait the bound out, not for tuning: a lower value only makes slow writes fail sooner. The stores of `run`, `run --component`, the egress lanes and `state move`'s target honour it; `store migrate` (its own 60 s waits) and the lease's connection (a third of `database_lease`) do not |
 
 Without `database_ca`, a loopback or Unix-socket database is opened isolated, over plaintext, and
 its tables are created when `run` opens it: for tests and a local database. With `database_ca` the
@@ -695,19 +696,19 @@ Taking a lease moves its token on. Every write of a process runs, inside its own
 check that the lease row still names the token that process took. So a leader that was paused past
 its lease, while another process took over, lands nothing once it resumes: the write is refused,
 naming the lease, and the rows stay as the new leader left them. A leader paused inside a write holds its
-lease row, which the write locked, until the store's idle timeout of 10 s ends its transaction:
-the takeover comes at most one `database_lease` plus 10 s after the pause, and one ask of the
+lease row, which the write locked, until the store's idle timeout (`database_transaction_timeout`, 10 s by default) ends its transaction:
+the takeover comes at most one `database_lease` plus that timeout after the pause, and one ask of the
 standby. Until then the locks it holds may also hold up the new leader's writes, as where it was
 paused before it locked the row, or inside a read of its published events, which holds the lock
 every write of the component's tables waits for. A command to the new leader held behind them
 answers `503` with `{"refused", "committed": false}` once it has waited out the store's lock wait
-(2 s), until the paused leader's session ends, at most 10 s after the pause: nothing was written,
+(2 s), until the paused leader's session ends, at most that timeout after the pause: nothing was written,
 the same request is safe to send again, and the new leader keeps leading. A `POST /api/reset`
 held the same way keeps the component's store: while it has changed no row it answers `503` with
 `{"refused", "committed": false}`, and once it has, `500`, saying that the store is kept and that
 the reset can be sent again (`story:reset-on-a-busy-store-keeps-the-store`); a reset whose store
 fails in any other way loses it until the run restarts. A store's operations
-keep their own 10 s deadline whatever the lease. Before it runs a request, a
+keep their own deadline of `database_transaction_timeout` whatever the lease. Before it runs a request, a
 leader whose last renewal began two thirds of the lease ago or longer, as after a pause, waits
 until it has renewed its leases or found one taken. A write the check refuses counts as a lease
 found taken, as when the session holding the lease ended and another process took it before the

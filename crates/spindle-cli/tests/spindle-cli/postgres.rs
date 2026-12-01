@@ -24,13 +24,14 @@ const RALLY: &str = "examples/rally/ess";
 const POSTGRES: &str = "examples/environments/postgres.toml";
 const STARTUP: Duration = Duration::from_secs(60);
 const ANSWER: Duration = Duration::from_secs(10);
-const SETTINGS: [&str; 6] = [
+const SETTINGS: [&str; 7] = [
     "SPINDLE_SETTING_DATABASE_URL",
     "SPINDLE_SETTING_DATABASE_CA",
     "SPINDLE_SETTING_DATABASE_SCHEMA",
     "SPINDLE_SETTING_DATABASE_POOL",
     "SPINDLE_SETTING_DATABASE_CONNECTIONS",
     "SPINDLE_SETTING_DATABASE_LEASE",
+    "SPINDLE_SETTING_DATABASE_TRANSACTION_TIMEOUT",
 ];
 /// A password the refusals must never print.
 const PASSWORD: &str = "n0t-printed-anywhere";
@@ -390,6 +391,32 @@ fn a_malformed_lease_setting_is_refused_before_connecting() {
         exits_1_naming(
             &refused,
             &["database_lease", "SPINDLE_SETTING_DATABASE_LEASE", lease],
+        );
+        assert!(
+            !refused.stderr.contains("no connection"),
+            "the setting is refused before anything connects: {}",
+            refused.stderr
+        );
+    }
+}
+
+/// `story:postgres-lane-lease-case-headroom`: a `database_transaction_timeout` that is no whole
+/// number of seconds from 1 to 10 exits 1 naming it, before anything connects to the database.
+#[test]
+fn a_malformed_transaction_timeout_setting_is_refused_before_connecting() {
+    let url = format!("postgres://serving:{PASSWORD}@127.0.0.1:1/rally");
+    for bound in ["soon", "0", "-2", "1.5", "11"] {
+        let refused = refused(run(&[
+            ("database_url", &url),
+            ("database_transaction_timeout", bound),
+        ]));
+        exits_1_naming(
+            &refused,
+            &[
+                "database_transaction_timeout",
+                "SPINDLE_SETTING_DATABASE_TRANSACTION_TIMEOUT",
+                bound,
+            ],
         );
         assert!(
             !refused.stderr.contains("no connection"),
