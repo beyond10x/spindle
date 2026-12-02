@@ -18,21 +18,31 @@ scope:
 - confidence: cited
   path: crates/spindle-capability/src/environment.rs
 - confidence: cited
+  path: crates/spindle-capability/src/lib.rs
+- confidence: cited
+  path: crates/spindle-cli/Cargo.toml
+- confidence: cited
   path: crates/spindle-cli/src/calls.rs
 - confidence: cited
   path: crates/spindle-cli/src/cli.rs
 - confidence: cited
   path: crates/spindle-cli/src/main.rs
-- confidence: inferred
+- confidence: cited
   path: crates/spindle-cli/src/otlp.rs
 - confidence: cited
   path: crates/spindle-cli/src/serve.rs
-- confidence: inferred
+- confidence: cited
   path: crates/spindle-cli/tests/fixtures/otlp/rally-open-match.json
 - confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w61_u1.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/egress.rs
+- confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/main.rs
-- confidence: inferred
+- confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/otlp_export.rs
+- confidence: cited
+  path: crates/spindle-ingress/src/lib.rs
 - confidence: cited
   path: crates/spindle-ingress/src/observe.rs
 - confidence: cited
@@ -40,7 +50,27 @@ scope:
 - confidence: cited
   path: crates/spindle-ingress/src/surface.rs
 - confidence: cited
+  path: crates/spindle-ingress/tests/spindle-ingress/adversary_w35_u2.rs
+- confidence: cited
+  path: crates/spindle-kernel/tests/spindle-kernel/adversary_environment.rs
+- confidence: cited
+  path: crates/spindle-kpi-api/.ess-output/state.json
+- confidence: cited
+  path: crates/spindle-kpi-api/source.schema.json
+- confidence: cited
+  path: crates/spindle-kpi-api/types-report.json
+- confidence: cited
+  path: crates/spindle-kpi-api/types.rs
+- confidence: cited
   path: crates/spindle-observe-api
+- confidence: cited
+  path: crates/spindle-observe-api/.ess-output/state.json
+- confidence: cited
+  path: crates/spindle-observe-api/source.schema.json
+- confidence: cited
+  path: crates/spindle-observe-api/types-report.json
+- confidence: cited
+  path: crates/spindle-observe-api/types.rs
 - confidence: cited
   path: docs/design/observe.md
 - confidence: cited
@@ -59,7 +89,7 @@ scope:
   path: website/docs/concepts/observe.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 10
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-02T01:10:07Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":6}}}
 - {from: "proposed", to: "active", at: "2026-12-02T01:10:08Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":6}}}
@@ -596,3 +626,17 @@ No open story changes `crates/spindle-capability/src/environment.rs` or `calls.r
   `the_fixture_maps_span_by_span`, and the served cases check every span against the trace route.
 - Medium: each served case under 5 s (inferred from `request_spans` starting rally under 1 s).
 - Low: the binary grows under 0.2 % with A (estimated, not built).
+
+## Delivered
+
+Wave 61, unit U1, merged into wave/61 at feb739732 (unit 501ceeb61, adversary cases 665bbe36a merged at 0c0573121, round 2 f184f6c77). A served `run --observe --observe-traces` whose environment names an `[http.<name>]` call in `[observe] otlp_traces` exports every trace it records as OTLP/HTTP with JSON encoding, from one exporter thread per run, at most 64 traces per post: W3C ids unchanged, times as Unix nanoseconds, one resource per component, the label fields as `spindle.*` attributes, `failed` as an error status and `dropped_spans` on the first span. The listener hands each trace off with a send that never waits; a full queue (as long as `--observe-requests`) drops the trace, a failed post drops its traces and pauses 100 ms, doubling, reset by a success. `spindle_trace_exports_total{exported}` counts each trace `sent`, `failed` or `dropped`, the 33rd family. One stderr line says when the export starts failing, naming the call and never its URL, and one when it succeeds again. No crate is added: `build.lock.packages` 336 and `build.lock.duplicates` 14 unchanged. The runtime KPI lane is unchanged: rally 109,581 allocations, 437 store calls, 21 host turns.
+
+The adversary found two defects, both fixed in round 2: a TLS failure line named the call's host and the certificate's names (F1, the line now names the failure's kind only); `method = "post"` passed the check and was sent as written, which a collector reads as an unknown method (F2, every `[http.<name>]` call now sends its method in uppercase, which also fixes `[egress]` calls). Round 2 also keeps a trace unshared when no exporter is attached, so a traced run without export makes no extra allocation (F3), and the unreachable-receiver case holds its port with a socket that is bound and not listening (F4). The adversary's cases kill three mutants the unit's own suite missed: no pause doubling, no reset after a success, a batch of 65.
+
+Changed from the plan, during the wave:
+
+- The family count in `observe.yaml` and the design document reads "The 33 families", which `observe::the_model_counts_the_families_it_specifies` reads from the text.
+- The sent, failed and dropped counts are atomics beside the request ring, so a drop on the listener thread takes no lock.
+- The "not exported" line is printed where the call is resolved (`main.rs`).
+- `crates/spindle-kernel/tests/spindle-kernel/adversary_environment.rs` sets the new `observe` field; `crates/spindle-cli/Cargo.toml` turns on the `net` feature of the existing `rustix` dev-dependency.
+- The workspace test count rose from 2950 to 2977 (2980 with wave 60's gate fix merged from `main`).
