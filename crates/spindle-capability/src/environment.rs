@@ -196,7 +196,7 @@ pub struct DecisionsFile {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HttpCall {
-    /// The request method: `POST`.
+    /// The request method: `POST`, written in any case and sent in uppercase.
     pub method: String,
     /// The URL the request is sent to.
     pub url: String,

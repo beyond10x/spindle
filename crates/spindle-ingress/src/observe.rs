@@ -690,10 +690,31 @@ struct Ring {
     /// above keep every label, as the topology reads them.
     series: metrics::SeriesMode,
     /// The trace of each record the ring holds, by its id, where the run traces
-    /// ([`Recorder::tracing`]); empty where it does not. Shared with the export queue
-    /// ([`Recorder::exporting`]).
+    /// ([`Recorder::tracing`]); empty where it does not. Shared with the export queue where the
+    /// recorder exports ([`Recorder::exporting`]).
     #[cfg(feature = "listener")]
-    traces: BTreeMap<String, Arc<Value>>,
+    traces: BTreeMap<String, Kept>,
+}
+
+/// A trace the ring keeps: alone where the recorder exports nothing, so a traced run without an
+/// export makes no allocation to share it, and shared with the export queue where it exports.
+#[cfg(feature = "listener")]
+#[derive(Debug, Clone)]
+pub(crate) enum Kept {
+    Alone(Value),
+    Shared(Arc<Value>),
+}
+
+#[cfg(feature = "listener")]
+impl std::ops::Deref for Kept {
+    type Target = Value;
+
+    fn deref(&self) -> &Value {
+        match self {
+            Self::Alone(trace) => trace,
+            Self::Shared(trace) => trace,
+        }
+    }
 }
 
 /// The traces a recorder exported, counted beside its ring so the listener thread counts a trace
@@ -931,13 +952,13 @@ impl Recorder {
         }
     }
 
-    /// The trace `trace_id` names, while its record is in the ring, the value the export queue
-    /// shares; `None` otherwise, and on a recorder that does not trace.
-    pub(crate) fn trace(&self, trace_id: &str) -> Option<Arc<Value>> {
+    /// The trace `trace_id` names, while its record is in the ring; `None` otherwise, and on a
+    /// recorder that does not trace.
+    pub(crate) fn trace(&self, trace_id: &str) -> Option<Value> {
         #[cfg(feature = "listener")]
         {
             self.model.as_ref()?;
-            self.ring(|ring| ring.traces.get(trace_id).cloned())
+            self.ring(|ring| ring.traces.get(trace_id).map(|kept| Value::clone(kept)))
         }
         #[cfg(not(feature = "listener"))]
         {
@@ -1064,7 +1085,12 @@ impl Recorder {
                 },
             };
             let (trace_id, trace) = traces::trace(model, &root, note.answered.spans.as_ref());
-            (trace_id, Arc::new(trace))
+            let kept = if self.export.is_some() {
+                Kept::Shared(Arc::new(trace))
+            } else {
+                Kept::Alone(trace)
+            };
+            (trace_id, kept)
         });
         // The trace handed to the export queue, where the recorder exports: one more count on
         // the value the ring keeps.
@@ -1073,7 +1099,10 @@ impl Recorder {
             .export
             .as_ref()
             .zip(traced.as_ref())
-            .map(|(export, (_, trace))| (export, Arc::clone(trace)));
+            .and_then(|(export, (_, kept))| match kept {
+                Kept::Shared(trace) => Some((export, Arc::clone(trace))),
+                Kept::Alone(_) => None,
+            });
         self.ring(|ring| {
             *ring.requests.entry(series).or_default() += 1;
             let bucket = DURATION_BOUNDS_US
@@ -1927,13 +1956,8 @@ mod tests {
         );
     }
 
-    /// story:otlp-trace-export D5: the listener thread hands each trace to the export queue
-    /// without waiting; a trace that finds it full is dropped and counted, and the ring keeps it.
-    #[test]
-    fn a_full_export_queue_drops_and_counts() {
-        let mut recorder = Recorder::new(4);
-        recorder.model = Some(std::sync::Arc::new(super::traces::Model::default()));
-        let (recorder, exports) = recorder.exporting(1);
+    /// Three refused requests recorded on `recorder`.
+    fn three_recorded(recorder: &Recorder) {
         for _ in 0..3 {
             recorder.record(
                 UNIX_EPOCH,
@@ -1948,7 +1972,40 @@ mod tests {
                 Note::unrouted(By::Unrouted),
             );
         }
-        assert_eq!(recorder.ring(|ring| ring.traces.len()), 3);
+    }
+
+    /// How many of the ring's traces are kept alone and how many shared with the export queue.
+    fn kept(recorder: &Recorder) -> (usize, usize) {
+        recorder.ring(|ring| {
+            let alone = ring
+                .traces
+                .values()
+                .filter(|kept| matches!(kept, super::Kept::Alone(_)))
+                .count();
+            (alone, ring.traces.len() - alone)
+        })
+    }
+
+    /// story:otlp-trace-export: a traced run that exports nothing keeps each trace as it did
+    /// before the export, with no allocation to share it.
+    #[test]
+    fn a_traced_run_that_exports_nothing_shares_no_trace() {
+        let mut recorder = Recorder::new(4);
+        recorder.model = Some(std::sync::Arc::new(super::traces::Model::default()));
+        three_recorded(&recorder);
+        assert_eq!(kept(&recorder), (3, 0), "alone, shared");
+        assert_eq!(recorder.traffic().exports, [0, 0, 0]);
+    }
+
+    /// story:otlp-trace-export D5: the listener thread hands each trace to the export queue
+    /// without waiting; a trace that finds it full is dropped and counted, and the ring keeps it.
+    #[test]
+    fn a_full_export_queue_drops_and_counts() {
+        let mut recorder = Recorder::new(4);
+        recorder.model = Some(std::sync::Arc::new(super::traces::Model::default()));
+        let (recorder, exports) = recorder.exporting(1);
+        three_recorded(&recorder);
+        assert_eq!(kept(&recorder), (0, 3), "alone, shared");
         assert_eq!(
             recorder.traffic().exports,
             [0, 0, 2],

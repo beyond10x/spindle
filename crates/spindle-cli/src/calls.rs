@@ -205,12 +205,15 @@ impl Call {
         declared: &HttpCall,
         platform: &mut Option<Arc<rustls::ClientConfig>>,
     ) -> Result<Self> {
-        let method = Method::from_bytes(declared.method.as_bytes()).with_context(|| {
-            format!(
-                "[http.{name}] method {:?} is not an HTTP method",
-                declared.method
-            )
-        })?;
+        // Sent in uppercase: the document accepts `post` in any case, and a server reads the
+        // method case-sensitively.
+        let method = Method::from_bytes(declared.method.to_ascii_uppercase().as_bytes())
+            .with_context(|| {
+                format!(
+                    "[http.{name}] method {:?} is not an HTTP method",
+                    declared.method
+                )
+            })?;
         let Ok(uri) = declared.url.parse::<Uri>() else {
             bail!("[http.{name}] url is not a URL");
         };

@@ -177,15 +177,25 @@ fn string(key: &str, value: &str) -> Value {
 }
 
 /// `reason`, as [`Call::post`] gives it, without the address it connected to: the call is named
-/// by its table, never by where it points.
+/// by its table, never by where it points. A TLS failure is named by its kind alone, since the
+/// TLS library's detail names the host the call expected and the names a certificate presents.
 fn unaddressed(reason: &str) -> String {
     let mut shown = reason.to_owned();
-    for (marker, word) in [("connecting to ", "connecting"), ("TLS with ", "TLS")] {
-        if let Some(start) = shown.find(marker)
-            && let Some(length) = shown[start + marker.len()..].find(": ")
-        {
-            shown.replace_range(start..start + marker.len() + length, word);
-        }
+    if let Some(start) = shown.find("connecting to ")
+        && let Some(length) = shown[start + "connecting to ".len()..].find(": ")
+    {
+        shown.replace_range(start..start + "connecting to ".len() + length, "connecting");
+    }
+    if let Some(start) = shown.find("TLS with ") {
+        let detail = &shown[start..];
+        let kind = if detail.contains("not valid for name") || detail.contains("NotValidForName") {
+            "the peer's certificate is not valid for the call's host"
+        } else if detail.contains("invalid peer certificate") {
+            "the peer's certificate is refused"
+        } else {
+            "the handshake failed"
+        };
+        shown.replace_range(start.., &format!("TLS: {kind}"));
     }
     shown
 }
@@ -322,7 +332,7 @@ fn wait(stop: &AtomicBool, pause: Duration) -> bool {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::request;
+    use super::{request, unaddressed};
 
     /// The rally trace fixture: nine spans S1 to S9, ids `a000000000000001` to `…9`.
     const TRACE: &str = include_str!("../../../ess/fixtures/observe/traces/rally-open-match.json");
@@ -634,5 +644,39 @@ mod tests {
             }
         }
         assert_eq!(listed, expected);
+    }
+
+    #[test]
+    fn a_failure_names_no_address_and_a_tls_failure_its_kind() {
+        let call = "the HTTP call `otlp` failed: ";
+        for (reason, shown) in [
+            (
+                "connecting to 127.0.0.1:4318: Connection refused (os error 111)",
+                "connecting: Connection refused (os error 111)",
+            ),
+            (
+                "TLS with collector.example:4318: invalid peer certificate: certificate not \
+                 valid for name \"collector.example\"; certificate is only valid for \
+                 IpAddress(127.0.0.1)",
+                "TLS: the peer's certificate is not valid for the call's host",
+            ),
+            (
+                "TLS with collector.example:4318: invalid peer certificate: NotValidForName",
+                "TLS: the peer's certificate is not valid for the call's host",
+            ),
+            (
+                "TLS with collector.example:4318: invalid peer certificate: UnknownIssuer",
+                "TLS: the peer's certificate is refused",
+            ),
+            (
+                "TLS with collector.example:4318: received fatal alert: HandshakeFailure",
+                "TLS: the handshake failed",
+            ),
+        ] {
+            assert_eq!(
+                unaddressed(&format!("{call}{reason}")),
+                format!("{call}{shown}")
+            );
+        }
     }
 }

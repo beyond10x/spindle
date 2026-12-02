@@ -33,6 +33,13 @@ are Spindle's releases.
   URL, and one when it succeeds again. Without `--observe-traces` the run says the table is not
   exported. No crate is added (story:otlp-trace-export).
 
+### Fixed
+
+- An `[http.<name>]` call sends its method in uppercase. The document accepts `method = "post"`
+  in any case for an `[egress]` call and for `[observe] otlp_traces`, and a server reads the
+  method case-sensitively; before, an `[egress]` call whose method was written `post` reached
+  its webhook as the unknown method `post` (story:otlp-trace-export).
+
 ## [0.53.0] - 2026-12-01
 
 ### Added

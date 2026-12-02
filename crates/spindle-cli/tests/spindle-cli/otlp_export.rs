@@ -671,11 +671,23 @@ fn every_exported_trace_is_the_one_the_route_answers() {
 #[test]
 fn an_unreachable_receiver_drops_and_counts() {
     let deadline = Instant::now() + CASE;
-    // The one port bound and closed again: nothing listens on it.
-    let port = {
-        let bound = TcpListener::bind("127.0.0.1:0").expect("a port binds");
-        bound.local_addr().expect("an address").port()
-    };
+    // The port is held for the whole case by a socket bound to it that never listens, so no
+    // other process takes it and a connection to it is refused.
+    let held = rustix::net::socket(
+        rustix::net::AddressFamily::INET,
+        rustix::net::SocketType::STREAM,
+        None,
+    )
+    .expect("a socket");
+    rustix::net::bind(
+        &held,
+        &std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 0),
+    )
+    .expect("a port binds");
+    let port =
+        std::net::SocketAddrV4::try_from(rustix::net::getsockname(&held).expect("an address"))
+            .expect("an IPv4 address")
+            .port();
     let url = format!("http://127.0.0.1:{port}/v1/traces");
     let run = Run::start(deadline, &url, 2000, None, &["--observe-traces"]);
     assert_eq!(run.open_match("m1"), 202);
