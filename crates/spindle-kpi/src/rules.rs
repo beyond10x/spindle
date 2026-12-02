@@ -71,6 +71,9 @@ pub struct Check {
     pub run: Option<String>,
     /// Whether sampled figures are compared: on CI, `GITHUB_ACTIONS=true`, where their bands were measured.
     pub on_ci: bool,
+    /// Figures the caller did not measure on purpose (the Gate's test build on a Rust cache miss,
+    /// `scripts/kpi-cache-hit.sh`): neither missing nor compared, each named in a note.
+    pub not_held: Vec<String>,
 }
 
 impl Check {
@@ -80,6 +83,7 @@ impl Check {
         lanes: Vec<String>,
         against: Option<String>,
         commit: Option<String>,
+        not_held: Vec<String>,
     ) -> Check {
         Check {
             job,
@@ -88,6 +92,7 @@ impl Check {
             commit,
             run: ci_run(),
             on_ci: std::env::var("GITHUB_ACTIONS").is_ok_and(|v| v == "true"),
+            not_held,
         }
     }
 }
@@ -140,9 +145,9 @@ pub fn stale(m: &Measurement, commit: &str, run: Option<&str>) -> Option<String>
 }
 
 /// Runs the check. An error is a refusal (a document that does not parse, a lane with no enum, a
-/// revision that does not resolve, and, decided after every document is read, a measurement
-/// directory that holds no measurement of a figure of the job in the lanes it holds, of either
-/// kind, while those lanes hold one); violations are in the report.
+/// revision that does not resolve, a `not_held` id no lane enum holds, and, decided after every
+/// document is read, a measurement directory that holds no measurement of a figure of the job in
+/// the lanes it holds, of either kind, while those lanes hold one); violations are in the report.
 pub fn check(paths: &Paths, check: &Check) -> Result<Report> {
     let mut report = Report::default();
     let measured = read_measured(&paths.measured)?;
@@ -156,6 +161,11 @@ pub fn check(paths: &Paths, check: &Check) -> Result<Report> {
                 detail: "a measurement whose id no lane enum spindle.kpi_<lane>.Figure holds"
                     .into(),
             });
+        }
+    }
+    for id in &check.not_held {
+        if !known.contains(id.as_str()) {
+            bail!("--not-held {id}: no lane enum spindle.kpi_<lane>.Figure holds it");
         }
     }
     if let Some(rev) = &check.against
@@ -244,7 +254,10 @@ pub fn check(paths: &Paths, check: &Check) -> Result<Report> {
             if lane_name(&kpi.lane) != lane || job_name(&kpi.job) != job {
                 continue;
             }
-            about.insert(id.clone());
+            let not_held = check.not_held.contains(id);
+            if !not_held {
+                about.insert(id.clone());
+            }
             let base_value = integer(&base.value, &format!("{}: {id}", baseline_path(lane)))?;
             let tol = tolerance(&kpi.tolerance, id)?;
             if let Some((old_baseline, old_catalogue)) = &old {
@@ -258,6 +271,12 @@ pub fn check(paths: &Paths, check: &Check) -> Result<Report> {
                     old_catalogue.as_ref(),
                     &mut report,
                 )?;
+            }
+            if not_held {
+                report
+                    .notes
+                    .push(format!("kpi: lane {lane}: {id}: not held (--not-held)"));
+                continue;
             }
             let sampled = matches!(*kpi.kind, MeasurementKind::Sampled);
             if sampled && !check.on_ci {

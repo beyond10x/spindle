@@ -21,6 +21,19 @@ are Spindle's releases.
   the route answers 404, no request takes the request ring's lock to learn whether it is traced,
   and a thread no request armed collects nothing: one thread-local flag per sample, no lock and
   no allocation; with it, a trace is written outside that lock (story:request-span-tree).
+- `spindle-kpi check --not-held <id>`: a figure not measured on purpose is neither missing nor
+  compared, and the check names it in a note; an id no lane enum holds is refused.
+
+### Fixed
+
+- A Rust cache miss no longer fails the Gate on `build.gate.test_build_ms`: on CI the figure is
+  held only when the Gate's rust-cache step restored the cache by its exact key, the rule of the
+  wall-time figures; on a miss the Gate prints `not held: cache miss`, records nothing and passes
+  (`scripts/kpi-cache-hit.sh`). Off CI it is recorded as before.
+- The rust-cache key no longer moves with a runner image's own stable toolchain: every job that
+  restores the Rust cache first uninstalls each toolchain but the one `rust-toolchain.toml` pins
+  (`scripts/only-the-pinned-toolchain.sh`). The key still changes with the pin, `Cargo.lock` and
+  the manifests.
 
 ## [0.53.0] - 2026-12-01
 

@@ -67,6 +67,10 @@ enum Command {
         /// The commit the measurements must be of, instead of HEAD
         #[arg(long)]
         commit: Option<String>,
+        /// A figure not measured on purpose (the Gate's test build on a Rust cache miss): neither
+        /// missing nor compared; refused when no lane enum holds it. Repeatable, comma-separated
+        #[arg(long, value_delimiter = ',')]
+        not_held: Vec<String>,
     },
     /// Write measured exact values into the baseline; a worse one only with --authorized-by
     Take {
@@ -234,9 +238,10 @@ fn run(cli: Cli) -> Result<bool> {
             against,
             measured,
             commit,
+            not_held,
         } => {
             let against = (against != "none").then_some(against);
-            let check = Check::from_env(parse_job(&job)?, lane.clone(), against, commit);
+            let check = Check::from_env(parse_job(&job)?, lane.clone(), against, commit, not_held);
             let report = spindle_kpi::rules::check(&paths.with_measured(measured), &check)?;
             for note in &report.notes {
                 println!("{note}");
