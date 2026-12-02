@@ -809,13 +809,14 @@ types:
         labels whose values otherwise come from the specification: `route` holds the console's
         own path and `operation` holds `<METHOD> <path>`. The control process of `deploy`
         appends one label, last, to every series it writes: the instance id the placement
-        document declares and bounds, never an entity identity. The 32 families specified with
-        the vocabulary (`story:observe-label-vocabulary`) keep their own labels, and
+        document declares and bounds, never an entity identity. The 33 families specified with
+        the vocabulary (`story:observe-label-vocabulary`), `spindle_trace_exports_total`
+        (`story:otlp-trace-export`) among them, keep their own labels, and
         `spindle_http_request_duration_seconds` carries `domain`, `kind` and `name` beside its
         own `method` and `route` (`story:request-histogram-operation-labels`). Some of their
         labels, and the one the control process appends, hold values Spindle defines, not the
-        model: `carried`, `class`, `counted`, `failure`, `method`, `mode`, `placement`,
-        `refusal`, `result`, `retried`, `source`, `status_class` and `timed`.
+        model: `carried`, `class`, `counted`, `exported`, `failure`, `method`, `mode`,
+        `placement`, `refusal`, `result`, `retried`, `source`, `status_class` and `timed`.
     variants: [domain, component, kind, name]
 
   - name: spindle.observe.MetricLabelKind

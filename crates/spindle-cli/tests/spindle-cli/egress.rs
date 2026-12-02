@@ -408,6 +408,32 @@ fn a_committed_event_reaches_the_webhook() {
     assert_eq!(webhook.received().len(), 1, "{:?}", webhook.received());
 }
 
+/// The document accepts `method = "post"`; the webhook reads `POST`, since a server reads the
+/// method case-sensitively.
+#[test]
+fn a_lowercase_post_reaches_the_webhook_as_post() {
+    let webhook = Webhook::start(200);
+    let directory = scratch();
+    let environment = environment(directory.path(), "sqlite", &webhook.url(), &[OPENED]);
+    let text = std::fs::read_to_string(&environment).expect("the environment is read");
+    std::fs::write(
+        &environment,
+        text.replace("method = \"POST\"", "method = \"post\""),
+    )
+    .expect("the environment is written");
+    let served = listening(run(
+        SPEC,
+        Path::new(BINDING),
+        &environment,
+        &directory.path().join("state"),
+    ));
+    served.open("t1");
+
+    webhook.wait_for(1);
+    let request = &webhook.received()[0];
+    assert!(request.line.starts_with("POST /events "), "{request:?}");
+}
+
 /// The webhook is down for 1 s and the call's `backoff_cap_ms` is 300 ms, where a call that names
 /// none pauses up to 5 s (`story:test-step-headroom`).
 #[test]

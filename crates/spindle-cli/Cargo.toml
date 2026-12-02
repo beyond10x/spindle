@@ -52,6 +52,6 @@ serde_json = { workspace = true, features = ["raw_value"] }
 jsonschema = { version = "0.52.1", default-features = false }
 openmetrics-parser = "0.5"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["net", "process"] }
 spindle-observe-api = { path = "../spindle-observe-api", default-features = false }
 tokio-postgres = "0.7"

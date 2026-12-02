@@ -255,6 +255,14 @@
       "summary": "1, labelled with how the run writes the labels whose values come from the specification: per-command, each value its own series, or aggregated, every route, operation, command, outcome, event, binding, entity, domain and name, and each refusal that names a declared outcome, written empty and the series that then share their labels summed.",
       "level": "ingress",
       "unit": "none"
+    },
+    {
+      "name": "spindle_trace_exports_total",
+      "kind": "counter",
+      "labels": ["exported"],
+      "summary": "Traces a run given --observe-traces exported over OTLP to the call its environment's [observe] otlp_traces names, by what became of each: sent, the call answered 2xx; failed, its post failed or was answered any other status, and it was dropped; dropped, the export queue was full when it was recorded.",
+      "level": "ingress",
+      "unit": "none"
     }
   ]
 }

@@ -76,6 +76,7 @@ mod adversary_w56_u2;
 mod adversary_w57_u1;
 mod adversary_w59_u1;
 mod adversary_w60_u1;
+mod adversary_w61_u1;
 mod adversary_world;
 mod adversary_world_spec;
 mod binding_shapes;
@@ -117,6 +118,7 @@ mod observe_panel;
 #[path = "../../../spindle-conformance/tests/support/once.rs"]
 #[allow(dead_code)]
 mod once_per_run;
+mod otlp_export;
 mod outcome_bodies;
 mod outcome_scoped_refusal;
 mod periodic_bindings;

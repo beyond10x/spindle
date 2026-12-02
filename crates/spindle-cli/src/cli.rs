@@ -717,9 +717,12 @@ pub enum Command {
         /// `GET /__spindle/traces/{trace_id}` answers the trace while the record is in the ring,
         /// `404` once `--observe-requests` dropped it, any other method `405`. A trace keeps its
         /// first 256 spans and names how many it dropped in `dropped_spans`. Without it no span is
-        /// collected, no record carries `trace_id`, and the route answers `404`. Only where `run`
-        /// serves HTTP with `--observe`, else exits 2 before anything is loaded; not with
-        /// `--component`.
+        /// collected, no record carries `trace_id`, and the route answers `404`. Where the
+        /// environment's `[observe] otlp_traces` names an `[http.<name>]` call, each trace is
+        /// also exported to it over OTLP/HTTP with JSON, from a thread of its own that never holds
+        /// a request, and counted in `spindle_trace_exports_total`; without this flag the run
+        /// prints one line saying it is not exported. Only where `run` serves HTTP with
+        /// `--observe`, else exits 2 before anything is loaded; not with `--component`.
         #[arg(long, requires = "observe", conflicts_with = "scenario")]
         observe_traces: bool,
         /// A seed file to submit at every start: one JSON array of entries `{"command", "input",
