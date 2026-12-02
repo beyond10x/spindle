@@ -1,6 +1,6 @@
 # Wave 60
 
-**In progress.** Planned by the coordinator on 2026-12-01. The second story of the tracing set of
+**Delivered.** Planned by the coordinator on 2026-12-01. The second story of the tracing set of
 `epic:runtime-observability-depth`: a served run given `--observe-traces` keeps one span tree per
 recorded request (ingress, command, store, view, binding and external spans, in the nouns wave 59
 specified), names its trace id in the request record and answers it at a reserved route. Every

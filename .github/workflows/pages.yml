@@ -38,6 +38,9 @@ jobs:
         if: steps.paths.outputs.class != 'planning'
         with:
           toolchain: '1.98.1'
+      - name: Only the pinned Rust toolchain is installed
+        if: steps.paths.outputs.class != 'planning'
+        run: sh scripts/only-the-pinned-toolchain.sh
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         id: cache
         if: steps.paths.outputs.class != 'planning'

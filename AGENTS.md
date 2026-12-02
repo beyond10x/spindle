@@ -238,7 +238,14 @@ reference and the status page.
   `ci.<job>.wall_ms` and checks lane `ci` against `kpi/baseline/ci.json`, or prints `not held:
   cache miss` when the rust-cache step (`id: cache`) restored no cache by its exact key;
   `scripts/kpi-ci-span.sh` reads the same span from the jobs API for `task kpi:seed`
-  (`story:kpi-ci-job-figures`).
+  (`story:kpi-ci-job-figures`). The Gate's `build.gate.test_build_ms` holds the same rule: the
+  Gate step gets `KPI_CACHE_HIT` from that step, and on CI with any value but `true`
+  `scripts/kpi-cache-hit.sh` prints `kpi: build.gate.test_build_ms: not held: cache miss, ...`,
+  records nothing and `task check:kpi` passes `spindle-kpi check --not-held` for it; off CI
+  (`KPI_CACHE_HIT` unset) it is recorded as before. The rust-cache key hashes the version of every
+  installed toolchain, so each job runs `scripts/only-the-pinned-toolchain.sh` right before its
+  rust-cache step: it uninstalls every toolchain but the channel `rust-toolchain.toml` pins, and a
+  runner image's own stable no longer moves the key. Every toolchain step installs that channel.
 
 ## Publishing
 
