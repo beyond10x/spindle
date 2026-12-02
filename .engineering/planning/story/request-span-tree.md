@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:request-span-tree
 kind: story
-status: active
+status: implemented
 title: An observed run keeps one span tree per request, on request
 relations:
 - serves: vision:spindle
@@ -89,10 +89,11 @@ scope:
   path: website/docs/concepts/observe.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T22:51:41Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":6}}}
 - {from: "proposed", to: "active", at: "2026-12-01T22:51:41Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":6}}}
+- {from: "active", to: "implemented", at: "2026-12-02T01:56:07Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":2,"review_outcome":7}}}
 ---
 # An observed run keeps one span tree per request, on request
 

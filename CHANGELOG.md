@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-02
+
 ### Added
 
 - `b10x-spindle run --observe --observe-traces` keeps a trace per request: each request the
