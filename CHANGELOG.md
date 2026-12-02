@@ -6,6 +6,8 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-02
+
 ### Added
 
 - An environment's `[observe]` table names, as `otlp_traces`, an `[http.<name>]` call (method

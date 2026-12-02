@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-02T03:09:54Z",
+  "actor": "human:operator",
+  "artifact": "story:otlp-trace-export",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46799390704 (PR 165 Gate, PostgreSQL, macOS green on 00f029129; merged c34eb32b)"
+  }
+}

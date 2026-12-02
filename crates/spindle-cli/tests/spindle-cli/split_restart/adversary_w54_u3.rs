@@ -18,8 +18,8 @@
 use std::time::{Duration, Instant};
 
 use super::{
-    KEEP_COPY, LAPTOP, NOTE_COPY, PROCESSES, RESTART, Running, Split, TOKEN, WITHIN, file, filed,
-    free_ingress, kept, processes_with, ran, ran_at_least, sent_but_not_run, spindle, status,
+    Ingress, KEEP_COPY, LAPTOP, NOTE_COPY, PROCESSES, RESTART, Running, Split, TOKEN, WITHIN, file,
+    filed, kept, processes_with, ran, ran_at_least, sent_but_not_run, spindle, status,
 };
 
 /// D3, D4: a store whose cursor a split run saved, then written by a served run on the same
@@ -38,9 +38,9 @@ fn a_served_run_between_two_split_runs_is_not_replayed() {
 
     // A split run: r-1 is acknowledged, so the cursor is saved past it.
     let (mut first, address) = split.archive(deadline);
-    let ingress = free_ingress();
-    let mut desk = split.desk(address, ingress, None, deadline);
-    filed(ingress, "r-1", deadline);
+    let ingress = Ingress::bind();
+    let mut desk = split.desk(address, &ingress, None, deadline);
+    filed(ingress.address(), "r-1", deadline);
     desk.crash();
     assert_eq!(
         first.ended(deadline),
@@ -66,9 +66,9 @@ fn a_served_run_between_two_split_runs_is_not_replayed() {
 
     // The split run again: r-2's envelopes were delivered, so nothing is replayed.
     let (second, address) = split.archive(deadline);
-    let ingress = free_ingress();
-    let _desk = split.desk(address, ingress, None, deadline);
-    filed(ingress, "r-3", deadline);
+    let ingress = Ingress::bind();
+    let _desk = split.desk(address, &ingress, None, deadline);
+    filed(ingress.address(), "r-3", deadline);
     ran_at_least(&[&second], NOTE_COPY, 1, deadline);
     ran_at_least(&[&second], KEEP_COPY, 1, deadline);
     assert_eq!(
@@ -106,9 +106,9 @@ fn an_event_replayed_is_not_replayed_on_the_next_restart() {
     );
 
     let (third, address) = split.archive(deadline);
-    let ingress = free_ingress();
-    let _desk = split.desk(address, ingress, None, deadline);
-    filed(ingress, "r-2", deadline);
+    let ingress = Ingress::bind();
+    let _desk = split.desk(address, &ingress, None, deadline);
+    filed(ingress.address(), "r-2", deadline);
     archives.push(third);
     let runs = archives.iter().collect::<Vec<_>>();
     ran_at_least(&runs, NOTE_COPY, 1, deadline);
@@ -142,10 +142,10 @@ fn an_envelope_unacknowledged_past_the_settle_bound_is_delivered_after_restart()
         archive_state: Some(&archive_state),
     };
     let (mut first, address) = split.archive(deadline);
-    let ingress = free_ingress();
-    let mut desk = split.desk(address, ingress, None, deadline);
+    let ingress = Ingress::bind();
+    let mut desk = split.desk(address, &ingress, None, deadline);
     first.signal(rustix::process::Signal::STOP);
-    let (code, answer) = status(file(ingress, "r-1"), deadline);
+    let (code, answer) = status(file(ingress.address(), "r-1"), deadline);
     assert!(
         !(200..300).contains(&code),
         "FileReport r-1 fails past the settle bound: {answer}"
@@ -157,8 +157,8 @@ fn an_envelope_unacknowledged_past_the_settle_bound_is_delivered_after_restart()
     assert_eq!(first.ran(KEEP_COPY), 0, "the stopped archive ran nothing");
 
     let (second, address) = split.archive(deadline);
-    let ingress = free_ingress();
-    let _desk = split.desk(address, ingress, None, deadline);
+    let ingress = Ingress::bind();
+    let _desk = split.desk(address, &ingress, None, deadline);
     let runs = [&first, &second];
     ran_at_least(&runs, KEEP_COPY, 1, deadline);
     assert_eq!(ran(&runs, KEEP_COPY), 1, "KeepCopy ran once in all");
@@ -172,27 +172,27 @@ fn database_lease_with_component_is_refused() {
     let deadline = Instant::now() + WITHIN;
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
     let environment = processes_with(directory.path(), "postgres");
-    let mut desk = Running::start(spindle(
-        &[
-            "run",
-            RESTART,
-            "--environment",
-            &environment,
-            "--component",
-            "desk",
-            "--listen",
-            "127.0.0.1:0",
-        ],
-        &[
-            ("SPINDLE_PEER_ARCHIVE".to_owned(), "127.0.0.1:9".to_owned()),
-            (
-                "SPINDLE_SETTING_INGRESS".to_owned(),
-                free_ingress().to_string(),
-            ),
-            ("SPINDLE_SETTING_INGRESS_TOKEN".to_owned(), TOKEN.to_owned()),
-            ("SPINDLE_SETTING_DATABASE_LEASE".to_owned(), "30".to_owned()),
-        ],
-    ));
+    let ingress = Ingress::bind();
+    let mut desk = Running::serving(
+        spindle(
+            &[
+                "run",
+                RESTART,
+                "--environment",
+                &environment,
+                "--component",
+                "desk",
+                "--listen",
+                "127.0.0.1:0",
+            ],
+            &[
+                ("SPINDLE_PEER_ARCHIVE".to_owned(), "127.0.0.1:9".to_owned()),
+                ("SPINDLE_SETTING_INGRESS_TOKEN".to_owned(), TOKEN.to_owned()),
+                ("SPINDLE_SETTING_DATABASE_LEASE".to_owned(), "30".to_owned()),
+            ],
+        ),
+        &ingress,
+    );
     assert_eq!(desk.ended(deadline), Some(1), "stderr:\n{}", desk.err());
     assert!(
         desk.err().contains("database_lease"),

@@ -10,9 +10,13 @@
 //! Every child is held by a [`Running`] that kills it when dropped; every wait is bounded by one
 //! deadline per case, [`WITHIN`], below the runner's kill. No case waits to see that something did
 //! not happen: the replay settles before `desk` reads ready.
+//!
+//! Every ingress a case gives a child is a listener the case binds and hands over ([`Ingress`],
+//! `SPINDLE_INGRESS_FD`), so no port is picked and let go for another test to take.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -111,6 +115,24 @@ impl Running {
             lines,
             stderr: text,
         }
+    }
+
+    /// Starts `command` serving its ingress on `ingress`, handed over as the process launcher
+    /// hands one: its address in `SPINDLE_SETTING_INGRESS`, its descriptor in
+    /// `SPINDLE_INGRESS_FD`. The descriptor is inheritable only while this child is spawned.
+    fn serving(mut command: Command, ingress: &Ingress) -> Self {
+        command
+            .env("SPINDLE_SETTING_INGRESS", ingress.address().to_string())
+            .env(
+                spindle_target::ENV_INGRESS_FD,
+                ingress.0.as_raw_fd().to_string(),
+            );
+        rustix::io::fcntl_setfd(&ingress.0, rustix::io::FdFlags::empty())
+            .expect("the ingress is inheritable");
+        let running = Self::start(command);
+        rustix::io::fcntl_setfd(&ingress.0, rustix::io::FdFlags::CLOEXEC)
+            .expect("the ingress is close-on-exec again");
+        running
     }
 
     fn out(&self) -> String {
@@ -213,10 +235,19 @@ fn spindle(arguments: &[&str], variables: &[(String, String)]) -> Command {
     command
 }
 
-/// A loopback port the system chose, let go for a child to serve its ingress on.
-fn free_ingress() -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-    listener.local_addr().expect("bound")
+/// A listener on `127.0.0.1` at a port the system chose, for a child to serve its ingress on. The
+/// case holds it and hands it over ([`Running::serving`]) rather than its port, so no other test
+/// is given the port between the pick and the child's serving.
+pub(crate) struct Ingress(TcpListener);
+
+impl Ingress {
+    fn bind() -> Self {
+        Self(TcpListener::bind("127.0.0.1:0").expect("a loopback listener"))
+    }
+
+    fn address(&self) -> SocketAddr {
+        self.0.local_addr().expect("bound")
+    }
 }
 
 /// `laptop-processes.toml` with `store.durable` bound to `durable` alone, written into
@@ -284,18 +315,17 @@ impl Split<'_> {
         (archive, address)
     }
 
-    /// `desk`, linked to `archive` at `archive` and serving its ingress at `ingress`, sending its
+    /// `desk`, linked to `archive` at `archive` and serving its ingress on `ingress`, sending its
     /// telemetry to `telemetry` every 20 ms where given; it, once it reads ready.
     fn desk(
         &self,
         archive: SocketAddr,
-        ingress: SocketAddr,
+        ingress: &Ingress,
         telemetry: Option<&Path>,
         deadline: Instant,
     ) -> Running {
         let mut variables = vec![
             ("SPINDLE_PEER_ARCHIVE".to_owned(), archive.to_string()),
-            ("SPINDLE_SETTING_INGRESS".to_owned(), ingress.to_string()),
             ("SPINDLE_SETTING_INGRESS_TOKEN".to_owned(), TOKEN.to_owned()),
         ];
         if let Some(socket) = telemetry {
@@ -308,8 +338,8 @@ impl Split<'_> {
                 ("SPINDLE_TELEMETRY_PERIOD_MS".to_owned(), "20".to_owned()),
             ]);
         }
-        let desk = Running::start(self.command("desk", self.desk_state, variables));
-        ready(&desk, ingress, deadline);
+        let desk = Running::serving(self.command("desk", self.desk_state, variables), ingress);
+        ready(&desk, ingress.address(), deadline);
         desk
     }
 }
@@ -468,11 +498,11 @@ pub(crate) fn sent_but_not_run_holding<H: Send + 'static>(
 ) -> (Vec<Running>, Running, SocketAddr) {
     let (socket, frames) = collector(directory, deadline);
     let (mut archive, address) = split.archive(deadline);
-    let ingress = free_ingress();
-    let mut desk = split.desk(address, ingress, Some(&socket), deadline);
+    let ingress = Ingress::bind();
+    let mut desk = split.desk(address, &ingress, Some(&socket), deadline);
     let held = hold();
     archive.signal(rustix::process::Signal::STOP);
-    let _unanswered = file(ingress, "r-1");
+    let _unanswered = file(ingress.address(), "r-1");
     loop {
         let frame = frames
             .recv_timeout(left(deadline, "desk's frame counting FileReport"))
@@ -491,15 +521,15 @@ pub(crate) fn sent_but_not_run_holding<H: Send + 'static>(
     archive.crash();
     assert_eq!(archive.ran(KEEP_COPY), 0, "the stopped archive ran nothing");
     let (restarted, address) = split.archive(deadline);
-    let ingress = free_ingress();
+    let ingress = Ingress::bind();
     if let Some(held) = held {
         std::thread::spawn(move || {
             std::thread::sleep(HELD);
             drop(held);
         });
     }
-    let desk = split.desk(address, ingress, None, deadline);
-    (vec![archive, restarted], desk, ingress)
+    let desk = split.desk(address, &ingress, None, deadline);
+    (vec![archive, restarted], desk, ingress.address())
 }
 
 /// How long [`sent_but_not_run_holding`] holds what its `hold` answered once desk's restart
@@ -572,9 +602,9 @@ fn an_acknowledged_event_is_not_sent_again() {
     );
     let split = kept(&desk_state, &archive_state);
     let (mut first, address) = split.archive(deadline);
-    let ingress = free_ingress();
-    let mut desk = split.desk(address, ingress, None, deadline);
-    filed(ingress, "r-1", deadline);
+    let ingress = Ingress::bind();
+    let mut desk = split.desk(address, &ingress, None, deadline);
+    filed(ingress.address(), "r-1", deadline);
     desk.crash();
     assert_eq!(
         first.ended(deadline),
@@ -588,9 +618,9 @@ fn an_acknowledged_event_is_not_sent_again() {
     );
 
     let (second, address) = split.archive(deadline);
-    let ingress = free_ingress();
-    let _desk = split.desk(address, ingress, None, deadline);
-    filed(ingress, "r-2", deadline);
+    let ingress = Ingress::bind();
+    let _desk = split.desk(address, &ingress, None, deadline);
+    filed(ingress.address(), "r-2", deadline);
     let runs = [&first, &second];
     ran_at_least(&runs, NOTE_COPY, 2, deadline);
     ran_at_least(&runs, KEEP_COPY, 2, deadline);
@@ -634,16 +664,30 @@ fn a_state_without_a_cursor_replays_nothing() {
 
     let split = kept(&desk_state, &archive_state);
     let (archive, address) = split.archive(deadline);
-    let ingress = free_ingress();
-    let _desk = split.desk(address, ingress, None, deadline);
+    let ingress = Ingress::bind();
+    let _desk = split.desk(address, &ingress, None, deadline);
     assert_eq!(
         archive.ran(KEEP_COPY),
         0,
         "KeepCopy ran zero times in the split run"
     );
-    filed(ingress, "r-2", deadline);
+    filed(ingress.address(), "r-2", deadline);
     ran_at_least(&[&archive], KEEP_COPY, 1, deadline);
     assert_eq!(archive.ran(KEEP_COPY), 1, "only r-2 was copied");
+}
+
+/// The port of an ingress a case gives a child is held by the case: a bind at it, as another
+/// test's pick would make, is refused.
+#[test]
+fn an_ingress_port_is_held_by_the_case() {
+    let ingress = Ingress::bind();
+    let taken = TcpListener::bind(ingress.address());
+    assert_eq!(
+        taken.as_ref().err().map(std::io::Error::kind),
+        Some(std::io::ErrorKind::AddrInUse),
+        "{} is held: {taken:?}",
+        ingress.address()
+    );
 }
 
 /// Acceptance (D1): `--state` is taken with `--component`. `archive`, with no `desk` running,
@@ -697,20 +741,21 @@ fn a_held_state_directory_is_refused_with_component() {
     let deadline = Instant::now() + WITHIN;
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
     let state = directory.path().join("desk");
+    let ingress = Ingress::bind();
     let split = Split {
         environment: PROCESSES,
         settings: vec![
             ("SPINDLE_PEER_ARCHIVE".to_owned(), "127.0.0.1:9".to_owned()),
             (
                 "SPINDLE_SETTING_INGRESS".to_owned(),
-                free_ingress().to_string(),
+                ingress.address().to_string(),
             ),
             ("SPINDLE_SETTING_INGRESS_TOKEN".to_owned(), TOKEN.to_owned()),
         ],
         desk_state: Some(&state),
         archive_state: None,
     };
-    let holder = Running::start(split.command("desk", Some(&state), Vec::new()));
+    let holder = Running::serving(split.command("desk", Some(&state), Vec::new()), &ingress);
     holder.listening(deadline);
     let mut second = Running::start(split.command("desk", Some(&state), Vec::new()));
     assert_eq!(second.ended(deadline), Some(1), "stderr:\n{}", second.err());
@@ -734,28 +779,28 @@ fn state_with_component_needs_sqlite() {
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a directory");
     let environment = processes_with(directory.path(), "memory");
     let state = directory.path().join("pad");
-    let mut pad = Running::start(spindle(
-        &[
-            "run",
-            NOTES,
-            "--environment",
-            &environment,
-            "--component",
-            "pad",
-            "--listen",
-            "127.0.0.1:0",
-            "--state",
-            state.to_str().expect("UTF-8"),
-        ],
-        &[
-            ("SPINDLE_PEER_SHELF".to_owned(), "127.0.0.1:9".to_owned()),
-            (
-                "SPINDLE_SETTING_INGRESS".to_owned(),
-                free_ingress().to_string(),
-            ),
-            ("SPINDLE_SETTING_INGRESS_TOKEN".to_owned(), TOKEN.to_owned()),
-        ],
-    ));
+    let ingress = Ingress::bind();
+    let mut pad = Running::serving(
+        spindle(
+            &[
+                "run",
+                NOTES,
+                "--environment",
+                &environment,
+                "--component",
+                "pad",
+                "--listen",
+                "127.0.0.1:0",
+                "--state",
+                state.to_str().expect("UTF-8"),
+            ],
+            &[
+                ("SPINDLE_PEER_SHELF".to_owned(), "127.0.0.1:9".to_owned()),
+                ("SPINDLE_SETTING_INGRESS_TOKEN".to_owned(), TOKEN.to_owned()),
+            ],
+        ),
+        &ingress,
+    );
     assert_eq!(pad.ended(deadline), Some(1), "stderr:\n{}", pad.err());
     assert!(
         pad.err().contains("--state"),
