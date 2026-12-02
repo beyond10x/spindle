@@ -1,6 +1,6 @@
 # Wave 61
 
-**In progress.** Planned by the coordinator on 2026-12-02. The third story of the tracing set of
+**Delivered.** Planned by the coordinator on 2026-12-02. The third story of the tracing set of
 `epic:runtime-observability-depth`: a served `run` that traces exports each trace over OTLP/HTTP
 with JSON to the call an `[observe] otlp_traces` setting names, on a thread of its own that never
 holds a request, and counts what it sent, what failed and what it dropped in

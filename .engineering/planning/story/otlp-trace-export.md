@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:otlp-trace-export
 kind: story
-status: active
+status: implemented
 title: An observed run exports its spans over OTLP
 relations:
 - serves: vision:spindle
@@ -89,10 +89,11 @@ scope:
   path: website/docs/concepts/observe.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-02T01:10:07Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"review_outcome":6}}}
 - {from: "proposed", to: "active", at: "2026-12-02T01:10:08Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":6}}}
+- {from: "active", to: "implemented", at: "2026-12-02T03:09:54Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":2,"review_outcome":7}}}
 ---
 # An observed run exports its spans over OTLP
 
