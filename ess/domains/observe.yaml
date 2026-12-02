@@ -675,7 +675,8 @@ types:
         type: Optional<String>
         summary: >-
           The component the step ran in, which owns that domain; of a binding, the receiving
-          one.
+          one; of an event's append, the component whose command emitted it, to whose store it
+          is appended.
       - name: start_us
         type: Integer
         summary: >-

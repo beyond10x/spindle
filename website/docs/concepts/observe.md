@@ -207,9 +207,11 @@ answers `405`.
 
 Every span is timed on the monotonic clock from the instant the request's head was read, so a
 span lies within its parent. A binding span starts once its parent ended, as an event is delivered
-after the command that published it committed. A console request, a reset among them, and an
-unrouted one are their ingress span alone. A trace keeps its first 256 spans, its root among them,
-and `dropped_spans` counts the rest. A thread that answers no traced request collects nothing.
+after the command that published it committed. A console request, a reset or a dead-letter replay
+among them, and an unrouted one are their ingress span alone. A store span names the component
+whose store the sample landed on: an event's append names the component whose command emitted
+it. A trace keeps its first 256 spans, its root among them, and `dropped_spans` counts the rest. A
+thread that answers no traced request collects nothing.
 
 Without the flag no span is collected, no record carries `trace_id`, and the route answers `404`.
 `run --component` and `run --front` refuse the flag.

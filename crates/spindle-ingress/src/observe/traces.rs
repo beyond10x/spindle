@@ -98,13 +98,6 @@ impl Model {
     }
 }
 
-/// The traces a recorder keeps, by id, beside its records, and the model they are read with.
-#[derive(Debug, Clone)]
-pub(crate) struct Tracing {
-    pub(crate) model: Model,
-    pub(crate) traces: BTreeMap<String, Value>,
-}
-
 /// The root of a trace, the ingress span: the request's record.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Root<'a> {

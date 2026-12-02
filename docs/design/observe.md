@@ -514,8 +514,9 @@ host times its own admission. The front's reserved routes stay out.
   How a served run builds one (`story:request-span-tree`, D1 to D8):
 
   - Every request the ring records has a trace, kept as long as its record: `--observe-requests`
-    bounds the traces too. A console request and an unrouted one are their ingress span alone.
-    A trace keeps its first 256 spans, the ingress span among them; a parent opens before its
+    bounds the traces too. A console request and an unrouted one are their ingress span alone:
+    the collector is armed for a command or view route only, so a dead letter replayed from the
+    console opens no span either. A trace keeps its first 256 spans, the ingress span among them; a parent opens before its
     children, so the spans kept form one tree, and `dropped_spans` counts the rest.
   - The ingress span is the record's own measurement: `start_us` is its `at` in whole
     microseconds, `duration_us` its `duration_us`. Every other span is timed on the monotonic
@@ -524,14 +525,18 @@ host times its own admission. The front's reserved routes stay out.
   - The thread that answers the request collects its spans (`spindle_telemetry::spans`): the
     host's thread for a command, a reset or a host-side read, the read thread for a view read
     beside it. A thread no request armed pays one thread-local read per sample and allocates
-    nothing.
+    nothing; whether the run traces is a flag on the recorder's handle, read without the ring's
+    lock, and a trace is written before the lock is taken, then inserted under it.
   - The host opens the `command` span around its whole call of the kernel, the interval of the
     `spindle_command_duration_seconds` sample, store time included, and the `binding` span of
     each envelope it delivers in the process, from the flush that sent it to its command having
     run, under the command span that staged it, holding one command span per attempt. The
     counters hand over each store and view sample that landed a histogram sample, the run's
     decider each external answer, each under the innermost span open; a store call with no
-    command open, as a reset's scans, makes none.
+    command open, as a reset's scans, makes none. A store span names the component whose store
+    the sample landed on; for an event's append that is the component whose command emitted it,
+    which need not own the event's domain; the label rule (`problems`' R21) accepts that component beside
+    the owner.
   - Each arming of a thread takes the next value of one process-wide counter. An envelope a
     request left in flight (the host stops settling at the first delivery that fails in it) and
     a later request delivers opens no span there, nor does anything it runs: its parent belongs

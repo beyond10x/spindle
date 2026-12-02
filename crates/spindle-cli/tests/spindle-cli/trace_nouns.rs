@@ -121,11 +121,12 @@ fn external(outcome: &ResolvedOutcome) -> bool {
     )
 }
 
-/// What a span's `name` may name, by `kind`, each with the domain it belongs to, and the domains
-/// each component owns.
+/// What a span's `name` may name, by `kind`, each with the domain it belongs to, the domains
+/// each component owns, and the events the commands each component accepts emit.
 struct Model {
     named: BTreeMap<(&'static str, String), String>,
     components: BTreeMap<String, BTreeSet<String>>,
+    emits: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Model {
@@ -172,7 +173,24 @@ impl Model {
                 (component.name.as_str().to_owned(), owns)
             })
             .collect();
-        Self { named, components }
+        let emits = ir
+            .components()
+            .values()
+            .map(|component| {
+                let events = component
+                    .accepts
+                    .iter()
+                    .flat_map(|accepted| &ir.command(accepted).outcomes)
+                    .flat_map(|outcome| outcome.emits.iter().map(ToString::to_string))
+                    .collect();
+                (component.name.as_str().to_owned(), events)
+            })
+            .collect();
+        Self {
+            named,
+            components,
+            emits,
+        }
     }
 
     /// The domain of what `name` names as `kind` says, where the model declares it.
@@ -514,13 +532,23 @@ pub fn problems(trace: &Trace, ir: &EssIr) -> Vec<String> {
             continue;
         };
         let wrong_domain = domain.as_ref().is_some_and(|domain| domain != declared);
-        let not_owned = owns.is_some_and(|owns| !owns.contains(declared));
+        // An event is appended to the store of the component whose command emitted it, which
+        // need not own the event's domain (`story:request-span-tree`, round 2).
+        let emitted_here = kind == "event"
+            && access.as_deref() == Some("append")
+            && component
+                .as_ref()
+                .and_then(|component| model.emits.get(component))
+                .zip(name.as_ref())
+                .is_some_and(|(emits, name)| emits.contains(name));
+        let not_owned = owns.is_some_and(|owns| !owns.contains(declared)) && !emitted_here;
         if wrong_domain || not_owned {
             say(
                 21,
                 format!(
-                    "span {}: {kind} {name:?} is of {declared}, which its component owns; the \
-                     span says domain {domain:?}, component {component:?}",
+                    "span {}: {kind} {name:?} is of {declared}, which its component owns (or, \
+                     for an event's append, emits); the span says domain {domain:?}, component \
+                     {component:?}",
                     id(span)
                 ),
             );
@@ -763,6 +791,11 @@ fn each_broken_rule_is_named() {
         (
             "S7 in a component not owning it",
             |t| span(t, 6)["component"] = json!("rally-player-east"),
+            &["R21"],
+        ),
+        (
+            "S5's event append in a component neither owning nor emitting it",
+            |t| span(t, 4)["component"] = json!("rally-player-west"),
             &["R21"],
         ),
     ];

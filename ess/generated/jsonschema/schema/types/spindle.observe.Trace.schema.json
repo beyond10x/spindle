@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:22ff506d4c406cfec9a106cca24d607dab2f37c0b6369418b77a9ae9b1a2604e",
+    "contract_digest": "slice-sha256/2:ce02a9dc286bcfe4d4b1a0165178b16cc056c723753a53dab9797a2bfaba3202",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -77,7 +77,7 @@
           "type": "string"
         },
         "component": {
-          "description": "The component the step ran in, which owns that domain; of a binding, the receiving one.",
+          "description": "The component the step ran in, which owns that domain; of a binding, the receiving one; of an event's append, the component whose command emitted it, to whose store it is appended.",
           "type": "string"
         },
         "start_us": {

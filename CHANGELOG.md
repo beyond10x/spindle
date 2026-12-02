@@ -15,9 +15,12 @@ are Spindle's releases.
   scan and write and each view read the counters time, and each external answer under the
   command that asked. A trace keeps at most 256 spans, its root included, and counts the rest in
   `Trace.dropped_spans`; it goes with its request's record. An envelope staged in one request opens
-  no span in a later one. Without the flag the route answers 404, and a thread no request armed
-  collects nothing: one thread-local flag per sample, no lock and no allocation
-  (story:request-span-tree).
+  no span in a later one. A console request, a dead-letter replay among them, is its ingress span
+  alone. An event's append names the component whose command emitted it, which need not own the
+  event's domain; the trace rule R21 accepts that component beside the owner. Without the flag
+  the route answers 404, no request takes the request ring's lock to learn whether it is traced,
+  and a thread no request armed collects nothing: one thread-local flag per sample, no lock and
+  no allocation; with it, a trace is written outside that lock (story:request-span-tree).
 
 ## [0.53.0] - 2026-12-01
 

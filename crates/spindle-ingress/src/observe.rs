@@ -690,9 +690,9 @@ struct Ring {
     /// above keep every label, as the topology reads them.
     series: metrics::SeriesMode,
     /// The trace of each record the ring holds, by its id, where the run traces
-    /// ([`Recorder::tracing`]); `None` where it does not.
+    /// ([`Recorder::tracing`]); empty where it does not.
     #[cfg(feature = "listener")]
-    tracing: Option<traces::Tracing>,
+    traces: BTreeMap<String, Value>,
 }
 
 /// The labels a request is counted by: method, route template, operation, kind, class and status
@@ -745,15 +745,23 @@ pub(crate) struct Traffic {
 
 /// The requests a served run answered: the last of them, at most its capacity, and the totals
 /// per [`Class`] since it started. Clones share one ring.
+///
+/// Where it traces ([`Recorder::tracing`]), the handle itself carries the model the traces are
+/// read with, so whether it traces is read without the ring's lock and a trace is written
+/// outside it; clones made after [`Recorder::tracing`] trace too.
 #[derive(Clone)]
-pub struct Recorder(Arc<Mutex<Ring>>);
+pub struct Recorder {
+    ring: Arc<Mutex<Ring>>,
+    #[cfg(feature = "listener")]
+    model: Option<Arc<traces::Model>>,
+}
 
 impl Recorder {
     /// A recorder keeping the last `capacity` requests, `capacity` held to 1 through
     /// [`REQUESTS_MOST`].
     pub fn new(capacity: usize) -> Self {
         let capacity = capacity.clamp(1, REQUESTS_MOST);
-        Self(Arc::new(Mutex::new(Ring {
+        let ring = Arc::new(Mutex::new(Ring {
             capacity,
             recorded: 0,
             totals: [0; 6],
@@ -773,8 +781,13 @@ impl Recorder {
             routes: Vec::new(),
             series: metrics::SeriesMode::PerCommand,
             #[cfg(feature = "listener")]
-            tracing: None,
-        })))
+            traces: BTreeMap::new(),
+        }));
+        Self {
+            ring,
+            #[cfg(feature = "listener")]
+            model: None,
+        }
     }
 
     /// This recorder keeping, for each request it records, the request's trace, read with the
@@ -782,22 +795,17 @@ impl Recorder {
     /// root, kept as long as the record (`story:request-span-tree`).
     #[cfg(feature = "listener")]
     #[must_use]
-    pub(crate) fn tracing(self, ir: &ess_compiler::EssIr) -> Self {
-        self.ring(|ring| {
-            ring.tracing = Some(traces::Tracing {
-                model: traces::Model::of(ir),
-                traces: BTreeMap::new(),
-            });
-        });
+    pub(crate) fn tracing(mut self, ir: &ess_compiler::EssIr) -> Self {
+        self.model = Some(Arc::new(traces::Model::of(ir)));
         self
     }
 
     /// Whether it keeps each request's trace ([`Recorder::tracing`]): whether a thread answering
-    /// a request collects its spans.
+    /// a request collects its spans. Read from the handle, without the ring's lock.
     pub(crate) fn traces(&self) -> bool {
         #[cfg(feature = "listener")]
         {
-            self.ring(|ring| ring.tracing.is_some())
+            self.model.is_some()
         }
         #[cfg(not(feature = "listener"))]
         {
@@ -810,11 +818,8 @@ impl Recorder {
     pub(crate) fn trace(&self, trace_id: &str) -> Option<Value> {
         #[cfg(feature = "listener")]
         {
-            self.ring(|ring| {
-                ring.tracing
-                    .as_ref()
-                    .and_then(|tracing| tracing.traces.get(trace_id).cloned())
-            })
+            self.model.as_ref()?;
+            self.ring(|ring| ring.traces.get(trace_id).cloned())
         }
         #[cfg(not(feature = "listener"))]
         {
@@ -922,6 +927,24 @@ impl Recorder {
             class.name().to_owned(),
             format!("{}xx", response.status / 100),
         ];
+        // The trace is written before the ring's lock is taken, and only inserted under it.
+        #[cfg(feature = "listener")]
+        let traced = self.model.as_deref().map(|model| {
+            let root = traces::Root {
+                at,
+                head,
+                duration,
+                kind: note.kind,
+                name: note.operation.as_deref().filter(|_| note.domain.is_some()),
+                domain: note.domain.as_deref(),
+                result: match class {
+                    Class::Served => "ok",
+                    Class::Refused | Class::NotGranted | Class::Unrouted => "refused",
+                    Class::NotServed | Class::Failed => "failed",
+                },
+            };
+            traces::trace(model, &root, note.answered.spans.as_ref())
+        });
         self.ring(|ring| {
             *ring.requests.entry(series).or_default() += 1;
             let bucket = DURATION_BOUNDS_US
@@ -938,23 +961,8 @@ impl Recorder {
                 *ring.refusals.entry(refused.series()).or_default() += 1;
             }
             #[cfg(feature = "listener")]
-            let trace_id = ring.tracing.as_mut().map(|tracing| {
-                let root = traces::Root {
-                    at,
-                    head,
-                    duration,
-                    kind: note.kind,
-                    name: note.operation.as_deref().filter(|_| note.domain.is_some()),
-                    domain: note.domain.as_deref(),
-                    result: match class {
-                        Class::Served => "ok",
-                        Class::Refused | Class::NotGranted | Class::Unrouted => "refused",
-                        Class::NotServed | Class::Failed => "failed",
-                    },
-                };
-                let (trace_id, trace) =
-                    traces::trace(&tracing.model, &root, note.answered.spans.as_ref());
-                tracing.traces.insert(trace_id.clone(), trace);
+            let trace_id = traced.map(|(trace_id, trace)| {
+                ring.traces.insert(trace_id.clone(), trace);
                 trace_id
             });
             #[cfg(not(feature = "listener"))]
@@ -987,8 +995,8 @@ impl Recorder {
                 && let Some(dropped) = ring.records.pop_back()
             {
                 #[cfg(feature = "listener")]
-                if let (Some(tracing), Some(trace_id)) = (ring.tracing.as_mut(), dropped.trace_id) {
-                    tracing.traces.remove(&trace_id);
+                if let Some(trace_id) = dropped.trace_id {
+                    ring.traces.remove(&trace_id);
                 }
                 #[cfg(not(feature = "listener"))]
                 let _ = dropped;
@@ -1180,7 +1188,7 @@ impl Recorder {
     }
 
     fn ring<T>(&self, read: impl FnOnce(&mut Ring) -> T) -> T {
-        read(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        read(&mut self.ring.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 
@@ -1196,7 +1204,7 @@ impl fmt::Debug for Recorder {
 /// Two recorders are equal when they share one ring.
 impl PartialEq for Recorder {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.ring, &other.ring)
     }
 }
 
@@ -1734,6 +1742,42 @@ mod tests {
             super::refused(&response.body).as_deref(),
             by,
         )
+    }
+
+    /// With tracing off, whether a request is traced is read without the ring's lock
+    /// (`story:request-span-tree`, D2 A): it answers while another thread holds the lock.
+    #[test]
+    fn whether_it_traces_is_read_without_the_ring_lock() {
+        use std::sync::mpsc;
+        let recorder = Recorder::new(4);
+        let (held, holding) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let holder = {
+            let recorder = recorder.clone();
+            std::thread::spawn(move || {
+                recorder.ring(|_| {
+                    held.send(()).expect("the case waits for the lock");
+                    let _ = released.recv();
+                });
+            })
+        };
+        holding.recv().expect("the holder takes the lock");
+        let (read, reading) = mpsc::channel();
+        let reader = {
+            let recorder = recorder.clone();
+            std::thread::spawn(move || {
+                let _ = read.send(recorder.traces());
+            })
+        };
+        let traces = reading.recv_timeout(Duration::from_secs(1));
+        release.send(()).expect("the holder waits for its release");
+        holder.join().expect("the holder ends");
+        reader.join().expect("the reader ends");
+        assert_eq!(
+            traces,
+            Ok(false),
+            "a recorder that does not trace says so while the ring is locked"
+        );
     }
 
     #[test]

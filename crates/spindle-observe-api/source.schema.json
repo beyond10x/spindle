@@ -1719,7 +1719,7 @@
           "description": "Present exactly at `store`."
         },
         "component": {
-          "description": "The component the step ran in, which owns that domain; of a binding, the receiving one.",
+          "description": "The component the step ran in, which owns that domain; of a binding, the receiving one; of an event's append, the component whose command emitted it, to whose store it is appended.",
           "type": "string"
         },
         "domain": {
@@ -2181,8 +2181,8 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "x-ess-provenance": {
-    "contract_digest": "slice-sha256/2:24c9e2e0715c0846b634004a90249dde60e8ca025dc50b59cd3622fa4f4893a3",
-    "source_digest": "acfa84ec78456f77ac891e517e930151823745c5c6220eb2cf042860b1090e8a",
+    "contract_digest": "slice-sha256/2:81d0b92807cfeed4982a19581094d6779b6f954b679a478dc8365e0e7b40fbe1",
+    "source_digest": "c54ad8016dd0dd1b063fdcc9c4adf7dbbcab39c1526d4379c3ca6f1e9cab0287",
     "specification_version": "v1",
     "system": "spindle"
   }

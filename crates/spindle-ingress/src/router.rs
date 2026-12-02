@@ -396,10 +396,12 @@ impl Pending {
     }
 
     /// Whether the thread that answers the request collects its spans: on a recorder that
-    /// traces, for every request it records, which is every one but the metrics and the topology
-    /// ([`Recorder::traces`]).
+    /// traces, for a command or view route only ([`Recorder::traces`], a flag read without the
+    /// ring's lock). A console request, a reset or a dead-letter replay among them, is its
+    /// ingress span alone, whatever the host runs for it (D5 A); the metrics and the topology are
+    /// not recorded.
     fn traced(&self) -> bool {
-        !matches!(self.asked, Asked::Hosted(_))
+        matches!(self.asked, Asked::Route(_))
             && self.recorder.as_ref().is_some_and(Recorder::traces)
     }
 
