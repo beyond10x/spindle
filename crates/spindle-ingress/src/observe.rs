@@ -690,9 +690,94 @@ struct Ring {
     /// above keep every label, as the topology reads them.
     series: metrics::SeriesMode,
     /// The trace of each record the ring holds, by its id, where the run traces
-    /// ([`Recorder::tracing`]); empty where it does not.
+    /// ([`Recorder::tracing`]); empty where it does not. Shared with the export queue
+    /// ([`Recorder::exporting`]).
     #[cfg(feature = "listener")]
-    traces: BTreeMap<String, Value>,
+    traces: BTreeMap<String, Arc<Value>>,
+}
+
+/// The traces a recorder exported, counted beside its ring so the listener thread counts a trace
+/// it drops without taking the ring's lock ([`Recorder::exporting`]).
+#[cfg(feature = "listener")]
+#[derive(Debug, Default)]
+struct ExportCounts {
+    sent: std::sync::atomic::AtomicU64,
+    failed: std::sync::atomic::AtomicU64,
+    dropped: std::sync::atomic::AtomicU64,
+}
+
+#[cfg(feature = "listener")]
+impl ExportCounts {
+    /// Sent, failed and dropped, in that order.
+    fn read(&self) -> [u64; 3] {
+        use std::sync::atomic::Ordering::Relaxed;
+        [
+            self.sent.load(Relaxed),
+            self.failed.load(Relaxed),
+            self.dropped.load(Relaxed),
+        ]
+    }
+}
+
+/// The sending end of a recorder's export queue ([`Recorder::exporting`]).
+#[cfg(feature = "listener")]
+#[derive(Clone)]
+struct Export {
+    queue: std::sync::mpsc::SyncSender<Arc<Value>>,
+    counts: Arc<ExportCounts>,
+}
+
+/// The receiving end of a recorder's export queue (`story:otlp-trace-export`): each trace the
+/// recorder records, as the trace route answers it, in the order recorded, and the counts of
+/// `spindle_trace_exports_total` the exporter adds what it sent and what failed to.
+#[cfg(feature = "listener")]
+pub struct TraceExports {
+    queue: std::sync::mpsc::Receiver<Arc<Value>>,
+    counts: Arc<ExportCounts>,
+}
+
+#[cfg(feature = "listener")]
+impl TraceExports {
+    /// The traces queued: waits at most `wait` for the first, then takes each other one queued,
+    /// without waiting, up to `most` in all. Empty where none came within `wait`; where every
+    /// recorder holding the queue is gone, empty after waiting `wait`.
+    pub fn batch(&self, most: usize, wait: Duration) -> Vec<Arc<Value>> {
+        use std::sync::mpsc::RecvTimeoutError;
+        let first = match self.queue.recv_timeout(wait) {
+            Ok(first) => first,
+            Err(RecvTimeoutError::Timeout) => return Vec::new(),
+            Err(RecvTimeoutError::Disconnected) => {
+                std::thread::sleep(wait);
+                return Vec::new();
+            }
+        };
+        let mut batch = Vec::with_capacity(most.clamp(1, 64));
+        batch.push(first);
+        while batch.len() < most {
+            match self.queue.try_recv() {
+                Ok(trace) => batch.push(trace),
+                Err(_) => break,
+            }
+        }
+        batch
+    }
+
+    /// Counts `sent` traces the collector took and `failed` ones whose post failed.
+    pub fn counted(&self, sent: u64, failed: u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.counts.sent.fetch_add(sent, Relaxed);
+        self.counts.failed.fetch_add(failed, Relaxed);
+    }
+}
+
+#[cfg(feature = "listener")]
+impl fmt::Debug for TraceExports {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("TraceExports")
+            .field("counts", &self.counts.read())
+            .finish_non_exhaustive()
+    }
 }
 
 /// The labels a request is counted by: method, route template, operation, kind, class and status
@@ -741,6 +826,9 @@ pub(crate) struct Traffic {
     pub(crate) refusals: Vec<([String; 3], u64)>,
     /// What the run's seed counted, where it was given one.
     pub(crate) seed: Option<SeedCounts>,
+    /// The traces exported over OTLP: sent, failed and dropped; all 0 where the run exports none
+    /// ([`Recorder::exporting`]).
+    pub(crate) exports: [u64; 3],
 }
 
 /// The requests a served run answered: the last of them, at most its capacity, and the totals
@@ -749,11 +837,16 @@ pub(crate) struct Traffic {
 /// Where it traces ([`Recorder::tracing`]), the handle itself carries the model the traces are
 /// read with, so whether it traces is read without the ring's lock and a trace is written
 /// outside it; clones made after [`Recorder::tracing`] trace too.
+///
+/// Where it exports ([`Recorder::exporting`]), the handle carries the export queue's sending end
+/// too: each trace it records is handed to the queue after the ring's lock is released.
 #[derive(Clone)]
 pub struct Recorder {
     ring: Arc<Mutex<Ring>>,
     #[cfg(feature = "listener")]
     model: Option<Arc<traces::Model>>,
+    #[cfg(feature = "listener")]
+    export: Option<Export>,
 }
 
 impl Recorder {
@@ -787,7 +880,32 @@ impl Recorder {
             ring,
             #[cfg(feature = "listener")]
             model: None,
+            #[cfg(feature = "listener")]
+            export: None,
         }
+    }
+
+    /// This recorder handing each trace it records to a queue of at most `capacity` traces
+    /// (held to at least 1), and the queue's receiving end (`story:otlp-trace-export`, D5). The
+    /// listener thread never waits on it: a trace that finds the queue full, or no receiver, is
+    /// dropped and counted `dropped` in `spindle_trace_exports_total`. Only a recorder that traces
+    /// ([`Recorder::tracing`]) records a trace to hand over; clones made after this export too.
+    #[cfg(feature = "listener")]
+    #[must_use]
+    pub(crate) fn exporting(mut self, capacity: usize) -> (Self, TraceExports) {
+        let (queue, receiving) = std::sync::mpsc::sync_channel(capacity.max(1));
+        let counts = Arc::new(ExportCounts::default());
+        self.export = Some(Export {
+            queue,
+            counts: Arc::clone(&counts),
+        });
+        (
+            self,
+            TraceExports {
+                queue: receiving,
+                counts,
+            },
+        )
     }
 
     /// This recorder keeping, for each request it records, the request's trace, read with the
@@ -813,9 +931,9 @@ impl Recorder {
         }
     }
 
-    /// The trace `trace_id` names, while its record is in the ring; `None` otherwise, and on a
-    /// recorder that does not trace.
-    pub(crate) fn trace(&self, trace_id: &str) -> Option<Value> {
+    /// The trace `trace_id` names, while its record is in the ring, the value the export queue
+    /// shares; `None` otherwise, and on a recorder that does not trace.
+    pub(crate) fn trace(&self, trace_id: &str) -> Option<Arc<Value>> {
         #[cfg(feature = "listener")]
         {
             self.model.as_ref()?;
@@ -884,7 +1002,9 @@ impl Recorder {
     ///
     /// Where the recorder traces ([`Recorder::tracing`]), the record names its trace, the spans
     /// `note` carries under the record as their root, timed from `head`, the instant the head was
-    /// read on the monotonic clock ([`traces`]).
+    /// read on the monotonic clock ([`traces`]). Where it exports too ([`Recorder::exporting`]),
+    /// the trace is then handed to the export queue without waiting, once the ring's lock is
+    /// released, or dropped and counted where the queue is full.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn record(
         &self,
@@ -943,8 +1063,17 @@ impl Recorder {
                     Class::NotServed | Class::Failed => "failed",
                 },
             };
-            traces::trace(model, &root, note.answered.spans.as_ref())
+            let (trace_id, trace) = traces::trace(model, &root, note.answered.spans.as_ref());
+            (trace_id, Arc::new(trace))
         });
+        // The trace handed to the export queue, where the recorder exports: one more count on
+        // the value the ring keeps.
+        #[cfg(feature = "listener")]
+        let exported = self
+            .export
+            .as_ref()
+            .zip(traced.as_ref())
+            .map(|(export, (_, trace))| (export, Arc::clone(trace)));
         self.ring(|ring| {
             *ring.requests.entry(series).or_default() += 1;
             let bucket = DURATION_BOUNDS_US
@@ -1003,6 +1132,16 @@ impl Recorder {
             }
             ring.records.push_front(record);
         });
+        // After the ring's lock is released, and never waiting: a full queue drops the trace.
+        #[cfg(feature = "listener")]
+        if let Some((export, trace)) = exported
+            && export.queue.try_send(trace).is_err()
+        {
+            export
+                .counts
+                .dropped
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// The request log (`spindle.observe.RequestLog`): the totals since the run started and the
@@ -1109,6 +1248,13 @@ impl Recorder {
 
     /// What it counted since the run started.
     pub(crate) fn traffic(&self) -> Traffic {
+        #[cfg(feature = "listener")]
+        let exports = self
+            .export
+            .as_ref()
+            .map_or([0; 3], |export| export.counts.read());
+        #[cfg(not(feature = "listener"))]
+        let exports = [0; 3];
         self.ring(|ring| Traffic {
             requests: ring
                 .requests
@@ -1138,6 +1284,7 @@ impl Recorder {
                 .map(|(series, count)| (series.clone(), *count))
                 .collect(),
             seed: ring.seed,
+            exports,
         })
     }
 
@@ -1777,6 +1924,43 @@ mod tests {
             traces,
             Ok(false),
             "a recorder that does not trace says so while the ring is locked"
+        );
+    }
+
+    /// story:otlp-trace-export D5: the listener thread hands each trace to the export queue
+    /// without waiting; a trace that finds it full is dropped and counted, and the ring keeps it.
+    #[test]
+    fn a_full_export_queue_drops_and_counts() {
+        let mut recorder = Recorder::new(4);
+        recorder.model = Some(std::sync::Arc::new(super::traces::Model::default()));
+        let (recorder, exports) = recorder.exporting(1);
+        for _ in 0..3 {
+            recorder.record(
+                UNIX_EPOCH,
+                spindle_telemetry::Instant::now(),
+                Duration::from_micros(7),
+                "GET",
+                Target {
+                    path: "/x",
+                    query: "",
+                },
+                &Answer::refusal(404, "no").into(),
+                Note::unrouted(By::Unrouted),
+            );
+        }
+        assert_eq!(recorder.ring(|ring| ring.traces.len()), 3);
+        assert_eq!(
+            recorder.traffic().exports,
+            [0, 0, 2],
+            "sent, failed, dropped"
+        );
+        let queued = exports.batch(64, Duration::ZERO);
+        assert_eq!(queued.len(), 1, "the queue held one trace");
+        exports.counted(1, 0);
+        assert_eq!(
+            recorder.traffic().exports,
+            [1, 0, 2],
+            "sent, failed, dropped"
         );
     }
 

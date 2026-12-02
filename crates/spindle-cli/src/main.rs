@@ -12,6 +12,7 @@ mod front;
 mod lines;
 mod listener_tls;
 mod log;
+mod otlp;
 mod replay;
 mod scaled;
 mod seed;
@@ -1231,6 +1232,28 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
         let tokens = caller_token
             .map(|path| token::Verifier::start(path, &loaded.ir).map(|verifier| (path, verifier)))
             .transpose()?;
+        // The call `[observe] otlp_traces` names is resolved now, before anything listens, and
+        // only where the run traces; otherwise the table is named once and left
+        // (`story:otlp-trace-export`, D2).
+        let otlp = match parsed.otlp_traces() {
+            Some(name) if observe_traces => {
+                let declared = parsed.http.get(name).with_context(|| {
+                    format!(
+                        "in {}: [observe] otlp_traces names `{name}`, which is absent",
+                        environment.display()
+                    )
+                })?;
+                Some(
+                    calls::Call::new(name, declared, &mut None)
+                        .with_context(|| format!("in {}", environment.display()))?,
+                )
+            }
+            Some(_) => {
+                log::warn("[observe] otlp_traces is not exported: run --observe-traces").write();
+                None
+            }
+            None => None,
+        };
         let address = address.unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
         return serve::serve(
             loaded.ir,
@@ -1262,6 +1285,7 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
                 clock,
                 mint_seed,
                 egress,
+                otlp,
                 ticking: ticks::starts_bindings(ticks::Mode::of(
                     false,
                     stdin,

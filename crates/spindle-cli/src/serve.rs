@@ -170,6 +170,10 @@ pub(crate) struct Serving<'a> {
     /// The environment's `[egress]`, checked and its calls resolved: each bound event is posted
     /// to its call beside the run's thread once the host is open ([`crate::egress`]).
     pub egress: Option<crate::egress::Plan>,
+    /// The call `[observe] otlp_traces` names, resolved, where the run traces
+    /// (`observe_traces`): each trace the surface records is exported to it over OTLP from a
+    /// thread of its own once the host is open ([`crate::otlp`]).
+    pub otlp: Option<crate::calls::Call>,
     /// Whether the run starts the periodic bindings it hosts ([`ticks::starts_bindings`]): each
     /// whose host context the settings `host_context_<field>` give in full starts once the host
     /// opens, and fires on the wall clock (`story:periodic-bindings-in-run`).
@@ -537,6 +541,13 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
     } else {
         surface
     };
+    // Where the environment names a call for traces, each trace the surface records is handed to
+    // a queue as long as the ring, which the exporter drains (`story:otlp-trace-export`, D5).
+    let (surface, exports) = match (&serving.otlp, serving.observe) {
+        (Some(_), Some(capacity)) => surface.exporting_traces(capacity),
+        _ => (surface, None),
+    };
+    let system = ir.system().to_string();
     let surface = surface.limited(serving.limits);
     // The seed's state, published by `Seeding` on this thread and answered by the listener at
     // `GET /__spindle/seed` and `GET /__spindle/ready`, with or without `--observe`.
@@ -675,6 +686,11 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
         .egress
         .map(|plan| crate::egress::Egress::start(plan, directory))
         .transpose()?;
+    // Each trace is exported beside this thread, which never waits on it.
+    let exporter = match (serving.otlp, exports) {
+        (Some(call), Some(exports)) => Some(crate::otlp::Exporter::start(call, exports, system)?),
+        _ => None,
+    };
     if serving.drop_retries {
         for binding in &retried {
             log::info(format!(
@@ -938,7 +954,8 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
     // 1. the listener writes every answer handed back and answers each request still queued
     //    `503`, readiness reading `503` meanwhile;
     // 2. the egress halts: each lane leaves after its post under way, at most the call's
-    //    `timeout_ms`, or gives up its read of the feed at once;
+    //    `timeout_ms`, or gives up its read of the feed at once; so does the trace exporter, the
+    //    traces still queued not sent;
     // 3. the cursors the lanes handed back are saved in the components' stores;
     // 4. the host closes its stores;
     // 5. the leases are released, each release waiting at most 1 s, so a standby takes over only
@@ -946,6 +963,7 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
     stopping.store(true, Ordering::SeqCst);
     listener.close(CLOSE_GRACE);
     drop(egress);
+    drop(exporter);
     drop(host);
     drop(kept);
     Ok(code)

@@ -318,6 +318,11 @@ impl Call {
         })
     }
 
+    /// The name of the `[http.<name>]` table it was resolved from.
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
     /// The longest pause between two posts of one event to this call, as `[egress]` retries it.
     pub(crate) fn backoff_cap(&self) -> Duration {
         self.backoff_cap

@@ -1,0 +1,591 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "rally-table"
+            }
+          },
+          {
+            "key": "service.namespace",
+            "value": {
+              "stringValue": "rally"
+            }
+          },
+          {
+            "key": "telemetry.sdk.name",
+            "value": {
+              "stringValue": "b10x-spindle"
+            }
+          },
+          {
+            "key": "telemetry.sdk.version",
+            "value": {
+              "stringValue": "0.0.0"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "b10x-spindle",
+            "version": "0.0.0"
+          },
+          "spans": [
+            {
+              "attributes": [
+                {
+                  "key": "spindle.level",
+                  "value": {
+                    "stringValue": "ingress"
+                  }
+                },
+                {
+                  "key": "spindle.kind",
+                  "value": {
+                    "stringValue": "command"
+                  }
+                },
+                {
+                  "key": "spindle.name",
+                  "value": {
+                    "stringValue": "rally.table.OpenMatch"
+                  }
+                },
+                {
+                  "key": "spindle.domain",
+                  "value": {
+                    "stringValue": "rally.table"
+                  }
+                },
+                {
+                  "key": "spindle.component",
+                  "value": {
+                    "stringValue": "rally-table"
+                  }
+                },
+                {
+                  "key": "spindle.result",
+                  "value": {
+                    "stringValue": "ok"
+                  }
+                }
+              ],
+              "endTimeUnixNano": "1764547200001500000",
+              "kind": 2,
+              "name": "ingress rally.table.OpenMatch",
+              "spanId": "a000000000000001",
+              "startTimeUnixNano": "1764547200000000000",
+              "status": {
+                "code": 0
+              },
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
+            },
+            {
+              "attributes": [
+                {
+                  "key": "spindle.level",
+                  "value": {
+                    "stringValue": "command"
+                  }
+                },
+                {
+                  "key": "spindle.kind",
+                  "value": {
+                    "stringValue": "command"
+                  }
+                },
+                {
+                  "key": "spindle.name",
+                  "value": {
+                    "stringValue": "rally.table.OpenMatch"
+                  }
+                },
+                {
+                  "key": "spindle.domain",
+                  "value": {
+                    "stringValue": "rally.table"
+                  }
+                },
+                {
+                  "key": "spindle.component",
+                  "value": {
+                    "stringValue": "rally-table"
+                  }
+                },
+                {
+                  "key": "spindle.result",
+                  "value": {
+                    "stringValue": "ok"
+                  }
+                }
+              ],
+              "endTimeUnixNano": "1764547200000440000",
+              "kind": 1,
+              "name": "command rally.table.OpenMatch",
+              "parentSpanId": "a000000000000001",
+              "spanId": "a000000000000002",
+              "startTimeUnixNano": "1764547200000040000",
+              "status": {
+                "code": 0
+              },
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
+            },
+            {
+              "attributes": [
+                {
+                  "key": "spindle.level",
+                  "value": {
+                    "stringValue": "store"
+                  }
+                },
+                {
+                  "key": "spindle.kind",
+                  "value": {
+                    "stringValue": "entity"
+                  }
+                },
+                {
+                  "key": "spindle.name",
+                  "value": {
+                    "stringValue": "rally.table.Match"
+                  }
+                },
+                {
+                  "key": "spindle.domain",
+                  "value": {
+                    "stringValue": "rally.table"
+                  }
+                },
+                {
+                  "key": "spindle.component",
+                  "value": {
+                    "stringValue": "rally-table"
+                  }
+                },
+                {
+                  "key": "spindle.access",
+                  "value": {
+                    "stringValue": "read"
+                  }
+                },
+                {
+                  "key": "spindle.result",
+                  "value": {
+                    "stringValue": "ok"
+                  }
+                }
+              ],
+              "endTimeUnixNano": "1764547200000090000",
+              "kind": 1,
+              "name": "store read rally.table.Match",
+              "parentSpanId": "a000000000000002",
+              "spanId": "a000000000000003",
+              "startTimeUnixNano": "1764547200000060000",
+              "status": {
+                "code": 0
+              },
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
+            },
+            {
+              "attributes": [
+                {
+                  "key": "spindle.level",
+                  "value": {
+                    "stringValue": "store"
+                  }
+                },
+                {
+                  "key": "spindle.kind",
+                  "value": {
+                    "stringValue": "entity"
+                  }
+                },
+                {
+                  "key": "spindle.name",
+                  "value": {
+                    "stringValue": "rally.table.Match"
+                  }
+                },
+                {
+                  "key": "spindle.domain",
+                  "value": {
+                    "stringValue": "rally.table"
+                  }
+                },
+                {
+                  "key": "spindle.component",
+                  "value": {
+                    "stringValue": "rally-table"
+                  }
+                },
+                {
+                  "key": "spindle.access",
+                  "value": {
+                    "stringValue": "append"
+                  }
+                },
+                {
+                  "key": "spindle.result",
+                  "value": {
+                    "stringValue": "ok"
+                  }
+                }
+              ],
+              "endTimeUnixNano": "1764547200000280000",
+              "kind": 1,
+              "name": "store append rally.table.Match",
+              "parentSpanId": "a000000000000002",
+              "spanId": "a000000000000004",
+              "startTimeUnixNano": "1764547200000200000",
+              "status": {
+                "code": 0
+              },
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
+            },
+            {
+              "attributes": [
+                {
+                  "key": "spindle.level",
+                  "value": {
+                    "stringValue": "store"
+                  }
+                },
+                {
+                  "key": "spindle.kind",
+                  "value": {
+                    "stringValue": "event"
+                  }
+                },
+                {
+                  "key": "spindle.name",
+                  "value": {
+                    "stringValue": "rally.table.BallMoved"
+                  }
+                },
+                {
+                  "key": "spindle.domain",
+                  "value": {
+                    "stringValue": "rally.table"
+                  }
+                },
+                {
+                  "key": "spindle.component",
+                  "value": {
+                    "stringValue": "rally-table"
+                  }
+                },
+                {
+                  "key": "spindle.access",
+                  "value": {
+                    "stringValue": "append"
+                  }
+                },
+                {
+                  "key": "spindle.result",
+                  "value": {
+                    "stringValue": "ok"
+                  }
+                }
+              ],
+              "endTimeUnixNano": "1764547200000280000",
+              "kind": 1,
+              "name": "store append rally.table.BallMoved",
+              "parentSpanId": "a000000000000002",
+              "spanId": "a000000000000005",
+              "startTimeUnixNano": "1764547200000200000",
+              "status": {
+                "code": 0
+              },
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "rally-player-west"
+            }
+          },
+          {
+            "key": "service.namespace",
+            "value": {
+              "stringValue": "rally"
+            }
+          },
+          {
+            "key": "telemetry.sdk.name",
+            "value": {
+              "stringValue": "b10x-spindle"
+            }
+          },
+          {
+            "key": "telemetry.sdk.version",
+            "value": {
+              "stringValue": "0.0.0"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "b10x-spindle",
+            "version": "0.0.0"
+          },
+          "spans": [
+            {
+              "attributes": [
+                {
+                  "key": "spindle.level",
+                  "value": {
+                    "stringValue": "binding"
+                  }
+                },
+                {
+                  "key": "spindle.kind",
+                  "value": {
+                    "stringValue": "binding"
+                  }
+                },
+                {
+                  "key": "spindle.name",
+                  "value": {
+                    "stringValue": "west-watches"
+                  }
+                },
+                {
+                  "key": "spindle.domain",
+                  "value": {
+                    "stringValue": "rally.west"
+                  }
+                },
+                {
+                  "key": "spindle.component",
+                  "value": {
+                    "stringValue": "rally-player-west"
+                  }
+                },
+                {
+                  "key": "spindle.result",
+                  "value": {
+                    "stringValue": "ok"
+                  }
+                }
+              ],
+              "endTimeUnixNano": "1764547200000750000",
+              "kind": 5,
+              "name": "binding west-watches",
+              "parentSpanId": "a000000000000002",
+              "spanId": "a000000000000006",
+              "startTimeUnixNano": "1764547200000450000",
+              "status": {
+                "code": 0
+              },
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
+            },
+            {
+              "attributes": [
+                {
+                  "key": "spindle.level",
+                  "value": {
+                    "stringValue": "command"
+                  }
+                },
+                {
+                  "key": "spindle.kind",
+                  "value": {
+                    "stringValue": "command"
+                  }
+                },
+                {
+                  "key": "spindle.name",
+                  "value": {
+                    "stringValue": "rally.west.ObserveBall"
+                  }
+                },
+                {
+                  "key": "spindle.domain",
+                  "value": {
+                    "stringValue": "rally.west"
+                  }
+                },
+                {
+                  "key": "spindle.component",
+                  "value": {
+                    "stringValue": "rally-player-west"
+                  }
+                },
+                {
+                  "key": "spindle.result",
+                  "value": {
+                    "stringValue": "ok"
+                  }
+                }
+              ],
+              "endTimeUnixNano": "1764547200000720000",
+              "kind": 1,
+              "name": "command rally.west.ObserveBall",
+              "parentSpanId": "a000000000000006",
+              "spanId": "a000000000000007",
+              "startTimeUnixNano": "1764547200000470000",
+              "status": {
+                "code": 0
+              },
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "rally-player-east"
+            }
+          },
+          {
+            "key": "service.namespace",
+            "value": {
+              "stringValue": "rally"
+            }
+          },
+          {
+            "key": "telemetry.sdk.name",
+            "value": {
+              "stringValue": "b10x-spindle"
+            }
+          },
+          {
+            "key": "telemetry.sdk.version",
+            "value": {
+              "stringValue": "0.0.0"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": {
+            "name": "b10x-spindle",
+            "version": "0.0.0"
+          },
+          "spans": [
+            {
+              "attributes": [
+                {
+                  "key": "spindle.level",
+                  "value": {
+                    "stringValue": "binding"
+                  }
+                },
+                {
+                  "key": "spindle.kind",
+                  "value": {
+                    "stringValue": "binding"
+                  }
+                },
+                {
+                  "key": "spindle.name",
+                  "value": {
+                    "stringValue": "east-watches"
+                  }
+                },
+                {
+                  "key": "spindle.domain",
+                  "value": {
+                    "stringValue": "rally.east"
+                  }
+                },
+                {
+                  "key": "spindle.component",
+                  "value": {
+                    "stringValue": "rally-player-east"
+                  }
+                },
+                {
+                  "key": "spindle.result",
+                  "value": {
+                    "stringValue": "ok"
+                  }
+                }
+              ],
+              "endTimeUnixNano": "1764547200001100000",
+              "kind": 5,
+              "name": "binding east-watches",
+              "parentSpanId": "a000000000000002",
+              "spanId": "a000000000000008",
+              "startTimeUnixNano": "1764547200000800000",
+              "status": {
+                "code": 0
+              },
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
+            },
+            {
+              "attributes": [
+                {
+                  "key": "spindle.level",
+                  "value": {
+                    "stringValue": "command"
+                  }
+                },
+                {
+                  "key": "spindle.kind",
+                  "value": {
+                    "stringValue": "command"
+                  }
+                },
+                {
+                  "key": "spindle.name",
+                  "value": {
+                    "stringValue": "rally.east.ObserveBall"
+                  }
+                },
+                {
+                  "key": "spindle.domain",
+                  "value": {
+                    "stringValue": "rally.east"
+                  }
+                },
+                {
+                  "key": "spindle.component",
+                  "value": {
+                    "stringValue": "rally-player-east"
+                  }
+                },
+                {
+                  "key": "spindle.result",
+                  "value": {
+                    "stringValue": "ok"
+                  }
+                }
+              ],
+              "endTimeUnixNano": "1764547200001070000",
+              "kind": 1,
+              "name": "command rally.east.ObserveBall",
+              "parentSpanId": "a000000000000008",
+              "spanId": "a000000000000009",
+              "startTimeUnixNano": "1764547200000820000",
+              "status": {
+                "code": 0
+              },
+              "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

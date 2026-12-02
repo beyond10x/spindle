@@ -78,7 +78,7 @@ pub(crate) struct Family {
 
 /// Every family the metrics expose, in the order `ess/fixtures/observe/metrics/families.json`
 /// lists them; a unit test holds the two equal.
-pub(crate) const FAMILIES: [Family; 32] = [
+pub(crate) const FAMILIES: [Family; 33] = [
     Family {
         name: "spindle_http_requests_total",
         kind: "counter",
@@ -400,6 +400,17 @@ pub(crate) const FAMILIES: [Family; 32] = [
                   route, operation, command, outcome, event, binding, entity, domain and name, \
                   and each refusal that names a declared outcome, written empty and the series \
                   that then share their labels summed.",
+    },
+    Family {
+        name: "spindle_trace_exports_total",
+        kind: "counter",
+        level: "ingress",
+        unit: "none",
+        labels: &["exported"],
+        summary: "Traces a run given --observe-traces exported over OTLP to the call its \
+                  environment's [observe] otlp_traces names, by what became of each: sent, the \
+                  call answered 2xx; failed, its post failed or was answered any other status, \
+                  and it was dropped; dropped, the export queue was full when it was recorded.",
     },
 ];
 
@@ -893,6 +904,7 @@ pub(crate) fn exposition(recorder: &Recorder, host: &Reader, rows: Vec<(String, 
         answers,
         refusals,
         seed,
+        exports,
     } = recorder.traffic();
     for (labels, count) in requests {
         samples.add("spindle_http_requests_total", &labels, Value::Number(count));
@@ -996,6 +1008,15 @@ pub(crate) fn exposition(recorder: &Recorder, host: &Reader, rows: Vec<(String, 
         &[mode.name()],
         Value::Number(1),
     );
+    for (exported, count) in ["sent", "failed", "dropped"].into_iter().zip(exports) {
+        if count > 0 {
+            samples.add(
+                "spindle_trace_exports_total",
+                &[exported],
+                Value::Number(count),
+            );
+        }
+    }
     samples.text()
 }
 
@@ -1384,13 +1405,14 @@ mod tests {
     }
 
     /// story:binding-external-timer-durations D4, D5, D6: the families answer lists the three
-    /// duration histograms at their levels, labelled with the vocabulary; 32 families with the
-    /// four queue gauges of story:queue-families (D6).
+    /// duration histograms at their levels, labelled with the vocabulary; 33 families with the
+    /// four queue gauges of story:queue-families (D6) and the trace exports of
+    /// story:otlp-trace-export (D6).
     #[test]
     fn the_binding_external_and_timer_durations_are_listed() {
         let answer = families();
         let listed = answer["families"].as_array().expect("a list");
-        assert_eq!(listed.len(), 32);
+        assert_eq!(listed.len(), 33);
         for (name, level, labels) in [
             (
                 "spindle_binding_delivery_duration_seconds",
@@ -1461,7 +1483,7 @@ mod tests {
 
     /// The labels an aggregated scrape keeps, each with what its values are: a new label of a
     /// family is one of these or of [`SPECIFIED_LABELS`](super::SPECIFIED_LABELS).
-    const KEPT_LABELS: [&str; 14] = [
+    const KEPT_LABELS: [&str; 15] = [
         // The nine methods RFC 9110 registers and `other`.
         "method",
         // `command`, `view` or `console` of a request, empty unrouted; `command`, `entity` or
@@ -1492,6 +1514,8 @@ mod tests {
         "mode",
         // answered, refused (story:view-read-families).
         "result",
+        // sent, failed, dropped (story:otlp-trace-export).
+        "exported",
     ];
 
     /// story:metrics-series-bounded: in the aggregated mode every label whose value comes from

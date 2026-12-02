@@ -227,6 +227,29 @@ These are refused:
 - an event of a component whose state is kept in `memory`, before `run` listens (exit 3)
 - an `[egress]` in a `run` that reads stdin
 
+## Traces exported over OTLP
+
+The `[observe]` table names, as `otlp_traces`, an `[http.<name>]` call of the same document. A
+served `run --observe --observe-traces` exports each trace it records to that call over OTLP/HTTP
+with JSON ([exporting traces](/docs/concepts/observe#exporting-traces-over-otlp)). The call's
+method must be `POST`; its `url`, `timeout_ms`, `backoff_cap_ms`, `secret_env` and `ca_file` work
+as for an external cause, the secret sent as a bearer token.
+
+```toml
+[observe]
+otlp_traces = "collector"
+
+[http.collector]
+method = "POST"
+url = "http://127.0.0.1:4318/v1/traces"
+timeout_ms = 2000
+```
+
+These are refused when the document is read: an `otlp_traces` naming a call the document does not
+declare, one whose method is not `POST`, and any other key in `[observe]`. A run without
+`--observe-traces` prints one line and exports nothing; `run --component`, `--front`, `--stdin`
+and `--scenario` ignore the table.
+
 ## A seed submitted at start
 
 A served run can submit a list of commands every time it starts, such as the built-in roles of an

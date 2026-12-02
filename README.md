@@ -193,6 +193,9 @@ answer. Under it are the command the request ran, each store read and append, vi
 external cause, and each event binding the run delivered in this process, with one command span
 per attempt. A trace keeps its first 256 spans and counts the rest in `dropped_spans`. Without the
 flag no record carries `trace_id` and the route answers `404`; `run --component` refuses it.
+Where the environment's `[observe] otlp_traces` names an `[http.<name>]` call, each trace is also
+exported to it over OTLP/HTTP with JSON, from a thread of its own that never holds a request, and
+counted in `spindle_trace_exports_total`.
 
 `GET /__spindle/ui` answers a panel of them: one HTML page with its script and style inline. Any
 page may frame it, and it reads `./requests` and `./topology` beside itself. It draws the topology

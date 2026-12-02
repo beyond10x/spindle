@@ -117,6 +117,7 @@ mod observe_panel;
 #[path = "../../../spindle-conformance/tests/support/once.rs"]
 #[allow(dead_code)]
 mod once_per_run;
+mod otlp_export;
 mod outcome_bodies;
 mod outcome_scoped_refusal;
 mod periodic_bindings;

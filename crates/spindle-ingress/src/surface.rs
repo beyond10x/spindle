@@ -1849,6 +1849,25 @@ impl Surface {
         self
     }
 
+    /// This surface, where it is [`Surface::tracing`], handing each trace it records to a queue
+    /// of at most `capacity` traces, and the queue's receiving end, which an exporter drains
+    /// (`story:otlp-trace-export`): the listener thread never waits on the queue, and a trace
+    /// that finds it full is dropped and counted in `spindle_trace_exports_total`. A surface that
+    /// does not trace is returned as it is, with no queue.
+    #[cfg(feature = "listener")]
+    #[must_use]
+    pub fn exporting_traces(mut self, capacity: usize) -> (Self, Option<crate::TraceExports>) {
+        if !self.recorder.as_ref().is_some_and(Recorder::traces) {
+            return (self, None);
+        }
+        let Some(recorder) = self.recorder.take() else {
+            return (self, None);
+        };
+        let (recorder, exports) = recorder.exporting(capacity);
+        self.recorder = Some(recorder);
+        (self, Some(exports))
+    }
+
     /// The recorder, where the surface was made [`Surface::observing`]; `None` otherwise.
     pub fn recorder(&self) -> Option<&Recorder> {
         self.recorder.as_ref()
