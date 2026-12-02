@@ -27,7 +27,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 use spindle_ingress::TraceExports;
 
 use crate::calls::Call;
@@ -60,43 +60,56 @@ const ATTRIBUTES: [&str; 8] = [
 /// The `ExportTraceServiceRequest` of `traces`, each a `spindle-trace/1` as the trace route
 /// answers it, of the system `system`, written by Spindle `version`: one resource per component,
 /// in the order first seen, each holding its spans in trace order, then span order.
-pub(crate) fn request(traces: &[&Value], system: &str, version: &str) -> Value {
-    let mut resources: Vec<(String, Vec<Value>)> = Vec::new();
+///
+/// Written as compact JSON straight into one string, each object's keys in byte order: the text
+/// `serde_json` writes for the same value, without building the value first.
+pub(crate) fn request(traces: &[&Value], system: &str, version: &str) -> String {
+    // Each service, in the order first seen, with its spans written and joined by commas.
+    let mut resources: Vec<(&str, String)> = Vec::new();
     for trace in traces {
         let trace_id = trace["trace_id"].as_str().unwrap_or_default();
         let spans = trace["spans"].as_array().map_or(&[][..], Vec::as_slice);
         let dropped = trace["dropped_spans"].as_u64();
         let first = dropped.and(first_span(spans));
         for span in spans {
-            let service = span["component"].as_str().unwrap_or(system);
-            let cut = dropped.filter(|_| first.is_some() && span["span_id"].as_str() == first);
-            let mapped = mapped(trace_id, span, cut);
-            match resources.iter_mut().find(|(named, _)| named == service) {
-                Some((_, held)) => held.push(mapped),
-                None => resources.push((service.to_owned(), vec![mapped])),
-            }
+            let service = text_of(span, "component").unwrap_or(system);
+            let cut = dropped.filter(|_| first.is_some() && text_of(span, "span_id") == first);
+            let index = match resources.iter().position(|(named, _)| *named == service) {
+                Some(index) => {
+                    resources[index].1.push(',');
+                    index
+                }
+                None => {
+                    resources.push((service, String::new()));
+                    resources.len() - 1
+                }
+            };
+            mapped(&mut resources[index].1, trace_id, span, cut);
         }
     }
-    let resources: Vec<Value> = resources
-        .into_iter()
-        .map(|(service, spans)| {
-            json!({
-                "resource": {
-                    "attributes": [
-                        string("service.name", &service),
-                        string("service.namespace", system),
-                        string("telemetry.sdk.name", SCOPE),
-                        string("telemetry.sdk.version", version),
-                    ],
-                },
-                "scopeSpans": [{
-                    "scope": {"name": SCOPE, "version": version},
-                    "spans": spans,
-                }],
-            })
-        })
-        .collect();
-    json!({ "resourceSpans": resources })
+    let mut out = String::from("{\"resourceSpans\":[");
+    for (index, (service, spans)) in resources.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        put(&mut out, "{\"resource\":{\"attributes\":[");
+        string(&mut out, "service.name", service);
+        out.push(',');
+        string(&mut out, "service.namespace", system);
+        out.push(',');
+        string(&mut out, "telemetry.sdk.name", SCOPE);
+        out.push(',');
+        string(&mut out, "telemetry.sdk.version", version);
+        put(&mut out, "]},\"scopeSpans\":[{\"scope\":{\"name\":");
+        text(&mut out, SCOPE);
+        put(&mut out, ",\"version\":");
+        text(&mut out, version);
+        put(&mut out, "},\"spans\":[");
+        put(&mut out, spans);
+        put(&mut out, "]}]}");
+    }
+    put(&mut out, "]}");
+    out
 }
 
 /// The id of the first span of `spans` whose parent is not among them: the ingress span of a
@@ -104,7 +117,7 @@ pub(crate) fn request(traces: &[&Value], system: &str, version: &str) -> Value {
 fn first_span(spans: &[Value]) -> Option<&str> {
     let ids: Vec<&str> = spans
         .iter()
-        .filter_map(|span| span["span_id"].as_str())
+        .filter_map(|span| text_of(span, "span_id"))
         .collect();
     spans
         .iter()
@@ -113,67 +126,143 @@ fn first_span(spans: &[Value]) -> Option<&str> {
                 .as_str()
                 .is_none_or(|parent| !ids.contains(&parent))
         })
-        .and_then(|span| span["span_id"].as_str())
+        .and_then(|span| text_of(span, "span_id"))
 }
 
-/// One span of the trace `trace_id` as OTLP writes it, `dropped` the trace's `dropped_spans`
-/// where this is its first span.
-fn mapped(trace_id: &str, span: &Value, dropped: Option<u64>) -> Value {
-    let word = |field: &str| span[field].as_str();
+/// One span of the trace `trace_id` as OTLP writes it, written to `out`, `dropped` the trace's
+/// `dropped_spans` where this is its first span.
+fn mapped(out: &mut String, trace_id: &str, span: &Value, dropped: Option<u64>) {
+    let word = |field: &str| text_of(span, field);
     let level = word("level").unwrap_or_default();
-    let mut name = vec![level];
-    if level == "store" {
-        name.extend(word("access"));
-    }
-    name.extend(word("name").or_else(|| word("kind")));
     // OTLP's span kinds: 1 internal, 2 server, 3 client, 5 consumer.
     let kind = match level {
-        "ingress" => 2,
-        "binding" => 5,
-        "external" if word("source") == Some("call") => 3,
-        _ => 1,
+        "ingress" => "2",
+        "binding" => "5",
+        "external" if word("source") == Some("call") => "3",
+        _ => "1",
     };
     let start = span["start_us"].as_u64().unwrap_or_default();
     let end = start.saturating_add(span["duration_us"].as_u64().unwrap_or_default());
-    let mut attributes: Vec<Value> = ATTRIBUTES
-        .iter()
-        .filter_map(|field| word(field).map(|value| string(&format!("spindle.{field}"), value)))
-        .collect();
+    put(out, "{\"attributes\":[");
+    let mut first = true;
+    for field in ATTRIBUTES {
+        let Some(value) = word(field) else {
+            continue;
+        };
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        put(out, "{\"key\":\"spindle.");
+        put(out, field);
+        put(out, "\",\"value\":{\"stringValue\":");
+        text(out, value);
+        put(out, "}}");
+    }
     if let Some(dropped) = dropped {
-        attributes.push(json!({
-            "key": "spindle.dropped_spans",
-            "value": {"intValue": dropped.to_string()},
-        }));
+        if !first {
+            out.push(',');
+        }
+        put(
+            out,
+            "{\"key\":\"spindle.dropped_spans\",\"value\":{\"intValue\":\"",
+        );
+        put(out, &dropped.to_string());
+        put(out, "\"}}");
     }
-    let mut mapped = Map::new();
-    mapped.insert("traceId".to_owned(), json!(trace_id));
-    mapped.insert("spanId".to_owned(), span["span_id"].clone());
+    put(out, "],\"endTimeUnixNano\":\"");
+    put(out, &end.saturating_mul(1000).to_string());
+    put(out, "\",\"kind\":");
+    put(out, kind);
+    put(out, ",\"name\":\"");
+    escaped(out, level);
+    if level == "store"
+        && let Some(access) = word("access")
+    {
+        out.push(' ');
+        escaped(out, access);
+    }
+    if let Some(name) = word("name").or_else(|| word("kind")) {
+        out.push(' ');
+        escaped(out, name);
+    }
+    out.push('"');
     if let Some(parent) = word("parent_span_id") {
-        mapped.insert("parentSpanId".to_owned(), json!(parent));
+        put(out, ",\"parentSpanId\":");
+        text(out, parent);
     }
-    mapped.insert("name".to_owned(), json!(name.join(" ")));
-    mapped.insert("kind".to_owned(), json!(kind));
-    mapped.insert(
-        "startTimeUnixNano".to_owned(),
-        json!(start.saturating_mul(1000).to_string()),
-    );
-    mapped.insert(
-        "endTimeUnixNano".to_owned(),
-        json!(end.saturating_mul(1000).to_string()),
-    );
-    mapped.insert("attributes".to_owned(), Value::Array(attributes));
-    let code = if word("result") == Some("failed") {
-        2
+    put(out, ",\"spanId\":");
+    put(out, &span["span_id"].to_string());
+    put(out, ",\"startTimeUnixNano\":\"");
+    put(out, &start.saturating_mul(1000).to_string());
+    put(out, "\",\"status\":{\"code\":");
+    out.push(if word("result") == Some("failed") {
+        '2'
     } else {
-        0
-    };
-    mapped.insert("status".to_owned(), json!({ "code": code }));
-    Value::Object(mapped)
+        '0'
+    });
+    put(out, "},\"traceId\":");
+    text(out, trace_id);
+    out.push('}');
 }
 
-/// A string attribute.
-fn string(key: &str, value: &str) -> Value {
-    json!({"key": key, "value": {"stringValue": value}})
+/// A string attribute, written to `out`.
+fn string(out: &mut String, key: &str, value: &str) {
+    put(out, "{\"key\":");
+    text(out, key);
+    put(out, ",\"value\":{\"stringValue\":");
+    text(out, value);
+    put(out, "}}");
+}
+
+/// `value` as a JSON string, written to `out`.
+fn text(out: &mut String, value: &str) {
+    out.push('"');
+    escaped(out, value);
+    out.push('"');
+}
+
+/// `value` escaped as `serde_json` escapes the inside of a string: `"`, `\` and each control
+/// character, the five with a short form in it and the others as `\u00xx`.
+fn escaped(out: &mut String, value: &str) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    // Each byte escaped is ASCII, so every cut falls between two characters.
+    let mut start = 0;
+    for (at, byte) in value.bytes().enumerate() {
+        let short = match byte {
+            b'"' => "\\\"",
+            b'\\' => "\\\\",
+            0x08 => "\\b",
+            0x0c => "\\f",
+            b'\n' => "\\n",
+            b'\r' => "\\r",
+            b'\t' => "\\t",
+            0x00..=0x1f => "",
+            _ => continue,
+        };
+        put(out, &value[start..at]);
+        start = at + 1;
+        if short.is_empty() {
+            put(out, "\\u00");
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 0xf)]));
+        } else {
+            put(out, short);
+        }
+    }
+    put(out, &value[start..]);
+}
+
+/// `text` appended to `out`: one call where each append would otherwise be inlined.
+#[inline(never)]
+fn put(out: &mut String, text: &str) {
+    out.push_str(text);
+}
+
+/// The string `span` holds at `field`, if it holds one there.
+#[inline(never)]
+fn text_of<'a>(span: &'a Value, field: &str) -> Option<&'a str> {
+    span.get(field)?.as_str()
 }
 
 /// `reason`, as [`Call::post`] gives it, without the address it connected to: the call is named
@@ -276,7 +365,7 @@ fn export(call: &Call, exports: &TraceExports, system: &str, stop: &AtomicBool) 
             continue;
         }
         let traces: Vec<&Value> = batch.iter().map(AsRef::as_ref).collect();
-        let body = request(&traces, system, env!("CARGO_PKG_VERSION")).to_string();
+        let body = request(&traces, system, env!("CARGO_PKG_VERSION"));
         let count = u64::try_from(batch.len()).unwrap_or(u64::MAX);
         match call.post(&runtime, body) {
             Ok(()) => {
@@ -353,8 +442,16 @@ mod tests {
         format!("a00000000000000{index}")
     }
 
+    /// The request of `traces`, parsed; its text is the one `serde_json` writes for that value.
     fn mapped(traces: &[&Value]) -> Value {
-        request(traces, "rally", "0.0.0")
+        let written = request(traces, "rally", "0.0.0");
+        let parsed: Value = serde_json::from_str(&written).expect("the request is JSON");
+        assert_eq!(
+            written,
+            parsed.to_string(),
+            "written as serde_json writes it"
+        );
+        parsed
     }
 
     fn keys(value: &Value) -> Vec<&str> {
@@ -644,6 +741,20 @@ mod tests {
             }
         }
         assert_eq!(listed, expected);
+    }
+
+    #[test]
+    fn a_string_is_escaped_as_serde_json_escapes_it() {
+        let awkward = "a \"quoted\" \\ name\u{8}\u{c}\n\r\t\u{1}\u{1f}\u{7f} é ✓ /";
+        let trace = changed(&s(7), |span| {
+            span.insert("name".to_owned(), json!(awkward));
+            span.insert("component".to_owned(), json!(awkward));
+        });
+        let mapped = span(&mapped(&[&trace]), &s(7));
+        assert_eq!(
+            attribute(&mapped["attributes"], "spindle.name"),
+            Some(&json!({"stringValue": awkward}))
+        );
     }
 
     #[test]

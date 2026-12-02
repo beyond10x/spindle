@@ -740,11 +740,44 @@ impl ExportCounts {
     }
 }
 
+/// A recorder's export queue ([`Recorder::exporting`]): at most `capacity` traces, in the order
+/// recorded, and whether its receiving end is gone. A lock and a condition variable rather than a
+/// channel of the standard library, whose three generic flavours cost the binary several times
+/// the code of this one.
+#[cfg(feature = "listener")]
+struct ExportQueue {
+    /// The traces queued, and `true` once the receiving end is gone.
+    held: Mutex<(VecDeque<Arc<Value>>, bool)>,
+    /// Signalled when a trace is queued.
+    queued: std::sync::Condvar,
+    capacity: usize,
+}
+
+#[cfg(feature = "listener")]
+impl ExportQueue {
+    fn held(&self) -> std::sync::MutexGuard<'_, (VecDeque<Arc<Value>>, bool)> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Queues `trace` without waiting; `false` where the queue is full or its receiver is gone.
+    fn offer(&self, trace: Arc<Value>) -> bool {
+        let mut held = self.held();
+        let (traces, closed) = &mut *held;
+        if *closed || traces.len() >= self.capacity {
+            return false;
+        }
+        traces.push_back(trace);
+        drop(held);
+        self.queued.notify_one();
+        true
+    }
+}
+
 /// The sending end of a recorder's export queue ([`Recorder::exporting`]).
 #[cfg(feature = "listener")]
 #[derive(Clone)]
 struct Export {
-    queue: std::sync::mpsc::SyncSender<Arc<Value>>,
+    queue: Arc<ExportQueue>,
     counts: Arc<ExportCounts>,
 }
 
@@ -753,7 +786,7 @@ struct Export {
 /// `spindle_trace_exports_total` the exporter adds what it sent and what failed to.
 #[cfg(feature = "listener")]
 pub struct TraceExports {
-    queue: std::sync::mpsc::Receiver<Arc<Value>>,
+    queue: Arc<ExportQueue>,
     counts: Arc<ExportCounts>,
 }
 
@@ -763,24 +796,15 @@ impl TraceExports {
     /// without waiting, up to `most` in all. Empty where none came within `wait`; where every
     /// recorder holding the queue is gone, empty after waiting `wait`.
     pub fn batch(&self, most: usize, wait: Duration) -> Vec<Arc<Value>> {
-        use std::sync::mpsc::RecvTimeoutError;
-        let first = match self.queue.recv_timeout(wait) {
-            Ok(first) => first,
-            Err(RecvTimeoutError::Timeout) => return Vec::new(),
-            Err(RecvTimeoutError::Disconnected) => {
-                std::thread::sleep(wait);
-                return Vec::new();
-            }
-        };
-        let mut batch = Vec::with_capacity(most.clamp(1, 64));
-        batch.push(first);
-        while batch.len() < most {
-            match self.queue.try_recv() {
-                Ok(trace) => batch.push(trace),
-                Err(_) => break,
-            }
-        }
-        batch
+        let held = self.queue.held();
+        let (mut held, _) = self
+            .queue
+            .queued
+            .wait_timeout_while(held, wait, |(traces, _)| traces.is_empty())
+            .unwrap_or_else(PoisonError::into_inner);
+        let traces = &mut held.0;
+        let taken = traces.len().min(most.max(1));
+        traces.drain(..taken).collect()
     }
 
     /// Counts `sent` traces the collector took and `failed` ones whose post failed.
@@ -788,6 +812,16 @@ impl TraceExports {
         use std::sync::atomic::Ordering::Relaxed;
         self.counts.sent.fetch_add(sent, Relaxed);
         self.counts.failed.fetch_add(failed, Relaxed);
+    }
+}
+
+/// The receiving end gone, each trace queued is dropped and each one offered after is refused.
+#[cfg(feature = "listener")]
+impl Drop for TraceExports {
+    fn drop(&mut self) {
+        let mut held = self.queue.held();
+        held.0.clear();
+        held.1 = true;
     }
 }
 
@@ -914,19 +948,17 @@ impl Recorder {
     #[cfg(feature = "listener")]
     #[must_use]
     pub(crate) fn exporting(mut self, capacity: usize) -> (Self, TraceExports) {
-        let (queue, receiving) = std::sync::mpsc::sync_channel(capacity.max(1));
+        let queue = Arc::new(ExportQueue {
+            held: Mutex::new((VecDeque::new(), false)),
+            queued: std::sync::Condvar::new(),
+            capacity: capacity.max(1),
+        });
         let counts = Arc::new(ExportCounts::default());
         self.export = Some(Export {
-            queue,
+            queue: Arc::clone(&queue),
             counts: Arc::clone(&counts),
         });
-        (
-            self,
-            TraceExports {
-                queue: receiving,
-                counts,
-            },
-        )
+        (self, TraceExports { queue, counts })
     }
 
     /// This recorder keeping, for each request it records, the request's trace, read with the
@@ -1164,7 +1196,7 @@ impl Recorder {
         // After the ring's lock is released, and never waiting: a full queue drops the trace.
         #[cfg(feature = "listener")]
         if let Some((export, trace)) = exported
-            && export.queue.try_send(trace).is_err()
+            && !export.queue.offer(trace)
         {
             export
                 .counts
@@ -2017,6 +2049,23 @@ mod tests {
         assert_eq!(
             recorder.traffic().exports,
             [1, 0, 2],
+            "sent, failed, dropped"
+        );
+    }
+
+    /// story:otlp-trace-export D5: once the exporter's end of the queue is gone, each trace is
+    /// dropped and counted, and the ring still keeps it.
+    #[test]
+    fn a_trace_after_the_exporter_is_gone_is_dropped_and_counted() {
+        let mut recorder = Recorder::new(4);
+        recorder.model = Some(std::sync::Arc::new(super::traces::Model::default()));
+        let (recorder, exports) = recorder.exporting(8);
+        drop(exports);
+        three_recorded(&recorder);
+        assert_eq!(kept(&recorder), (0, 3), "alone, shared");
+        assert_eq!(
+            recorder.traffic().exports,
+            [0, 0, 3],
             "sent, failed, dropped"
         );
     }
