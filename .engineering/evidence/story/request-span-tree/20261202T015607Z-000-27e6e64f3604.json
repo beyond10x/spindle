@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-02T01:56:07Z",
+  "actor": "human:operator",
+  "artifact": "story:request-span-tree",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "https://github.com/beyond10x/spindle/actions/runs/46788035161 (PR 163 Gate, PostgreSQL, macOS green on f185c376a; merged 91bae6dc)"
+  }
+}
