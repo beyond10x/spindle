@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-02T00:37:50Z",
+  "actor": "human:operator",
+  "artifact": "story:request-span-tree",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w60-spans at a5e17a16: 22 of 23 cases red before (the spans module and --observe-traces missing, vue-tsc on dropped_spans) and green after, the two 404 and no-trace-id guards green before and after; with the generation check removed the two stale-parent cases go red; the adversary's 7 cases green after round 2, its 2 red cases (F1, F2) fixed there; runtime KPI lane unchanged. (local gate on 9a5d8cf6: task check 2950 passed, check:postgres 236 passed, check:vm 102 passed, gate-scripts 194 cases)"
+  }
+}

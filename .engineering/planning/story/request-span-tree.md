@@ -17,7 +17,7 @@ scope:
   path: AGENTS.md
 - confidence: cited
   path: CHANGELOG.md
-- confidence: inferred
+- confidence: cited
   path: Cargo.lock
 - confidence: cited
   path: README.md
@@ -29,12 +29,20 @@ scope:
   path: crates/spindle-cli/src/main.rs
 - confidence: cited
   path: crates/spindle-cli/src/serve.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/fixtures
 - confidence: inferred
   path: crates/spindle-cli/tests/fixtures/stale-envelope
 - confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/adversary_w60_u1.rs
+- confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/main.rs
-- confidence: inferred
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/observe.rs
+- confidence: cited
   path: crates/spindle-cli/tests/spindle-cli/request_spans.rs
+- confidence: cited
+  path: crates/spindle-cli/tests/spindle-cli/trace_nouns.rs
 - confidence: cited
   path: crates/spindle-host/src/host.rs
 - confidence: cited
@@ -43,28 +51,32 @@ scope:
   path: crates/spindle-ingress/src/listener.rs
 - confidence: cited
   path: crates/spindle-ingress/src/observe.rs
-- confidence: inferred
+- confidence: cited
   path: crates/spindle-ingress/src/observe/traces.rs
 - confidence: cited
   path: crates/spindle-ingress/src/router.rs
 - confidence: cited
   path: crates/spindle-ingress/src/surface.rs
 - confidence: cited
+  path: crates/spindle-kpi-api
+- confidence: cited
   path: crates/spindle-observe-api
 - confidence: cited
   path: crates/spindle-telemetry/src/counters.rs
 - confidence: cited
   path: crates/spindle-telemetry/src/lib.rs
-- confidence: inferred
+- confidence: cited
   path: crates/spindle-telemetry/src/spans.rs
 - confidence: cited
   path: crates/spindle-telemetry/tests/spindle-telemetry/main.rs
-- confidence: inferred
+- confidence: cited
   path: crates/spindle-telemetry/tests/spindle-telemetry/spans.rs
 - confidence: cited
   path: docs/design/observe.md
 - confidence: cited
   path: ess/domains/observe.yaml
+- confidence: cited
+  path: ess/generated
 - confidence: cited
   path: ess/generated/jsonschema
 - confidence: cited
@@ -77,7 +89,7 @@ scope:
   path: website/docs/concepts/observe.md
 - confidence: cited
   path: website/docs/reference/cli.md
-revision: 11
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-12-01T22:51:41Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"review_outcome":6}}}
 - {from: "proposed", to: "active", at: "2026-12-01T22:51:41Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"review_outcome":6}}}
@@ -579,3 +591,16 @@ This story runs alone among the `host.rs` and `observe.yaml` stories of its wave
 - Low: a specification reaches `settle_here`'s early return in one process; if none does,
   `a_stale_envelope_opens_no_span_in_a_later_request` uses the doc-hidden hook it names, and
   `spans::a_parent_from_another_arming_opens_no_span` holds the generation check either way.
+
+## Delivered
+
+Wave 60, unit U1, merged into wave/60 at 9a5d8cf6 (unit 107e20b3, adversary cases b9a864e9 merged at 0c1a85f4, round 2 a5e17a16). A served `run` given `--observe-traces` beside `--observe` keeps one span tree per recorded request: the ingress span from the request record, a `command` span per command the request ran, `store`, `view` and `external` spans under their command, and a `binding` span per envelope delivered in the process under the command that staged it. The request record names it in `trace_id`, the reserved trace route answers it while its record is in the ring, and a trace over 256 spans keeps 255 and the root and counts the rest in `dropped_spans`. Every trace the cases write passes the `Trace` schema and the trace rules of wave 59. The flag is refused beside `--component`, `--stdin`, `--front` and `--scenario` (exit 2). With tracing off nothing allocates on the unarmed path and the runtime KPI lane is unchanged: rally 109,581 allocations, 437 store calls, 21 host turns.
+
+The adversary found two defects, both fixed in round 2: a dead-letter replay through the console wrote command and external spans into a console trace, which D5 keeps to its ingress span (F1, console requests no longer arm the collector); a command emitting another domain's event wrote a store append span that failed R21 (F2, R21 accepts the emitting component on an event append, with a mutant case that an append naming neither the owner nor the emitter still fails). Round 2 also reads the tracing flag without the ring lock and builds a trace outside it (F4). The adversary's note that a runaway request counts one envelope delivered that never ran is pre-existing and filed as `story:runaway-delivered-count`.
+
+Changed from the plan, during the wave:
+
+- The arming generation comes from one process-wide counter, not one per thread.
+- The stale-envelope case runs a specification (`crates/spindle-cli/tests/fixtures/stale-envelope`) that reaches the early return in one process; no test hook was added.
+- R21's change is stated in the `Span.component` summary of `ess/domains/observe.yaml` and its generated trees.
+- The workspace test count rose from 2919 to 2950.
