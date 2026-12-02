@@ -97,6 +97,20 @@ pub const FORMAT: &str = "spindle-environment/1";
 /// url = "https://hooks.example.org/orders"
 /// timeout_ms = 2000
 /// ```
+///
+/// `[observe]` names, as `otlp_traces`, an `[http.<name>]` call the document declares, with
+/// method `POST`: a served `run --observe --observe-traces` exports each trace it records there
+/// over OTLP/HTTP with JSON. A call it names is used:
+///
+/// ```toml
+/// [observe]
+/// otlp_traces = "collector"
+///
+/// [http.collector]
+/// method = "POST"
+/// url = "https://otel.example.org/v1/traces"
+/// timeout_ms = 2000
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Environment {
@@ -125,6 +139,26 @@ pub struct Environment {
     /// posted to.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub egress: BTreeMap<String, String>,
+    /// `[observe]`: where a served run exports what it observes (`story:otlp-trace-export`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observe: Option<Observe>,
+}
+
+/// What a served run exports, and to which call: `[observe]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Observe {
+    /// The `[http.<name>]` call each trace is exported to over OTLP/HTTP with JSON, where the
+    /// run traces (`run --observe --observe-traces`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub otlp_traces: Option<String>,
+}
+
+impl Environment {
+    /// The call `[observe] otlp_traces` names, if any.
+    pub fn otlp_traces(&self) -> Option<&str> {
+        self.observe.as_ref()?.otlp_traces.as_deref()
+    }
 }
 
 /// One published event an `[egress]` table binds to a call, with the component that publishes
@@ -162,7 +196,7 @@ pub struct DecisionsFile {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HttpCall {
-    /// The request method: `POST`.
+    /// The request method: `POST`, written in any case and sent in uppercase.
     pub method: String,
     /// The URL the request is sent to.
     pub url: String,
@@ -206,10 +240,10 @@ pub enum EnvironmentError {
         /// The capability.
         capability: String,
     },
-    /// An HTTP call no `external.` key and no `[egress]` entry names.
+    /// An HTTP call no `external.` key, no `[egress]` entry and no `[observe]` key names.
     #[error(
-        "[http.{name}] is named by no `external.` key of provides and no [egress] entry, so it \
-         would never be called"
+        "[http.{name}] is named by no `external.` key of provides, no [egress] entry and no \
+         [observe] key, so it would never be called"
     )]
     HttpUnused {
         /// The call.
@@ -303,6 +337,25 @@ pub enum EnvironmentError {
         /// The call.
         call: String,
     },
+    /// `[observe] otlp_traces` naming a call the document does not declare.
+    #[error(
+        "[observe] otlp_traces exports traces to `{call}`, but no [http.{call}] table declares \
+         that call"
+    )]
+    ObserveCall {
+        /// The call it names.
+        call: String,
+    },
+    /// An `[observe] otlp_traces` call whose method is not `POST`: each batch of traces is
+    /// posted.
+    #[error(
+        "[http.{call}] is named by [observe] otlp_traces, which posts each batch of traces: its \
+         method must be POST"
+    )]
+    ObserveMethod {
+        /// The call.
+        call: String,
+    },
     /// An `[egress]` entry naming an event no component of the specification publishes.
     #[error(
         "[egress] posts {event}, but no component of the specification publishes an event of \
@@ -339,6 +392,7 @@ impl Environment {
             });
         }
         environment.check_egress()?;
+        environment.check_observe()?;
         environment.check_http()?;
         if let Some(decisions) = &environment.decisions
             && !environment
@@ -371,6 +425,25 @@ impl Environment {
             if !declared.method.eq_ignore_ascii_case("POST") {
                 return Err(EnvironmentError::EgressMethod { call: call.clone() });
             }
+        }
+        Ok(())
+    }
+
+    /// Refuses an `[observe] otlp_traces` naming a call the document does not declare, or one
+    /// whose method is not `POST`.
+    fn check_observe(&self) -> Result<(), EnvironmentError> {
+        let Some(call) = self.otlp_traces() else {
+            return Ok(());
+        };
+        let Some(declared) = self.http.get(call) else {
+            return Err(EnvironmentError::ObserveCall {
+                call: call.to_owned(),
+            });
+        };
+        if !declared.method.eq_ignore_ascii_case("POST") {
+            return Err(EnvironmentError::ObserveMethod {
+                call: call.to_owned(),
+            });
         }
         Ok(())
     }
@@ -415,8 +488,9 @@ impl Environment {
         }
     }
 
-    /// Refuses an `[http.<name>]` table no `external.` key and no `[egress]` entry names, one
-    /// another key names, one with no time to answer or more than [`MAX_TIMEOUT_MS`], one whose
+    /// Refuses an `[http.<name>]` table no `external.` key, no `[egress]` entry and no
+    /// `[observe]` key names, one another key names, one with no time to answer or more than
+    /// [`MAX_TIMEOUT_MS`], one whose
     /// `backoff_cap_ms` is 0 or over [`MAX_BACKOFF_CAP_MS`], a URL carrying userinfo, a plain
     /// `http://` URL off loopback or with a `ca_file`, and a `secret_env` that is no variable
     /// name.
@@ -437,7 +511,10 @@ impl Environment {
                     capability: (*capability).clone(),
                 });
             }
-            if naming.is_empty() && !self.egress.values().any(|egress| egress == name) {
+            if naming.is_empty()
+                && !self.egress.values().any(|egress| egress == name)
+                && self.otlp_traces() != Some(name.as_str())
+            {
                 return Err(EnvironmentError::HttpUnused { name: name.clone() });
             }
             if !(1..=MAX_TIMEOUT_MS).contains(&call.timeout_ms) {
@@ -846,6 +923,86 @@ mod tests {
         assert!(
             query.is_ok(),
             "an @ after the authority is no userinfo: {query:?}"
+        );
+    }
+
+    /// story:otlp-trace-export D2: a call `[observe] otlp_traces` names is used, though no
+    /// `external.` key and no `[egress]` entry names it.
+    #[test]
+    fn an_otlp_traces_call_is_used() {
+        let environment = parse(
+            "[provides]\n\"external.*\" = [\"operator-prompt\"]\n\n\
+             [observe]\notlp_traces = \"collector\"\n\n\
+             [http.collector]\nmethod = \"POST\"\nurl = \"http://127.0.0.1:4318/v1/traces\"\n\
+             timeout_ms = 2000\n",
+        )
+        .expect("the document parses");
+        assert_eq!(
+            environment
+                .observe
+                .as_ref()
+                .and_then(|observe| observe.otlp_traces.as_deref()),
+            Some("collector")
+        );
+        let written = toml::to_string(&environment).expect("it serialises");
+        assert_eq!(
+            Environment::parse(&written).expect("it reads back"),
+            environment,
+            "{written}"
+        );
+        assert!(parse("").expect("it parses").observe.is_none());
+    }
+
+    #[test]
+    fn an_undeclared_otlp_traces_call_is_refused() {
+        let refused = parse(
+            "[provides]\n\"external.*\" = [\"operator-prompt\"]\n\n\
+             [observe]\notlp_traces = \"nosuch\"\n",
+        );
+        let Err(error) = refused else {
+            panic!("a call the document does not declare is refused: {refused:?}");
+        };
+        let shown = error.to_string();
+        assert!(
+            shown.contains("[observe]") && shown.contains("nosuch"),
+            "the refusal names the table and the call: {shown}"
+        );
+    }
+
+    #[test]
+    fn an_otlp_traces_call_not_post_is_refused() {
+        let refused = parse(
+            "[provides]\n\"external.*\" = [\"operator-prompt\"]\n\n\
+             [observe]\notlp_traces = \"collector\"\n\n\
+             [http.collector]\nmethod = \"GET\"\nurl = \"http://127.0.0.1:4318/v1/traces\"\n\
+             timeout_ms = 2000\n",
+        );
+        let Err(error) = refused else {
+            panic!("a call that is not POST is refused: {refused:?}");
+        };
+        let shown = error.to_string();
+        assert!(
+            shown.contains("collector") && shown.contains("POST"),
+            "the refusal names the call: {shown}"
+        );
+        assert!(
+            !matches!(error, EnvironmentError::Parse(_)),
+            "refused by its check, not as TOML: {shown}"
+        );
+    }
+
+    /// Guard: `[observe]` holds `otlp_traces` alone.
+    #[test]
+    fn an_unknown_observe_key_is_refused() {
+        let refused = parse(
+            "[provides]\n\"external.*\" = [\"collector\"]\n\n\
+             [observe]\ntraces = \"collector\"\n\n\
+             [http.collector]\nmethod = \"POST\"\nurl = \"http://127.0.0.1:4318/v1/traces\"\n\
+             timeout_ms = 2000\n",
+        );
+        assert!(
+            matches!(refused, Err(EnvironmentError::Parse(_))),
+            "{refused:?}"
         );
     }
 

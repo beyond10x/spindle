@@ -1,0 +1,12 @@
+{
+  "at": "2026-12-02T02:56:59Z",
+  "actor": "human:operator",
+  "artifact": "story:otlp-trace-export",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "unit/w61-otlp at f184f6c77: 19 cases red before (8 served: the run refused [observe]; environment, hand-off and mapping cases did not compile) and green after; the adversary's 5 cases (2 red against 501ceeb61: a lowercase method sent as written, a TLS failure line naming hosts) green after round 2, which added 3 cases; with no pause doubling, no reset or a batch of 65 an adversary case goes red; build.lock.packages 336 and duplicates 14 exact; runtime KPI lane unchanged. (local gate on 6a6a9b1dd: task check 2980 passed, test step 53.4 s of 120 s, 0 KPI violations; check:postgres 236 passed; check:vm 102 passed; gate-scripts 237 cases)"
+  }
+}

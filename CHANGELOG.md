@@ -6,6 +6,27 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- An environment's `[observe]` table names, as `otlp_traces`, an `[http.<name>]` call (method
+  `POST`); a served `run --observe --observe-traces` exports every trace it records there as
+  OTLP/HTTP with JSON encoding (`ExportTraceServiceRequest`), from a thread of its own, at most 64
+  traces per post: the trace's W3C ids unchanged, its times as Unix nanoseconds, one resource per
+  component, the label fields as `spindle.*` attributes, `failed` as an error status and
+  `dropped_spans` on the first span. A request never waits: a trace that finds the queue (as long
+  as `--observe-requests`) full is dropped, a post that fails drops its traces, and
+  `spindle_trace_exports_total{exported}` counts each trace `sent`, `failed` or `dropped`, the
+  33rd family; one stderr line says when the export starts failing, naming the call and never its
+  URL, and one when it succeeds again. Without `--observe-traces` the run says the table is not
+  exported. No crate is added (story:otlp-trace-export).
+
+### Fixed
+
+- An `[http.<name>]` call sends its method in uppercase. The document accepts `method = "post"`
+  in any case for an `[egress]` call and for `[observe] otlp_traces`, and a server reads the
+  method case-sensitively; before, an `[egress]` call whose method was written `post` reached
+  its webhook as the unknown method `post` (story:otlp-trace-export).
+
 ## [0.54.0] - 2026-12-02
 
 ### Added

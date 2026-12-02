@@ -270,10 +270,12 @@ page holds one section per level. `ess/fixtures/observe/console/` holds the page
 example and of a fixture that asks external causes, derived from the IR and the families by
 `crates/spindle-cli/tests/spindle-cli/console_pages.rs`, which fails on a stale fixture.
 
-## 7. Export (later)
+## 7. Export
 
-`/metrics` in Prometheus text and an OTLP exporter, both fed from the same samples. Not in the
-first stories.
+`/metrics` in Prometheus text and an OTLP exporter, both fed from the same samples. The metrics
+are not exported over OTLP yet. The traces are: a served `run --observe --observe-traces` sends
+each trace it records over OTLP/HTTP with JSON encoding to the `[http.<name>]` call the
+environment's `[observe] otlp_traces` names (`story:otlp-trace-export`, § 10).
 
 A served run (`b10x-spindle run` over `http-loopback`, not `deploy`) gets its own Prometheus text,
 request log and topology under the reserved prefix `/__spindle/`; § 10 specifies their answers.
@@ -312,7 +314,8 @@ counters under the board before any of the transport exists.
 - Sample period: 1 s fits rally (one tick per second). A busy service may want 250 ms. Traces
   per request are in scope and opt-in, in this order: the nouns (`story:trace-nouns-specified`,
   § 10), one span tree per request with its trace id in the request log
-  (`story:request-span-tree`, done: `run --observe --observe-traces`, § 10), export over OTLP (`story:otlp-trace-export`), and a trace that
+  (`story:request-span-tree`, done: `run --observe --observe-traces`, § 10), export over OTLP
+  (`story:otlp-trace-export`, done: `[observe] otlp_traces`, § 10), and a trace that
   follows an event from one component process to another (`story:trace-crosses-processes`).
 - Whether `spindle.observe` is the right home for the API nouns or whether they belong in
   `spindle.placement` as views. Answered for the nouns of § 10: they live in `spindle.observe`.
@@ -368,12 +371,13 @@ host times its own admission. The front's reserved routes stay out.
   vocabulary has its cardinality bounded by the model. The series of a request to the console
   (their `kind` is `console` where the family has that label) hold values Spindle defines in two
   labels whose values otherwise come from the specification: `route` holds the console's own path
-  and `operation` holds `<METHOD> <path>`. The 32 families specified with the vocabulary
-  (`story:observe-label-vocabulary`) keep their own labels, and
+  and `operation` holds `<METHOD> <path>`. The 33 families specified with the vocabulary
+  (`story:observe-label-vocabulary`), `spindle_trace_exports_total`
+  (`story:otlp-trace-export`) among them, keep their own labels, and
   `spindle_http_request_duration_seconds` carries `domain`, `kind` and `name` beside its own
   `method` and `route` (`story:request-histogram-operation-labels`). Some of their labels hold
-  values Spindle defines, not the model: `carried`, `class`, `counted`, `failure`, `method`,
-  `mode`, `refusal`, `result`, `retried`, `source`, `status_class` and `timed`.
+  values Spindle defines, not the model: `carried`, `class`, `counted`, `exported`, `failure`,
+  `method`, `mode`, `refusal`, `result`, `retried`, `source`, `status_class` and `timed`.
 - **The decision and the store are timed apart from the command**
   (`story:store-and-kernel-durations`). `spindle_command_decision_duration_seconds` exposes the
   catalogue's `command.<CommandName>.decision.duration_us`; `spindle_store_read_duration_seconds`
@@ -544,6 +548,33 @@ host times its own admission. The front's reserved routes stay out.
   - The trace id is the 32 hexadecimal digits of a version 4 UUID; span ids are a random base
     per trace plus each span's index. Tracing is refused with `--component` until an envelope
     carries trace context (`story:trace-crosses-processes`).
+
+  How a served run exports one over OTLP (`story:otlp-trace-export`, D1 to D8):
+
+  - Where the environment's `[observe]` table names an `[http.<name>]` call as `otlp_traces`
+    (method `POST`, refused otherwise when the document is read), a run given `--observe-traces`
+    sends every trace the ring records to it as OTLP/HTTP with JSON encoding, written by hand
+    with `serde_json` and posted by the call every `[http.<name>]` table makes: `https://`
+    verified, `http://` to loopback only, the secret as a bearer token, bounded by `timeout_ms`.
+    No crate is added. Without the flag the run prints one line and exports nothing.
+  - One `ExportTraceServiceRequest` per post, keys sorted: one resource per component
+    (`service.name` the component, the system's name for a span with none, `service.namespace`
+    the system's, `telemetry.sdk.name` `b10x-spindle`), one scope `b10x-spindle` at the workspace
+    version. A span keeps its ids, its times as Unix nanoseconds (`start_us * 1000`,
+    `(start_us + duration_us) * 1000`), is named by its level, the access at `store` and its
+    `name`, is kind 2 at `ingress`, 5 at `binding`, 3 at an `external` a call answered and 1
+    otherwise, has status 2 for `failed` and 0 for `ok` and `refused`, and carries its label
+    fields as `spindle.*` string attributes. `dropped_spans` is `spindle.dropped_spans` on the
+    trace's first span, the one whose parent is not in the list.
+  - The listener thread hands each trace, the value the ring shares, to a queue as long as the
+    ring with `try_send` once the ring's lock is released, and drops it where the queue is full.
+    One thread, `spindle-otlp`, waits for a trace, takes each other one queued up to 64, and
+    posts them. A post that fails drops its batch; the next one waits a pause that doubles from
+    100 ms up to the call's `backoff_cap_ms`, reset by a success. The run's end halts the thread
+    at step 2 of its order, after the post under way; queued traces are not sent.
+  - `spindle_trace_exports_total{exported}` counts each trace `sent`, `failed` or `dropped`, each
+    series from its first count; one stderr line says when the export starts failing, naming the
+    call and never its URL, and one when it succeeds again.
 
 The nouns are projected and checked as the deploy API's are (§ 5): `OBSERVE_ROOTS` in
 `Taskfile.yml` names `RequestLog`, `MetricFamilies` and `Topology`, `task generate:observe`

@@ -24,7 +24,7 @@ scope:
   path: crates/spindle-ingress/src/observe/traces.rs
 - confidence: cited
   path: crates/spindle-telemetry/src/port.rs
-revision: 3
+revision: 4
 ---
 # A trace follows an event from one component process to another
 
@@ -55,3 +55,7 @@ holds; joining them is the reader's work (the OTLP collector, or the console).
 - `crates/spindle-telemetry/src/port.rs` (a record that names a remote parent).
 - `crates/spindle-ingress/src/observe/traces.rs`.
 - `crates/spindle-cli/tests/`.
+
+## Handed over by otlp-trace-export
+
+`story:otlp-trace-export` (wave 61) exports the traces of a served `run` only: `run --component` refuses `--observe-traces`, and no story claims export from a component process yet. This story's outcome needs it, since joining the processes' spans is the OTLP collector's work. Its refresh takes it: a `depends_on story:otlp-trace-export` edge, a scope line for starting the exporter under `run --component` (`crates/spindle-cli/src/cli.rs`, `serve.rs`, `main.rs`, `otlp.rs`), and `spindle.dropped_spans` read on the first span of a part of a trace, as that story's D4 keys it.

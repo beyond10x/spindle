@@ -88,6 +88,7 @@ component:
 | `spindle_resets_total`, `spindle_metrics_series_mode` | the first scrape |
 | `spindle_admission_duration_seconds` | the first scrape, one gauge per component admitted, labelled `component`: how long that component's admission took when the run started, in whole microseconds rounded up; a component process (`run --component`) writes one, its own component's. It does not move after the start |
 | `spindle_seed_commands_total` | the first scrape of a run given a [seed](environment-and-admission.md#a-seed-submitted-at-start), each of `sent`, `applied`, `already_there` and `refused`; a run without one never writes it |
+| `spindle_trace_exports_total` | the first trace [exported over OTLP](#exporting-traces-over-otlp) counted `sent`, `failed` or `dropped`; a run that exports none never writes it |
 
 `spindle_http_request_duration_seconds` is labelled by `method` and `route`, the route template,
 so a slow route shows in its own series, and by the `domain`, `kind` and `name` of the command or
@@ -215,6 +216,34 @@ thread that answers no traced request collects nothing.
 
 Without the flag no span is collected, no record carries `trace_id`, and the route answers `404`.
 `run --component` and `run --front` refuse the flag.
+
+#### Exporting traces over OTLP
+
+Where the environment's `[observe]` table names an `[http.<name>]` call as `otlp_traces`
+([the environment](/docs/concepts/environment-and-admission#traces-exported-over-otlp)), a run
+given `--observe-traces` also sends every trace it records to that call as OTLP/HTTP with JSON
+encoding: one `ExportTraceServiceRequest` per post, `Content-Type: application/json`, from a
+thread of its own. Each exported span is the span the trace route answers for the same id:
+
+| OTLP | From the span |
+|---|---|
+| `traceId`, `spanId`, `parentSpanId` | the trace's ids unchanged; the root has no `parentSpanId` |
+| `startTimeUnixNano`, `endTimeUnixNano` | `start_us * 1000` and `(start_us + duration_us) * 1000`, decimal strings |
+| `name` | the level, then the access of a store span, then the span's name: `ingress rally.table.OpenMatch`, `store append rally.table.BallMoved`, `binding west-watches`; a console root `ingress console`, an unrouted one `ingress` |
+| `kind` | `2` (server) for `ingress`, `5` (consumer) for `binding`, `3` (client) for an `external` span a call answered, `1` (internal) for the rest |
+| `status` | `{"code": 2}` (error) for `failed`; `{"code": 0}` (unset) for `ok` and `refused`, a refusal being the model's answer |
+| `attributes` | `spindle.level`, `spindle.kind`, `spindle.name`, `spindle.domain`, `spindle.component`, `spindle.access`, `spindle.source` and `spindle.result`, each where the span has it; `spindle.dropped_spans` on the first span of a cut trace |
+| resource | one per component: `service.name` the component, the system's name for a span with none, `service.namespace` the system's name, `telemetry.sdk.name` `b10x-spindle` |
+
+A request never waits for the export: its trace is handed to a queue as long as
+`--observe-requests`, and a trace that finds the queue full is dropped. The thread posts at most 64
+traces at once. A post that fails (no connection, a timeout, any status but `2xx`) drops its
+traces, and the next post waits a pause that doubles from 100 ms up to the call's
+`backoff_cap_ms`. `spindle_trace_exports_total{exported}` counts each trace `sent`, `failed` or
+`dropped`, and the run prints one line when the export starts failing, naming the call and never
+its URL, and one when it succeeds again. A collector that is down or stalled changes no answer, no
+record and no trace the run serves. Without `--observe-traces` the run prints
+`[observe] otlp_traces is not exported: run --observe-traces` and exports nothing.
 
 ## A served run's seed, readiness and liveness
 

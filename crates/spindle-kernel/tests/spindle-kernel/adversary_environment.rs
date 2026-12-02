@@ -72,6 +72,7 @@ fn runtime(document: &BTreeMap<String, Vec<String>>) -> spindle_capability::Envi
         seed: None,
         decisions: None,
         egress: BTreeMap::new(),
+        observe: None,
     }
 }
 

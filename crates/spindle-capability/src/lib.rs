@@ -20,5 +20,5 @@ pub use admission::{Admission, Binding, admit};
 pub use derive::{Capability, Reason, Requirements, derive};
 pub use environment::{
     BACKOFF_CAP_MS, DECISIONS_FILE, DecisionsFile, Egress, Environment, EnvironmentError,
-    FORMAT as ENVIRONMENT_FORMAT, HttpCall, MAX_BACKOFF_CAP_MS, SeedFile, loopback_host,
+    FORMAT as ENVIRONMENT_FORMAT, HttpCall, MAX_BACKOFF_CAP_MS, Observe, SeedFile, loopback_host,
 };

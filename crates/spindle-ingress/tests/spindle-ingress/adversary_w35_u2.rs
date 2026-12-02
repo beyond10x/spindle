@@ -76,11 +76,12 @@ fn the_families_fixture_validates_against_the_generated_schema() {
         // admission gauge; story:view-read-families the view reads, their durations and the
         // rows they returned; story:binding-external-timer-durations the binding delivery,
         // external answer and tick lag histograms; story:queue-families the outbox, its oldest
-        // envelope's age, the unacknowledged envelopes and the pending ticks.
-        Some(32),
+        // envelope's age, the unacknowledged envelopes and the pending ticks;
+        // story:otlp-trace-export the trace exports.
+        Some(33),
         "the 18 existing families, the 3 duration families, the admission gauge, the 3 view \
-         families, the binding delivery, external answer and tick lag histograms and the 4 \
-         queue gauges"
+         families, the binding delivery, external answer and tick lag histograms, the 4 queue \
+         gauges and the trace exports"
     );
 }
 
