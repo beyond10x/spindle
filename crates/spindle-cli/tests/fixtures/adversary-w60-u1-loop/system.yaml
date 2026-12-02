@@ -1,0 +1,29 @@
+format: ess/34
+system: echo
+version: v1
+summary: A ping served over the network whose event pings again without end, so one request runs to the delivery limit.
+domains:
+  - echo.ping
+components:
+  - component: echo
+    summary: Pings for callers outside the process, and again for each ping.
+    owns:
+      domains:
+        - echo.ping
+    accepts:
+      commands:
+        - echo.ping.Ping
+    publishes:
+      events:
+        - echo.ping.Pinged
+    reached_by: network
+bindings:
+  - id: ping-again
+    when:
+      event: echo.ping.Pinged
+    invoke:
+      command: echo.ping.Ping
+    mapping:
+      ping_id: event.ping_id
+    delivery: at_most_once
+    on_failure: drop

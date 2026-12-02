@@ -1,0 +1,55 @@
+domain: stale.desk
+summary: Desks opened once and pinged.
+entities:
+  - name: stale.desk.Desk
+    identity:
+      name: desk_id
+      type: String
+    fields: []
+    lifecycle:
+      initial: Open
+      states: [Open]
+      terminal: [Open]
+  - name: stale.desk.Pinging
+    identity:
+      name: ping_id
+      type: String
+    fields: []
+    lifecycle:
+      initial: Sent
+      states: [Sent]
+      terminal: [Sent]
+commands:
+  - name: stale.desk.Open
+    input:
+      - name: desk_id
+        type: String
+    outcomes:
+      - name: opened
+        creates: stale.desk.Desk
+        instance: desk_id
+        emits: [stale.desk.Opened]
+        payload:
+          stale.desk.Opened: {desk_id: input.desk_id}
+        summary: The desk is opened.
+  - name: stale.desk.Ping
+    input:
+      - name: ping_id
+        type: String
+    outcomes:
+      - name: sent
+        creates: stale.desk.Pinging
+        instance: ping_id
+        emits: [stale.desk.Pinged]
+        payload:
+          stale.desk.Pinged: {ping_id: input.ping_id}
+        summary: The ping is sent.
+events:
+  - name: stale.desk.Opened
+    fields:
+      - name: desk_id
+        type: String
+  - name: stale.desk.Pinged
+    fields:
+      - name: ping_id
+        type: String

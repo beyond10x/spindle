@@ -332,6 +332,10 @@ impl Pending {
         if !self.reads(reader) {
             return Err(Box::new(self));
         }
+        let traced = self.traced();
+        if traced {
+            spindle_telemetry::spans::arm();
+        }
         let read = match (&self.asked, &self.recorder) {
             (Asked::Route(route), _) => crate::answer::reading(
                 reader,
@@ -379,7 +383,26 @@ impl Pending {
                 _,
             ) => None,
         };
-        read.ok_or_else(|| Box::new(self))
+        let spans = if traced {
+            spindle_telemetry::spans::take()
+        } else {
+            None
+        };
+        read.map(|(response, mut answered)| {
+            answered.spans = spans;
+            (response, answered)
+        })
+        .ok_or_else(|| Box::new(self))
+    }
+
+    /// Whether the thread that answers the request collects its spans: on a recorder that
+    /// traces, for a command or view route only ([`Recorder::traces`], a flag read without the
+    /// ring's lock). A console request, a reset or a dead-letter replay among them, is its
+    /// ingress span alone, whatever the host runs for it (D5 A); the metrics and the topology are
+    /// not recorded.
+    fn traced(&self) -> bool {
+        matches!(self.asked, Asked::Route(_))
+            && self.recorder.as_ref().is_some_and(Recorder::traces)
     }
 
     /// Answers the request on `host`, a reset's world read by `worlds` where given, and says who
@@ -402,7 +425,16 @@ impl Pending {
         if let Some(recorder) = &self.recorder {
             recorder.serving();
         }
+        // Where the recorder traces, this thread collects the request's spans while it is
+        // answered: the host's commands and deliveries, their store samples and external causes.
+        let traced = self.traced();
+        if traced {
+            spindle_telemetry::spans::arm();
+        }
         let (response, failed, mut answered) = self.answer(host, worlds);
+        if traced {
+            answered.spans = spindle_telemetry::spans::take();
+        }
         if let Some(recorder) = &self.recorder {
             answered.externals = recorder.served();
         }

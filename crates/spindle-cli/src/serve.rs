@@ -127,6 +127,10 @@ pub(crate) struct Serving<'a> {
     /// `--observe-series`: how `GET /__spindle/metrics` writes the labels whose values come from
     /// the specification ([`Surface::observing_series`]).
     pub observe_series: spindle_ingress::SeriesMode,
+    /// `--observe-traces`: each request the surface records keeps its span tree, named by the
+    /// record's `trace_id` and answered at `GET /__spindle/traces/{trace_id}`
+    /// ([`Surface::tracing`]); only with `observe`.
+    pub observe_traces: bool,
     /// `--trusted-caller-header`: each request proves its caller in this header, which a proxy in
     /// front of the listener sets ([`Surface::proving_callers`]); never with `callers`.
     pub caller_header: Option<&'a str>,
@@ -527,6 +531,11 @@ pub(crate) fn serve(ir: EssIr, serving: Serving<'_>) -> Result<ExitCode> {
             .with_panel(page),
         (Some(capacity), None) => surface.observing_series(capacity, serving.observe_series),
         (None, _) => surface,
+    };
+    let surface = if serving.observe_traces {
+        surface.tracing(&ir)
+    } else {
+        surface
     };
     let surface = surface.limited(serving.limits);
     // The seed's state, published by `Seeding` on this thread and answered by the listener at

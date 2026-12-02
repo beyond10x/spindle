@@ -356,4 +356,5 @@ export const traceShape: Shape<Trace> = {
       },
     },
   },
+  dropped_spans: { ...number, optional: true },
 };

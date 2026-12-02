@@ -1,0 +1,55 @@
+domain: stale.sink
+summary: What the sink took of each opening.
+entities:
+  - name: stale.sink.Failure
+    identity:
+      name: desk_id
+      type: String
+    fields: []
+    lifecycle:
+      initial: Taken
+      states: [Taken]
+      terminal: [Taken]
+  - name: stale.sink.Marking
+    identity:
+      name: desk_id
+      type: String
+    fields: []
+    lifecycle:
+      initial: Marked
+      states: [Marked]
+      terminal: [Marked]
+commands:
+  - name: stale.sink.Fail
+    input:
+      - name: desk_id
+        type: String
+    outcomes:
+      - name: lost
+        creates: stale.sink.Failure
+        instance: desk_id
+        emits: [stale.sink.Lost]
+        payload:
+          stale.sink.Lost: {desk_id: input.desk_id}
+        summary: The opening is taken, and an event the sink's component does not publish is emitted.
+  - name: stale.sink.Mark
+    input:
+      - name: desk_id
+        type: String
+    outcomes:
+      - name: marked
+        creates: stale.sink.Marking
+        instance: desk_id
+        emits: [stale.sink.Marked]
+        payload:
+          stale.sink.Marked: {desk_id: input.desk_id}
+        summary: The opening is marked.
+events:
+  - name: stale.sink.Lost
+    fields:
+      - name: desk_id
+        type: String
+  - name: stale.sink.Marked
+    fields:
+      - name: desk_id
+        type: String

@@ -5,7 +5,7 @@
   "x-ess-provenance": {
     "system": "spindle",
     "specification_version": "v1",
-    "contract_digest": "slice-sha256/2:670ecdb01dc9d3ce702725b17a7051e9007c4e9f3a9eb13d03ee1cea836e270b",
+    "contract_digest": "slice-sha256/2:e73103652e961749b11828e6de0babab0ecc7d664d13a538d31c4bedf22502ba",
     "regenerate": "ess generate"
   },
   "$defs": {
@@ -240,7 +240,7 @@
         },
         "trace_id": {
           "$ref": "#/$defs/spindle.observe.TraceId",
-          "description": "The trace of the request, `spindle.observe.Trace`, written only by a run that traces; absent from every record a run without tracing writes, which is every run until a flag turns tracing on."
+          "description": "The trace of the request, `spindle.observe.Trace`, written only by a run that traces (`run --observe --observe-traces`) and answered at `GET /__spindle/traces/{trace_id}` while this record is in the ring; absent from every record a run without tracing writes."
         }
       },
       "required": [

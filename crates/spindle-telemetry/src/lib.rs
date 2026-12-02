@@ -62,6 +62,14 @@
 //! which refuses a field it does not know, reads the frames it read before. With `queues` and a
 //! source ([`SenderOptions::with_queues`]), each frame carries what waits in the instance
 //! ([`Frame::queues`], a [`QueueReading`]; `story:deployed-queue-gauges`).
+//!
+//! # Spans
+//!
+//! A thread the ingress arms for one request ([`spans::arm`]) collects that request's steps as
+//! spans: the host's commands and deliveries, and each store and view sample the counters land
+//! and each external answer, under the innermost one open ([`spans`];
+//! `story:request-span-tree`). An unarmed thread reads one thread-local flag per sample and does
+//! nothing else.
 
 mod catalogue;
 mod counters;
@@ -75,6 +83,7 @@ mod port;
 mod resources;
 #[cfg(unix)]
 mod sender;
+pub mod spans;
 #[cfg(unix)]
 mod sys;
 #[cfg(target_os = "linux")]
@@ -97,7 +106,7 @@ pub use frame::{
 #[cfg(feature = "kernel")]
 pub use kernel::CountingStore;
 pub use port::{
-    Carried, Failure, Outcome, Record, Retried, Sink, StoreOp, Telemetry, Timed, ViewRead,
+    Carried, Failure, Instant, Outcome, Record, Retried, Sink, StoreOp, Telemetry, Timed, ViewRead,
 };
 #[cfg(unix)]
 pub use resources::{READINGS_REFUSAL, Readings, read_resources};
