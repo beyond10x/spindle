@@ -1,0 +1,51 @@
+format: ess/34
+system: stale
+version: v1
+summary: A desk whose opening two bindings carry to a sink, the first to a command whose event its component cannot send.
+domains:
+  - stale.desk
+  - stale.sink
+components:
+  - component: desk
+    summary: Opens desks and pings them for callers outside the process.
+    owns:
+      domains:
+        - stale.desk
+    accepts:
+      commands:
+        - stale.desk.Open
+        - stale.desk.Ping
+    publishes:
+      events:
+        - stale.desk.Opened
+        - stale.sink.Lost
+    reached_by: network
+  - component: sink
+    summary: Takes each opening; only a binding reaches it.
+    owns:
+      domains:
+        - stale.sink
+    accepts:
+      commands:
+        - stale.sink.Fail
+        - stale.sink.Mark
+    reached_by: in_process
+bindings:
+  - id: fail-first
+    when:
+      event: stale.desk.Opened
+    invoke:
+      command: stale.sink.Fail
+    mapping:
+      desk_id: event.desk_id
+    delivery: at_most_once
+    on_failure: drop
+  - id: mark-second
+    when:
+      event: stale.desk.Opened
+    invoke:
+      command: stale.sink.Mark
+    mapping:
+      desk_id: event.desk_id
+    delivery: at_most_once
+    on_failure: drop

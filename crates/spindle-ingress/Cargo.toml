@@ -10,7 +10,7 @@ publish.workspace = true
 
 [features]
 default = ["listener"]
-listener = ["dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:rustls", "dep:tokio", "dep:tokio-rustls"]
+listener = ["dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:rustls", "dep:tokio", "dep:tokio-rustls", "dep:uuid"]
 
 [dependencies]
 ess-compiler.workspace = true
@@ -28,6 +28,7 @@ spindle-kernel = { path = "../spindle-kernel", default-features = false }
 spindle-telemetry = { path = "../spindle-telemetry", default-features = false }
 tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "sync", "time"], optional = true }
 tokio-rustls = { version = "0.26", default-features = false, optional = true }
+uuid = { version = "1.29", features = ["v4"], optional = true }
 
 [dev-dependencies]
 ess-conformance.workspace = true

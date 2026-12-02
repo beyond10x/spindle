@@ -1836,6 +1836,19 @@ impl Surface {
         self
     }
 
+    /// This surface, where it is [`Surface::observing`], keeping one span tree per request it
+    /// records (`story:request-span-tree`): each record names its `trace_id`, and
+    /// `GET /__spindle/traces/{trace_id}` answers the `spindle.observe.Trace` while the record is
+    /// in the ring. The thread that answers a request collects its spans
+    /// ([`spindle_telemetry::spans`]); each span's domain and component are read from `ir`, the
+    /// model the surface was made from. A surface that does not observe is returned as it is.
+    #[cfg(feature = "listener")]
+    #[must_use]
+    pub fn tracing(mut self, ir: &EssIr) -> Self {
+        self.recorder = self.recorder.map(|recorder| recorder.tracing(ir));
+        self
+    }
+
     /// The recorder, where the surface was made [`Surface::observing`]; `None` otherwise.
     pub fn recorder(&self) -> Option<&Recorder> {
         self.recorder.as_ref()

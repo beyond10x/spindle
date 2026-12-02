@@ -1,0 +1,55 @@
+domain: relay.desk
+summary: Requests taken once, and a note of each whose audit escalated.
+entities:
+  - name: relay.desk.Request
+    identity:
+      name: request_id
+      type: String
+    fields: []
+    lifecycle:
+      initial: Taken
+      states: [Taken]
+      terminal: [Taken]
+  - name: relay.desk.Escalation
+    identity:
+      name: request_id
+      type: String
+    fields: []
+    lifecycle:
+      initial: Noted
+      states: [Noted]
+      terminal: [Noted]
+commands:
+  - name: relay.desk.Take
+    input:
+      - name: request_id
+        type: String
+    outcomes:
+      - name: taken
+        creates: relay.desk.Request
+        instance: request_id
+        emits: [relay.desk.Taken]
+        payload:
+          relay.desk.Taken: {request_id: input.request_id}
+        summary: The request is taken.
+  - name: relay.desk.Note
+    input:
+      - name: request_id
+        type: String
+    outcomes:
+      - name: noted
+        creates: relay.desk.Escalation
+        instance: request_id
+        emits: [relay.desk.Noted]
+        payload:
+          relay.desk.Noted: {request_id: input.request_id}
+        summary: The escalated audit is noted.
+events:
+  - name: relay.desk.Taken
+    fields:
+      - name: request_id
+        type: String
+  - name: relay.desk.Noted
+    fields:
+      - name: request_id
+        type: String

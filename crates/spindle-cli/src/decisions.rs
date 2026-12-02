@@ -164,6 +164,15 @@ impl Decider for Observed {
         let started = std::time::Instant::now();
         let (answer, source) = self.run.answer(self.world.as_ref(), question);
         let took = started.elapsed();
+        // One external span of the request the thread answers, where it collects spans.
+        spindle_telemetry::spans::external(
+            question.command,
+            question.outcome,
+            source.name(),
+            answer.is_ok(),
+            started,
+            took,
+        );
         self.recorder.answered_in(
             ExternalAnswer {
                 command: question.command.to_owned(),

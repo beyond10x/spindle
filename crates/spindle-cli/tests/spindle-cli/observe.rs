@@ -61,14 +61,14 @@ const ANSWER: Duration = Duration::from_secs(10);
 /// How long a refused `run` may take to exit on its own.
 const EXIT: Duration = Duration::from_secs(60);
 
-fn root() -> PathBuf {
+pub(super) fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 /// A running `b10x-spindle run` serving HTTP; stopped when dropped.
-struct Served {
+pub(super) struct Served {
     child: Child,
-    address: SocketAddr,
+    pub(super) address: SocketAddr,
     ready: Value,
     _state: tempfile::TempDir,
 }
@@ -81,7 +81,7 @@ impl Drop for Served {
 }
 
 /// `run` on the fixture `spec` and laptop, with `arguments` added.
-fn serve(spec: &str, arguments: &[&str]) -> Served {
+pub(super) fn serve(spec: &str, arguments: &[&str]) -> Served {
     let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("temporary directory");
     let mut child = Command::new(env!("CARGO_BIN_EXE_b10x-spindle"))
         .current_dir(root())
@@ -127,7 +127,7 @@ fn serve(spec: &str, arguments: &[&str]) -> Served {
 
 /// `run` on the fixture `spec` and laptop, with `arguments` added, expected to exit on its own:
 /// its exit code, stdout and stderr.
-fn refused(spec: &str, arguments: &[&str]) -> (Option<i32>, String, String) {
+pub(super) fn refused(spec: &str, arguments: &[&str]) -> (Option<i32>, String, String) {
     let state = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("temporary directory");
     let mut child = Command::new(env!("CARGO_BIN_EXE_b10x-spindle"))
         .current_dir(root())
@@ -160,7 +160,12 @@ fn refused(spec: &str, arguments: &[&str]) -> (Option<i32>, String, String) {
 }
 
 /// One HTTP/1.1 exchange on its own connection: the status and the JSON body.
-fn exchange(address: SocketAddr, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
+pub(super) fn exchange(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> (u16, Value) {
     let mut stream = TcpStream::connect_timeout(&address, ANSWER).expect("the listener accepts");
     stream
         .set_read_timeout(Some(ANSWER))
@@ -209,7 +214,7 @@ fn log(served: &Served, query: &str) -> Value {
 }
 
 /// The method and path the served surface of `component` in `spec` puts `operation` at.
-fn route(spec: &str, component: &str, operation: &str) -> (String, String) {
+pub(super) fn route(spec: &str, component: &str, operation: &str) -> (String, String) {
     let ir = spindle_spec::load(&root().join(spec))
         .expect("the fixture compiles")
         .ir;
@@ -698,7 +703,7 @@ const METRICS_MEDIA: &str = "text/plain; version=0.0.4";
 
 /// `method path` on its own connection, sent without a body: the status, the `Content-Type` and
 /// the body as text.
-fn text(address: SocketAddr, method: &str, path: &str) -> (u16, Option<String>, String) {
+pub(super) fn text(address: SocketAddr, method: &str, path: &str) -> (u16, Option<String>, String) {
     let mut stream = TcpStream::connect_timeout(&address, ANSWER).expect("the listener accepts");
     stream
         .set_read_timeout(Some(ANSWER))
@@ -780,7 +785,7 @@ fn series(name: &str, labels: &[(&str, &str)]) -> String {
 /// gauge by its name, a histogram as its `_bucket` (with `le`), `_count` and `_sum` series, each
 /// with its labels in the order its specified family lists them (the parser hands them back
 /// sorted by name).
-fn samples(exposition: &str) -> BTreeMap<String, f64> {
+pub(super) fn samples(exposition: &str) -> BTreeMap<String, f64> {
     use openmetrics_parser::PrometheusValue;
     let parsed = openmetrics_parser::prometheus::parse_prometheus(exposition)
         .unwrap_or_else(|error| panic!("{error:?}: {exposition}"));

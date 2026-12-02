@@ -130,12 +130,12 @@ tasks:
       - sh scripts/each-test-within.test.sh
 
   check:the_tests_pass_within_the_budget:
-    desc: Every Rust test of the workspace under cargo-nextest, each killed at 60 s by .config/nextest.toml; the test build is timed without a bound (within.sh none, as the wait of a queued build counts in it; the pool or the CI job timeout bounds it) into a file of its own and recorded as build.gate.test_build_ms right after it (story:kpi-build-figures); the step after the build ends within 120 s and prints its ten slowest tests; spindle-kpi records the tests run and skipped of its nextest list, its wall time and its slowest test for task check:kpi (story:kpi-test-figures)
+    desc: Every Rust test of the workspace under cargo-nextest, each killed at 60 s by .config/nextest.toml; the test build is timed without a bound (within.sh none, as the wait of a queued build counts in it; the pool or the CI job timeout bounds it) into a file of its own and recorded as build.gate.test_build_ms right after it (story:kpi-build-figures), on CI only when the Rust cache was restored by its exact key (KPI_CACHE_HIT=true, scripts/kpi-cache-hit.sh); the step after the build ends within 120 s and prints its ten slowest tests; spindle-kpi records the tests run and skipped of its nextest list, its wall time and its slowest test for task check:kpi (story:kpi-test-figures)
     env:
       WITHIN_RECORD: target/kpi/within/test.workspace.step_ms
     cmds:
       - rm -f target/kpi/within/build.gate.test_build_ms && WITHIN_RECORD=target/kpi/within/build.gate.test_build_ms sh scripts/within.sh none cargo nextest run --workspace --locked --no-run
-      - cargo run -q --locked -p spindle-kpi -- record build.gate.test_build_ms --from-file target/kpi/within/build.gate.test_build_ms
+      - sh scripts/kpi-cache-hit.sh run build.gate.test_build_ms cargo run -q --locked -p spindle-kpi -- record build.gate.test_build_ms --from-file target/kpi/within/build.gate.test_build_ms
       - mkdir -p target/kpi && cargo nextest list --workspace --locked --message-format json >target/kpi/nextest-list.json
       - cargo run -q --locked -p spindle-kpi -- measure nextest-list target/kpi/nextest-list.json --tests test.workspace.tests --skipped test.workspace.skipped
       - defer: { task: test:slowest }
@@ -572,7 +572,7 @@ tasks:
       - sh scripts/kpi-catalogue.adversary-test.sh {{.TASK_EXE}}
 
   check:kpi:
-    desc: 'spindle-kpi check holds the measurements in MEASURED (default target/kpi/measured) of the job JOB (default gate) and the lanes LANES (default runtime,test,build, the lanes the Gate measures inside task check) against each lane''s enum, catalogue ess/kpi/<lane>.json and baseline kpi/baseline/<lane>.json, a lane without a baseline file not held; the baseline against the one on KPI_AGAINST when set, else main, else origin/main; the measurements of COMMIT when given, else HEAD. Exit 1 on worse, improved-not-taken, missing, baseline-worse-without-decision, stale or unmatched; exit 2 when MEASURED does not exist or holds no measurement of a figure of JOB in the lanes held (a directory downloaded for a run on a build node sits in the tree, outside target/ and outside every path .gitignore names, for example kpi-measured/)'
+    desc: 'spindle-kpi check holds the measurements in MEASURED (default target/kpi/measured) of the job JOB (default gate) and the lanes LANES (default runtime,test,build, the lanes the Gate measures inside task check) against each lane''s enum, catalogue ess/kpi/<lane>.json and baseline kpi/baseline/<lane>.json, a lane without a baseline file not held; the baseline against the one on KPI_AGAINST when set, else main, else origin/main; the measurements of COMMIT when given, else HEAD; on CI with KPI_CACHE_HIT not true build.gate.test_build_ms is not held (--not-held, scripts/kpi-cache-hit.sh). Exit 1 on worse, improved-not-taken, missing, baseline-worse-without-decision, stale or unmatched; exit 2 when MEASURED does not exist or holds no measurement of a figure of JOB in the lanes held (a directory downloaded for a run on a build node sits in the tree, outside target/ and outside every path .gitignore names, for example kpi-measured/)'
     vars:
       JOB: '{{.JOB | default "gate"}}'
       LANES: '{{.LANES | default "runtime,test,build"}}'
@@ -585,7 +585,8 @@ tasks:
             elif git rev-parse -q --verify 'origin/main^{commit}' >/dev/null; then against=origin/main
             else against=none; fi
           fi
-          cargo run -q --locked -p spindle-kpi -- check --job {{.JOB}} --lane {{.LANES}} --against "$against" --measured {{.MEASURED}}{{if .COMMIT}} --commit {{.COMMIT}}{{end}}
+          not_held=$(sh scripts/kpi-cache-hit.sh not-held build.gate.test_build_ms) || exit 1
+          cargo run -q --locked -p spindle-kpi -- check --job {{.JOB}} --lane {{.LANES}} --against "$against" --measured {{.MEASURED}}{{if .COMMIT}} --commit {{.COMMIT}}{{end}} $not_held
 
   kpi:measure:build:
     desc: spindle-kpi measure lock records the [[package]] entries of Cargo.lock as build.lock.packages and the names it lists more than once (another version or another source) as build.lock.duplicates, for task check:kpi (story:kpi-build-figures)

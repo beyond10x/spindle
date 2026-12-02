@@ -20,6 +20,7 @@ use spindle_kernel::{
     MemoryStore, Mint, NoExternals, Origin, Provenance, Reading, Row, Scanned, Seeded, Store,
     StoreError, Stored, Uuid, UuidV4,
 };
+use spindle_telemetry::spans::{self, SpanHandle, SpanResult};
 use spindle_telemetry::{Counters, CountingStore, Retried, Sink};
 use spindle_timer::{
     BindingName, Clock, CompleteError, Instant, LifetimeError, ManualClock, Timer,
@@ -1007,9 +1008,14 @@ pub struct Host {
     /// The qualified command whose run staged each envelope in flight between this host's own
     /// components, by the publishing component and the envelope's id, with what the command the
     /// envelope invokes records as its trigger ([`Provenance::Binding`]); taken when the envelope
-    /// is invoked ([`Failed::caused_by`]). Empty in a run split over processes, whose bound
-    /// commands record no trigger.
-    staged_by: BTreeMap<(String, DeliveryId), (String, Option<Provenance>)>,
+    /// is invoked ([`Failed::caused_by`]), and, where the thread collects spans, the staging
+    /// command's span and the instant of the flush that sent it: the parent and start of the
+    /// delivery's span ([`spindle_telemetry::spans`]). Empty in a run split over processes, whose
+    /// bound commands record no trigger.
+    staged_by: BTreeMap<(String, DeliveryId), Staged>,
+    /// The span of the command [`Self::execute`] ran last, where the thread collects spans: the
+    /// parent of the deliveries of an escalation its binding publishes ([`Self::publish`]).
+    spanned: Option<SpanHandle>,
     /// Every escalation since the last [`Host::take_escalated`], at most [`ESCALATIONS_KEPT`],
     /// the oldest forgotten first: what a caller that sees only part of a [`Report`] reports.
     escalations: Vec<Escalated>,
@@ -1460,6 +1466,7 @@ impl Host {
             seed: None,
             answering,
             staged_by: BTreeMap::new(),
+            spanned: None,
             escalations: Vec::new(),
             unrecorded: files.map(|files| files.unrecorded).unwrap_or_default(),
             unkept: Vec::new(),
@@ -2791,6 +2798,9 @@ impl Host {
         };
         let stored_before = stored(held.counters.as_ref());
         let started = Instant::now();
+        // The command's span, on a thread that collects spans: the same interval as the
+        // `Record::Command` sample below, store time included.
+        let span = spans::open_command(command, component, started);
         let clock = &self.clock;
         let sequence = following(self.sequence.load(Ordering::SeqCst), clock.wall());
         self.sequence.store(sequence, Ordering::SeqCst);
@@ -2832,6 +2842,14 @@ impl Host {
         let stored_during = stored(held.counters.as_ref()).saturating_sub(stored_before);
         held.sink.executed(command, &result, elapsed);
         held.sink.decided(command, started, elapsed, stored_during);
+        if span.is_some() {
+            spans::close(
+                span,
+                started.checked_add(elapsed).unwrap_or(started),
+                span_result(&result),
+            );
+        }
+        self.spanned = span;
         let mut emitted = self.emitted.lock().unwrap_or_else(PoisonError::into_inner);
         for event in appended {
             let count = emitted.entry((command.to_owned(), event)).or_default();
@@ -2863,10 +2881,11 @@ impl Host {
             }
             if self.remote.is_none() {
                 let DeliveryId(after) = held.sender.next_delivery();
+                let span = span.map(|span| (span, Instant::now()));
                 for id in first.0..after {
                     self.staged_by.insert(
                         (component.to_owned(), DeliveryId(id)),
-                        (command.to_owned(), trigger.clone()),
+                        (command.to_owned(), trigger.clone(), span),
                     );
                 }
             }
@@ -2900,9 +2919,18 @@ impl Host {
     /// [`Failure::Escalate`], the receiving component publishes the binding's escalation event
     /// ([`Escalated`]). A command it reports as refused or not executed names the command whose
     /// run in this host staged `envelope`; one delivered from another process names none.
+    ///
+    /// On a thread that collects spans, the delivery is one span from the flush that sent the
+    /// envelope to its command having run, under the span of the command that staged it, holding
+    /// one command span per attempt; an envelope staged under another arming, or none, opens no
+    /// span, and neither does anything it runs ([`spindle_telemetry::spans::open_binding`]).
     fn invoke(&mut self, envelope: &Envelope, report: &mut Report) -> Result<(), HostError> {
         let route = self.answering.get(&envelope.binding).cloned();
-        let staged = self.staged_by.remove(&(envelope.from.clone(), envelope.id));
+        let (staged, span) = match self.staged_by.remove(&(envelope.from.clone(), envelope.id)) {
+            Some((command, trigger, span)) => (Some((command, trigger)), span),
+            None => (None, None),
+        };
+        let span = spans::open_binding(&envelope.binding, &envelope.to, span);
         let invoked = self.attempt(
             &envelope.to,
             &envelope.command.name,
@@ -2915,6 +2943,9 @@ impl Host {
             report,
         );
         self.time_delivery(envelope);
+        if span.is_some() {
+            spans::close_binding(span, Instant::now(), invoked.is_err());
+        }
         invoked
     }
 
@@ -3183,10 +3214,11 @@ impl Host {
             .publish(held.position, event, self.clock.wall())?;
         if self.remote.is_none() {
             let DeliveryId(after) = held.sender.next_delivery();
+            let span = self.spanned.map(|span| (span, Instant::now()));
             for id in first.0..after {
                 self.staged_by.insert(
                     (component.to_owned(), DeliveryId(id)),
-                    (command.to_owned(), trigger.clone()),
+                    (command.to_owned(), trigger.clone(), span),
                 );
             }
         }
@@ -3677,6 +3709,21 @@ fn bound_event(ir: &EssIr, binding: &str) -> Option<String> {
         .find(|bound| bound.name.as_str() == binding)
         .and_then(|bound| bound.cause.event())
         .map(ToString::to_string)
+}
+
+/// What [`Host`] keeps of an envelope in flight between its own components: the qualified command
+/// whose run staged it, what the command it invokes records as its trigger, and, on a thread that
+/// collects spans, that command's span and the instant of the flush that sent it.
+type Staged = (String, Option<Provenance>, Option<(SpanHandle, Instant)>);
+
+/// How a command's span ends: `ok` where it took effect, `refused` where a refusing outcome or a
+/// missing grant refused it, `failed` for every other error of the kernel.
+fn span_result(result: &Result<Executed, ExecuteError>) -> SpanResult {
+    match result {
+        Ok(Executed { error: None, .. }) => SpanResult::Ok,
+        Ok(_) | Err(ExecuteError::NotGranted { .. }) => SpanResult::Refused,
+        Err(_) => SpanResult::Failed,
+    }
 }
 
 /// Whether any component lists `event` under `publishes:`. An event no component publishes is

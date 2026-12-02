@@ -127,12 +127,18 @@ jobs:
           cache: true
           cache_dependency_path: ui/pnpm-lock.yaml
 
+      - name: Only the pinned Rust toolchain is installed
+        if: steps.paths.outputs.class == 'code'
+        run: sh scripts/only-the-pinned-toolchain.sh
+
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         id: cache
         if: steps.paths.outputs.class == 'code'
 
       - name: Gate
         if: steps.paths.outputs.class == 'code'
+        env:
+          KPI_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
         run: task check
 
       - name: The planning store validates
@@ -200,6 +206,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/bin" cargo-nextest
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Only the pinned Rust toolchain is installed
+        if: steps.paths.outputs.class == 'code'
+        run: sh scripts/only-the-pinned-toolchain.sh
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         if: steps.paths.outputs.class == 'code'
@@ -269,6 +279,10 @@ jobs:
         with:
           toolchain: '1.98.1'
           targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Only the pinned Rust toolchain is installed
+        if: steps.paths.outputs.class == 'code'
+        run: sh scripts/only-the-pinned-toolchain.sh
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         id: cache
@@ -414,6 +428,10 @@ jobs:
           else
             echo "an unprivileged user and network namespace is refused"
           fi
+
+      - name: Only the pinned Rust toolchain is installed
+        if: steps.paths.outputs.class == 'code'
+        run: sh scripts/only-the-pinned-toolchain.sh
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         if: steps.paths.outputs.class == 'code'

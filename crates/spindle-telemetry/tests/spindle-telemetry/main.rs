@@ -12,4 +12,5 @@ mod adversary_w39_u4;
 mod adversary_w58_u1;
 mod catalogue;
 mod record;
+mod spans;
 mod transport;

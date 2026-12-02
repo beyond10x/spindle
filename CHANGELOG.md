@@ -6,6 +6,35 @@ are Spindle's releases.
 
 ## [Unreleased]
 
+### Added
+
+- `b10x-spindle run --observe --observe-traces` keeps a trace per request: each request the
+  ingress answers gets a `trace_id` in the request log and its trace at
+  `GET /__spindle/traces/<trace_id>` (`spindle-trace/1`), a flat list of spans under the request's
+  root: each command the host runs, each binding it delivers in that request, each store load,
+  scan and write and each view read the counters time, and each external answer under the
+  command that asked. A trace keeps at most 256 spans, its root included, and counts the rest in
+  `Trace.dropped_spans`; it goes with its request's record. An envelope staged in one request opens
+  no span in a later one. A console request, a dead-letter replay among them, is its ingress span
+  alone. An event's append names the component whose command emitted it, which need not own the
+  event's domain; the trace rule R21 accepts that component beside the owner. Without the flag
+  the route answers 404, no request takes the request ring's lock to learn whether it is traced,
+  and a thread no request armed collects nothing: one thread-local flag per sample, no lock and
+  no allocation; with it, a trace is written outside that lock (story:request-span-tree).
+- `spindle-kpi check --not-held <id>`: a figure not measured on purpose is neither missing nor
+  compared, and the check names it in a note; an id no lane enum holds is refused.
+
+### Fixed
+
+- A Rust cache miss no longer fails the Gate on `build.gate.test_build_ms`: on CI the figure is
+  held only when the Gate's rust-cache step restored the cache by its exact key, the rule of the
+  wall-time figures; on a miss the Gate prints `not held: cache miss`, records nothing and passes
+  (`scripts/kpi-cache-hit.sh`). Off CI it is recorded as before.
+- The rust-cache key no longer moves with a runner image's own stable toolchain: every job that
+  restores the Rust cache first uninstalls each toolchain but the one `rust-toolchain.toml` pins
+  (`scripts/only-the-pinned-toolchain.sh`). The key still changes with the pin, `Cargo.lock` and
+  the manifests.
+
 ## [0.53.0] - 2026-12-01
 
 ### Added

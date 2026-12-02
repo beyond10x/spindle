@@ -359,6 +359,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             observe,
             observe_requests,
             observe_series,
+            observe_traces,
             seed,
             drain,
             max_connections,
@@ -397,6 +398,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             callers: serve::callers(fixed_actor, fixed_caller)?,
             observe: observe.then_some(usize::from(observe_requests)),
             observe_series,
+            observe_traces,
             caller_header: trusted_caller_header.as_deref(),
             caller_secret: proxy_secret.trusted_caller_secret.as_deref(),
             secret_header: proxy_secret.trusted_caller_secret_header.as_deref(),
@@ -833,6 +835,8 @@ struct Execute<'a> {
     observe: Option<usize>,
     /// `--observe-series`: how a metrics scrape writes the labels taken from the specification.
     observe_series: spindle_ingress::SeriesMode,
+    /// `--observe-traces`: whether each request `--observe` records keeps its span tree.
+    observe_traces: bool,
     /// `--trusted-caller-header`: the header each request proves its caller in.
     caller_header: Option<&'a str>,
     /// `--trusted-caller-secret`: the file holding the secret the proxy presents.
@@ -879,6 +883,7 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
         ref callers,
         observe,
         observe_series,
+        observe_traces,
         caller_header,
         caller_secret,
         secret_header,
@@ -1245,6 +1250,7 @@ fn execute(arguments: &Execute<'_>) -> Result<ExitCode> {
                 callers: callers.clone(),
                 observe,
                 observe_series,
+                observe_traces,
                 caller_header,
                 proxy_secret,
                 secret_header,

@@ -1132,7 +1132,15 @@ async fn handle(
             path: &path,
             query: &query,
         };
-        recorder.record(at, started.elapsed(), &method, target, &reply, note);
+        recorder.record(
+            at,
+            started,
+            started.elapsed(),
+            &method,
+            target,
+            &reply,
+            note,
+        );
     }
     Ok(replied(reply))
 }

@@ -1437,6 +1437,291 @@ wall_cold "$pages_ci" Gate gate
 wall_cold "$pages_ci" macOS macos
 wall_cold "$pages_yml" "Build documentation" docs
 
+# --- build.gate.test_build_ms holds the cache rule of the wall steps ------------------------------
+# PR 163: a runner image moved its own stable from 1.100.0 to 1.100.1, the Gate's rust-cache key
+# moved with it, the test build ran cold (457 s against the baseline 122744 ms) and check:kpi failed
+# the Gate. scripts/kpi-cache-hit.sh holds the wall steps' rule for the figure: on CI
+# (GITHUB_ACTIONS=true) with KPI_CACHE_HIT anything but true it prints not held and runs nothing,
+# and check:kpi passes --not-held for it; a hit, and an off-CI run with KPI_CACHE_HIT unset, record
+# and compare it as before.
+cache_hit=$root/scripts/kpi-cache-hit.sh
+ch_miss='kpi: build.gate.test_build_ms: not held: cache miss, the Rust cache was not restored by its exact key'
+ch_bin=$work/cache-hit-bin
+mkdir -p "$ch_bin"
+cat >"$ch_bin/cargo" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$CH_CALLS"
+EOF
+chmod +x "$ch_bin/cargo"
+
+# ch_env <env assignments>... -- <command>...: the command with GITHUB_ACTIONS and KPI_CACHE_HIT
+# taken from the assignments alone.
+ch_env() {
+    ch_set=
+    while [ "$1" != -- ]; do ch_set="$ch_set $1"; shift; done
+    shift
+    # shellcheck disable=SC2086
+    env -u GITHUB_ACTIONS -u KPI_CACHE_HIT $ch_set CH_CALLS="$work/cache-hit.calls" PATH="$ch_bin:$PATH" "$@"
+}
+
+# ch_run <what> <miss|held> <env assignments>...: kpi-cache-hit.sh run with the figure's record.
+ch_run() {
+    ch_what=$1
+    ch_want=$2
+    shift 2
+    cases=$((cases + 1))
+    rm -f "$work/cache-hit.calls"
+    if ! ch_out=$(ch_env "$@" -- sh "$cache_hit" run build.gate.test_build_ms cargo record build.gate.test_build_ms 2>&1); then
+        fail "kpi-cache-hit.sh run, $ch_what, exits non-zero: [$ch_out]"
+        return
+    fi
+    ch_calls=$(cat "$work/cache-hit.calls" 2>/dev/null || true)
+    if [ "$ch_want" = miss ]; then
+        [ "$ch_out" = "$ch_miss" ] && [ -z "$ch_calls" ] ||
+            fail "kpi-cache-hit.sh run, $ch_what: want [$ch_miss] and no record, got [$ch_out], calls [$ch_calls]"
+    else
+        [ -z "$ch_out" ] && [ "$ch_calls" = "record build.gate.test_build_ms" ] ||
+            fail "kpi-cache-hit.sh run, $ch_what: want the record and nothing printed, got [$ch_out], calls [$ch_calls]"
+    fi
+    cases=$((cases + 1))
+    ch_flag=$(ch_env "$@" -- sh "$cache_hit" not-held build.gate.test_build_ms 2>&1) || {
+        fail "kpi-cache-hit.sh not-held, $ch_what, exits non-zero: [$ch_flag]"
+        return
+    }
+    if [ "$ch_want" = miss ]; then
+        [ "$ch_flag" = "--not-held build.gate.test_build_ms" ] ||
+            fail "kpi-cache-hit.sh not-held, $ch_what: want [--not-held build.gate.test_build_ms], got [$ch_flag]"
+    else
+        [ -z "$ch_flag" ] || fail "kpi-cache-hit.sh not-held, $ch_what: want nothing, got [$ch_flag]"
+    fi
+}
+ch_run "on CI with KPI_CACHE_HIT=false" miss GITHUB_ACTIONS=true KPI_CACHE_HIT=false
+ch_run "on CI with KPI_CACHE_HIT empty" miss GITHUB_ACTIONS=true KPI_CACHE_HIT=
+ch_run "on CI without KPI_CACHE_HIT" miss GITHUB_ACTIONS=true
+ch_run "on CI with KPI_CACHE_HIT=true" held GITHUB_ACTIONS=true KPI_CACHE_HIT=true
+ch_run "off CI with KPI_CACHE_HIT unset" held
+ch_run "off CI with KPI_CACHE_HIT=false" held KPI_CACHE_HIT=false
+for ch_args in "" "run" "run build.gate.test_build_ms" "not-held" "not-held a b" "hold build.gate.test_build_ms true"; do
+    cases=$((cases + 1))
+    # shellcheck disable=SC2086
+    if ch_env -- sh "$cache_hit" $ch_args >/dev/null 2>&1; then
+        fail "kpi-cache-hit.sh [$ch_args] exits 0, want a usage error"
+    fi
+done
+
+# The test step's record of build.gate.test_build_ms, the one line of check:the_tests_pass_within_the_budget
+# that records it, run from the repository root with a cargo that only logs its arguments.
+ch_record=$(awk '$0 == "  check:the_tests_pass_within_the_budget:" {on=1; next} on && /^  [^ #]/ {on=0}
+    on && /^      - / && / record build\.gate\.test_build_ms / {sub(/^      - /, ""); print}' "$root/Taskfile.yml")
+cases=$((cases + 1))
+if [ "$(printf '%s\n' "$ch_record" | grep -c .)" -ne 1 ]; then
+    fail "check:the_tests_pass_within_the_budget has $(printf '%s\n' "$ch_record" | grep -c .) line(s) recording build.gate.test_build_ms, want one: [$ch_record]"
+else
+    ch_want_call='run -q --locked -p spindle-kpi -- record build.gate.test_build_ms --from-file target/kpi/within/build.gate.test_build_ms'
+    for ch in "miss|GITHUB_ACTIONS=true KPI_CACHE_HIT=false" "held|GITHUB_ACTIONS=true KPI_CACHE_HIT=true" "held|"; do
+        ch_want=${ch%%|*}
+        ch_set=${ch#*|}
+        cases=$((cases + 1))
+        rm -f "$work/cache-hit.calls"
+        # shellcheck disable=SC2086
+        if ! ch_out=$(cd "$root" && ch_env $ch_set -- sh -c "$ch_record" 2>&1); then
+            fail "the test step's record line with [$ch_set] exits non-zero: [$ch_out]"
+            continue
+        fi
+        ch_calls=$(cat "$work/cache-hit.calls" 2>/dev/null || true)
+        if [ "$ch_want" = miss ]; then
+            [ "$ch_out" = "$ch_miss" ] && [ -z "$ch_calls" ] ||
+                fail "the test step's record line on a cache miss: want [$ch_miss] and no cargo call, got [$ch_out], calls [$ch_calls]"
+        else
+            [ "$ch_calls" = "$ch_want_call" ] ||
+                fail "the test step's record line with [$ch_set]: want cargo [$ch_want_call], got [$ch_calls] [$ch_out]"
+        fi
+    done
+fi
+
+# check:kpi through task itself with a cargo that only logs its arguments: --not-held
+# build.gate.test_build_ms on a CI miss, and not on a hit or off CI.
+for ch in "miss|GITHUB_ACTIONS=true KPI_CACHE_HIT=false" "held|GITHUB_ACTIONS=true KPI_CACHE_HIT=true" "held|"; do
+    ch_want=${ch%%|*}
+    ch_set=${ch#*|}
+    cases=$((cases + 1))
+    rm -f "$work/cache-hit.calls"
+    # shellcheck disable=SC2086
+    if ! ch_out=$(cd "$root" && ch_env $ch_set KPI_AGAINST=none -- "${TASK:-task}" --taskfile "$root/Taskfile.yml" check:kpi 2>&1); then
+        fail "task check:kpi with [$ch_set] and a logging cargo exits non-zero: [$ch_out]"
+        continue
+    fi
+    ch_calls=$(cat "$work/cache-hit.calls" 2>/dev/null || true)
+    case $ch_calls in
+    "run -q --locked -p spindle-kpi -- check --job gate --lane runtime,test,build --against none --measured target/kpi/measured"*) ;;
+    *)
+        fail "task check:kpi with [$ch_set] does not run spindle-kpi check of the gate: [$ch_calls]"
+        continue
+        ;;
+    esac
+    case "$ch_want $ch_calls " in
+    "miss "*" --not-held build.gate.test_build_ms "*) ;;
+    "held "*" --not-held "*) fail "task check:kpi with [$ch_set] holds nothing back and passes --not-held: [$ch_calls]" ;;
+    "held "*) ;;
+    *) fail "task check:kpi on a CI cache miss does not pass --not-held build.gate.test_build_ms: [$ch_calls]" ;;
+    esac
+done
+
+# The Gate step reads the rust-cache step's cache-hit, as the wall step does.
+# gate_step_departures <ci.yml>: one line per fault.
+gate_step_departures() {
+    wall_job "$1" Gate | awk '
+        /^      - / { gate = ($0 == "      - name: Gate") }
+        gate && /^        run: / { run = $0 }
+        gate && $0 == "          KPI_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}" { hits++ }
+        END {
+            if (run != "        run: task check") print "gate-step: no step named Gate runs task check: [" run "]"
+            if (hits != 1) print "gate-step: the Gate step sets KPI_CACHE_HIT from steps.cache.outputs.cache-hit " hits + 0 " time(s), want once"
+        }'
+}
+cases=$((cases + 1))
+gate_step_departures "$pages_ci" >"$work/gate-step.out"
+[ ! -s "$work/gate-step.out" ] || fail "ci.yml's Gate step: $(tr '\n' ';' <"$work/gate-step.out")"
+cases=$((cases + 1))
+awk '/^      - / { gate = ($0 == "      - name: Gate") } gate && /^          KPI_CACHE_HIT: / { next } { print }' \
+    "$pages_ci" >"$work/gate-step.stub.yml"
+if cmp -s "$pages_ci" "$work/gate-step.stub.yml"; then
+    fail "the Gate step stub without KPI_CACHE_HIT changes nothing"
+else
+    gate_step_departures "$work/gate-step.stub.yml" | grep -q '^gate-step: ' ||
+        fail "a Gate step without KPI_CACHE_HIT is not refused"
+fi
+
+# --- The rust-cache key holds the pinned toolchain alone -----------------------------------------
+# Swatinem/rust-cache (at the pinned commit, src/config.ts) hashes the version of every toolchain
+# `rustup toolchain list` names into its key; add-rust-environment-hash-key: false would drop that
+# hash and the Cargo.lock and manifest hash with it, so the key would never change and the cache
+# would never be saved again. Instead each job runs scripts/only-the-pinned-toolchain.sh as the step
+# right before its rust-cache step, on the same condition, and every toolchain step installs the
+# channel rust-toolchain.toml pins.
+tc_pin=$(sed -n 's/^channel *= *"\([^"]*\)" *$/\1/p' "$root/rust-toolchain.toml")
+
+# toolchain_departures <workflow>: one line per fault, each opening with toolchain-key.
+toolchain_departures() {
+    awk -v pin="$tc_pin" -v q="'" -v prune="sh scripts/only-the-pinned-toolchain.sh" '
+        function value(line) { sub(/^ *(- )?[a-z-]+: */, "", line); gsub(q, "", line); gsub(/"/, "", line); return line }
+        function flush(   s) {
+            for (s = 1; s <= n; s++) {
+                if (uses[s] ~ /^dtolnay\/rust-toolchain@/ && tc[s] != pin)
+                    print "toolchain-key: job " job ": the toolchain step installs [" tc[s] "], rust-toolchain.toml pins " pin
+                if (uses[s] !~ /^Swatinem\/rust-cache@/) continue
+                caches++
+                if (s == 1 || run[s - 1] != prune)
+                    print "toolchain-key: job " job ": the step before the rust-cache step runs [" run[s - 1] "], want " prune
+                else if (cond[s - 1] != cond[s])
+                    print "toolchain-key: job " job ": the step before the rust-cache step has if [" cond[s - 1] "], the rust-cache step [" cond[s] "]"
+            }
+            split("", uses); split("", tc); split("", run); split("", cond)
+            n = 0
+        }
+        /^  [a-z_-]+:$/ { flush(); job = $1; sub(/:$/, "", job); next }
+        /^      - / { n++ }
+        n == 0 { next }
+        /^      (- |  )uses: / { uses[n] = value($0) }
+        /^      (- |  )run: / { run[n] = value($0) }
+        /^      (- |  )if: / { cond[n] = value($0) }
+        /^          toolchain: / { tc[n] = value($0) }
+        END { flush(); if (!caches) print "toolchain-key: no Swatinem/rust-cache step" }' "$1"
+}
+for tc_file in "$pages_ci" "$pages_yml"; do
+    cases=$((cases + 1))
+    toolchain_departures "$tc_file" >"$work/toolchain.out"
+    [ ! -s "$work/toolchain.out" ] || fail "${tc_file##*/}: $(tr '\n' ';' <"$work/toolchain.out")"
+done
+# release.yml restores no Rust cache; its toolchain steps install the pin all the same.
+cases=$((cases + 1))
+toolchain_departures "$root/.github/workflows/release.yml" |
+    grep -vx 'toolchain-key: no Swatinem/rust-cache step' >"$work/toolchain.out" || true
+[ ! -s "$work/toolchain.out" ] || fail "release.yml: $(tr '\n' ';' <"$work/toolchain.out")"
+
+# expect_toolchain <what> <workflow> <awk program>: the workflow changed by the program is refused.
+expect_toolchain() {
+    cases=$((cases + 1))
+    awk "$3" "$2" >"$work/toolchain.stub.yml"
+    if cmp -s "$2" "$work/toolchain.stub.yml"; then
+        fail "toolchain stub '$1' changes nothing"
+        return
+    fi
+    toolchain_departures "$work/toolchain.stub.yml" >"$work/toolchain.out"
+    grep -q '^toolchain-key: ' "$work/toolchain.out" || fail "toolchain stub '$1' is not refused"
+}
+# Each job with a rust-cache step, without the step before it.
+for tc in "$pages_ci|check" "$pages_ci|postgres" "$pages_ci|macos" "$pages_ci|firecracker" "$pages_yml|build"; do
+    tc_file=${tc%%|*}
+    tc_job=${tc#*|}
+    # Each step is held until the next one starts and dropped when it is the job's toolchain step.
+    expect_toolchain "job $tc_job without only-the-pinned-toolchain.sh" "$tc_file" '
+        function out() { if (!(drop && buf ~ /\n        run: sh scripts\/only-the-pinned-toolchain\.sh\n/)) printf "%s", buf; buf = "" }
+        /^[^ ]/ || /^  [^ ]/ { out(); drop = ($0 == "  '"$tc_job"':"); print; next }
+        /^      - / { out() }
+        { buf = buf $0 "\n" }
+        END { out() }'
+done
+expect_toolchain "the step before the rust-cache step on another condition" "$pages_yml" '
+    /^        run: sh scripts\/only-the-pinned-toolchain\.sh$/ { for (i = n; i > 0 && lines[i] !~ /^      - /; i--) if (lines[i] ~ /^        if: /) lines[i] = "        if: always()" }
+    { lines[++n] = $0 }
+    END { for (i = 1; i <= n; i++) print lines[i] }'
+expect_toolchain "a toolchain step installing 1.99.0 in the postgres job" "$pages_ci" '
+    /^  [a-z_-]+:$/ { job = ($0 == "  postgres:") }
+    job && /^          toolchain: / { print "          toolchain: '"'"'1.99.0'"'"'"; next }
+    { print }'
+
+# scripts/only-the-pinned-toolchain.sh on a stub rustup whose toolchains are the lines of a file.
+tc_bin=$work/toolchain-bin
+mkdir -p "$tc_bin"
+cat >"$tc_bin/rustup" <<'EOF'
+#!/bin/sh
+case "$1 $2" in
+"toolchain list") cat "$RUSTUP_STATE" ;;
+"toolchain uninstall")
+    [ "$3" != sticky-x86_64-unknown-linux-gnu ] || exit 1
+    grep -qxF "$3" "$RUSTUP_STATE" || exit 1
+    grep -vxF "$3" "$RUSTUP_STATE" >"$RUSTUP_STATE.new" || true
+    mv "$RUSTUP_STATE.new" "$RUSTUP_STATE"
+    ;;
+*) exit 3 ;;
+esac
+EOF
+chmod +x "$tc_bin/rustup"
+printf '[toolchain]\nchannel = "1.98.1"\ncomponents = ["rustfmt", "clippy"]\n' >"$work/toolchain.toml"
+
+# tc_case <what> <want exit: 0|1> <want left> <toolchains>...: the script on those toolchains.
+tc_case() {
+    tc_what=$1
+    tc_exit=$2
+    tc_left=$3
+    shift 3
+    cases=$((cases + 1))
+    printf '%s\n' "$@" >"$work/toolchains"
+    tc_status=0
+    PATH="$tc_bin:$PATH" RUSTUP_STATE="$work/toolchains" RUST_TOOLCHAIN_FILE="$work/toolchain.toml" \
+        sh "$root/scripts/only-the-pinned-toolchain.sh" >"$work/toolchain.run.out" 2>&1 || tc_status=$?
+    tc_now=$(tr '\n' ' ' <"$work/toolchains")
+    if [ "$tc_exit" = 0 ] && [ "$tc_status" -ne 0 ]; then
+        fail "only-the-pinned-toolchain.sh, $tc_what, exits $tc_status: [$(tr '\n' ';' <"$work/toolchain.run.out")]"
+    elif [ "$tc_exit" != 0 ] && [ "$tc_status" -eq 0 ]; then
+        fail "only-the-pinned-toolchain.sh, $tc_what, exits 0, want a failure: [$(tr '\n' ';' <"$work/toolchain.run.out")]"
+    elif [ "$tc_now" != "$tc_left" ]; then
+        fail "only-the-pinned-toolchain.sh, $tc_what, leaves [$tc_now], want [$tc_left]"
+    fi
+}
+tc_case "the image's stable beside the pin" 0 "1.98.1-x86_64-unknown-linux-gnu " \
+    stable-x86_64-unknown-linux-gnu 1.98.1-x86_64-unknown-linux-gnu
+tc_case "the pin alone" 0 "1.98.1-x86_64-unknown-linux-gnu " 1.98.1-x86_64-unknown-linux-gnu
+tc_case "nightly, 1.100.1 and 1.98 beside the pin" 0 "1.98.1-aarch64-apple-darwin " \
+    nightly-aarch64-apple-darwin 1.98.1-aarch64-apple-darwin 1.100.1-aarch64-apple-darwin 1.98-aarch64-apple-darwin
+tc_case "without the pin" 1 "" stable-x86_64-unknown-linux-gnu
+tc_case "a toolchain that does not uninstall" 1 "sticky-x86_64-unknown-linux-gnu 1.98.1-x86_64-unknown-linux-gnu " \
+    sticky-x86_64-unknown-linux-gnu 1.98.1-x86_64-unknown-linux-gnu
+printf '[toolchain]\ncomponents = ["rustfmt"]\n' >"$work/toolchain.toml"
+tc_case "a toolchain file without a channel" 1 "stable-x86_64-unknown-linux-gnu 1.98.1-x86_64-unknown-linux-gnu " \
+    stable-x86_64-unknown-linux-gnu 1.98.1-x86_64-unknown-linux-gnu
+
 # measured_by: where the wall step is not the job's last, the figure's measured_by does not say
 # "in the last step" and names the step after it (D10).
 # wall_measured_by <catalogue> <workflow> <job name> <figure job>: one line per fault.
